@@ -1,5 +1,10 @@
-import { ArrowRight, Check, Plus } from 'lucide-react';
+import { ArrowRight, Plus } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import {
+  AnimatedTaskCheckbox,
+  AnimatedTaskTitle,
+  useDelayedTaskCompletion,
+} from '@/features/tasks/components/TaskCompletionPrimitives';
 import type { DashboardTaskBuckets } from '@/features/dashboard/utils/dashboardSelectors';
 import type { TaskRecord } from '@/services';
 import { cn } from '@/utils/cn';
@@ -21,6 +26,8 @@ export function TaskOverviewWidget({
   onToggleComplete,
   onCreateTask,
 }: TaskOverviewWidgetProps) {
+  const { isSettling, isVisuallyDone, handleToggle } =
+    useDelayedTaskCompletion(onToggleComplete);
   const groups: Array<{
     key: string;
     label: string;
@@ -106,44 +113,41 @@ export function TaskOverviewWidget({
                 <div className="space-y-0.5">
                   {group.tasks.map((task) => {
                     const isDone = task.status === 'done';
+                    const visualDone = isVisuallyDone(task.id, isDone);
                     return (
                       <div
                         key={task.id}
-                        className="-mx-2 flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 transition-colors duration-150 ease-out hover:bg-accent/55"
+                        className={cn(
+                          '-mx-2 flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 transition-colors duration-150 ease-out hover:bg-accent/55',
+                          isSettling(task.id) && 'nexus-task-settling',
+                        )}
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
-                          <button
-                            type="button"
-                            role="checkbox"
-                            aria-checked={isDone}
-                            aria-label={
-                              isDone
+                          <AnimatedTaskCheckbox
+                            checked={visualDone}
+                            ariaLabel={
+                              visualDone
                                 ? `Reopen "${task.title}"`
                                 : `Complete "${task.title}"`
                             }
-                            onClick={() => void onToggleComplete(task.id)}
-                            className={cn(
-                              'flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors duration-150 cursor-pointer',
-                              isDone
-                                ? 'border-focus-accent/60 bg-focus-surface text-focus-foreground'
-                                : 'border-border bg-card hover:border-primary/70',
-                            )}
-                          >
-                            {isDone ? (
-                              <Check className="h-3 w-3" aria-hidden="true" />
-                            ) : null}
-                          </button>
+                            onToggle={() => handleToggle(task.id, isDone)}
+                            size="sm"
+                          />
 
                           <Link
                             to={`/tasks?taskId=${task.id}`}
                             className={cn(
-                              'truncate text-sm font-medium hover:underline',
-                              isDone
-                                ? 'text-muted-foreground line-through'
+                              'min-w-0 truncate text-sm font-medium hover:underline',
+                              visualDone
+                                ? 'text-muted-foreground'
                                 : 'text-foreground',
                             )}
                           >
-                            {task.title}
+                            <AnimatedTaskTitle
+                              title={task.title}
+                              struck={visualDone}
+                              className="truncate"
+                            />
                           </Link>
                         </div>
 

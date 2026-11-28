@@ -27,6 +27,11 @@ import {
 } from '@/features/habits/utils/habitUtils';
 import { useTasksStore } from '@/features/tasks/stores/useTasksStore';
 import {
+  AnimatedTaskCheckbox,
+  AnimatedTaskTitle,
+  useDelayedTaskCompletion,
+} from '@/features/tasks/components/TaskCompletionPrimitives';
+import {
   formatDurationLabel,
   getTodayDateString,
   isTaskDueToday,
@@ -59,6 +64,8 @@ export function MobileTodayView() {
   const initializeTasks = useTasksStore((s) => s.initialize);
   const toggleCompleted = useTasksStore((s) => s.toggleCompleted);
   const toggleStarred = useTasksStore((s) => s.toggleStarred);
+  const { isSettling, isVisuallyDone, handleToggle } =
+    useDelayedTaskCompletion(toggleCompleted);
 
   const habits = useHabitsStore((s) => s.habits);
   const habitLogs = useHabitsStore((s) => s.logs);
@@ -309,43 +316,41 @@ export function MobileTodayView() {
         ) : (
           <div className="space-y-2">
             {todayTasks.map((task) => {
+              const isDone = task.status === 'done';
+              const visualDone = isVisuallyDone(task.id, isDone);
               const overdue = isTaskOverdue(task, todayTaskDate);
               const durationLabel = formatDurationLabel(task.durationMinutes);
               return (
                 <div
                   key={task.id}
-                  className="flex items-center gap-1.5 rounded-xl border border-[#1E2623] bg-[#111614] pr-2 py-1.5"
+                  className={cn(
+                    'flex items-center gap-1.5 rounded-xl border border-[#1E2623] bg-[#111614] pr-2 py-1.5',
+                    isSettling(task.id) && 'nexus-task-settling',
+                  )}
                 >
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void toggleCompleted(task.id);
-                    }}
-                    aria-label={`Complete ${task.title}`}
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl active:bg-[#18221E] transition-colors"
-                  >
-                    <span
-                      className={cn(
-                        'flex h-5 w-5 items-center justify-center rounded-md border transition-colors',
-                        task.status === 'done'
-                          ? 'border-[#d97757] bg-[#d97757] text-[#0A0E0C]'
-                          : 'border-[#33403A] bg-transparent',
-                      )}
-                    >
-                      {task.status === 'done' && (
-                        <Check className="h-3.5 w-3.5 stroke-[2.5]" />
-                      )}
-                    </span>
-                  </button>
+                  <AnimatedTaskCheckbox
+                    checked={visualDone}
+                    ariaLabel={
+                      visualDone
+                        ? `Reopen ${task.title}`
+                        : `Complete ${task.title}`
+                    }
+                    onToggle={() => handleToggle(task.id, isDone)}
+                    size="touch"
+                  />
 
                   <button
                     type="button"
                     onClick={() => setEditingTaskId(task.id)}
                     className="min-w-0 flex-1 py-1.5 text-left"
                   >
-                    <p className="text-sm font-medium text-[#E4E8E6] leading-snug break-words">
-                      {task.title}
+                    <p
+                      className={cn(
+                        'text-sm font-medium leading-snug break-words',
+                        visualDone ? 'text-[#7E8B85]' : 'text-[#E4E8E6]',
+                      )}
+                    >
+                      <AnimatedTaskTitle title={task.title} struck={visualDone} />
                     </p>
                     <div className="flex flex-wrap items-center gap-1.5 mt-1">
                       {overdue && (

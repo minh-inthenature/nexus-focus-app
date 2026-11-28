@@ -2,13 +2,17 @@ import { memo, useState, type DragEvent } from 'react';
 import {
   ArrowUpRight,
   Calendar,
-  Check,
   Clock,
   FileText,
   FolderKanban,
   Star,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import {
+  AnimatedTaskCheckbox,
+  AnimatedTaskTitle,
+  useDelayedTaskCompletion,
+} from './TaskCompletionPrimitives';
 import type { TaskGroupByMode } from '@/features/tasks/stores/useTasksStore';
 import {
   formatDurationLabel,
@@ -64,6 +68,9 @@ export const TaskBoardView = memo(function TaskBoardView({
   const hasAnyGroups = tasks.some((t) => Boolean(t.group?.trim()));
   const showGrouped = groupBy === 'group' && hasAnyGroups;
 
+  const { isSettling, isVisuallyDone, handleToggle } =
+    useDelayedTaskCompletion(onToggleComplete);
+
   const toggleGroupCollapsed = (key: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
   };
@@ -84,6 +91,7 @@ export const TaskBoardView = memo(function TaskBoardView({
     const overdue = isTaskOverdue(task, today);
     const inBacklog = isTaskInBacklog(task);
     const isDone = task.status === 'done';
+    const visualDone = isVisuallyDone(task.id, isDone);
     const linkedCount = task.linkedNoteIds.filter((id) =>
       notesById.has(id),
     ).length;
@@ -96,38 +104,31 @@ export const TaskBoardView = memo(function TaskBoardView({
           e.dataTransfer.setData('text/nexus-task-id', task.id);
           e.dataTransfer.effectAllowed = 'move';
         }}
-        className="space-y-2 rounded-xl border border-border bg-card p-3 transition-colors duration-150 hover:border-ring/60"
+        className={cn(
+          'space-y-2 rounded-xl border border-border bg-card p-3 transition-colors duration-150 hover:border-ring/60',
+          isSettling(task.id) && 'nexus-task-settling',
+        )}
       >
         <div className="flex items-start gap-2">
-          <button
-            type="button"
-            role="checkbox"
-            aria-checked={isDone}
-            aria-label={
-              isDone ? `Reopen "${task.title}"` : `Complete "${task.title}"`
+          <AnimatedTaskCheckbox
+            checked={visualDone}
+            ariaLabel={
+              visualDone ? `Reopen "${task.title}"` : `Complete "${task.title}"`
             }
-            onClick={() => void onToggleComplete(task.id)}
-            className={cn(
-              'mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors duration-150 cursor-pointer',
-              isDone
-                ? 'border-focus-accent/60 bg-focus-surface text-focus-foreground'
-                : 'border-border bg-background hover:border-primary/70',
-            )}
-          >
-            {isDone ? (
-              <Check className="h-3 w-3" aria-hidden="true" />
-            ) : null}
-          </button>
+            onToggle={() => handleToggle(task.id, isDone)}
+            size="sm"
+            className="mt-0.5"
+          />
 
           <button
             type="button"
             onClick={() => onEditTask(task.id)}
             className={cn(
-              'flex-1 text-left text-xs font-medium leading-snug hover:underline cursor-pointer',
-              isDone ? 'text-muted-foreground line-through' : 'text-foreground',
+              'min-w-0 flex-1 text-left text-xs font-medium leading-snug hover:underline cursor-pointer',
+              visualDone ? 'text-muted-foreground' : 'text-foreground',
             )}
           >
-            {task.title}
+            <AnimatedTaskTitle title={task.title} struck={visualDone} />
           </button>
 
           {onToggleStarred ? (
