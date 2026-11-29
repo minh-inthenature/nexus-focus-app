@@ -1,4 +1,5 @@
 import {
+  DEFAULT_EVENT_COLOR,
   getLocalTimezone,
   validateEventRange,
 } from '@/features/calendar/utils/calendarDateUtils';
@@ -121,8 +122,8 @@ export async function createCalendarEvent(
   const location = input.location?.trim() || undefined;
   const color =
     input.color && input.color !== 'default'
-      ? input.color.trim() || 'blue'
-      : 'blue';
+      ? input.color.trim() || DEFAULT_EVENT_COLOR
+      : DEFAULT_EVENT_COLOR;
   const timezone = input.timezone?.trim() || getLocalTimezone();
   const rrule = input.rrule?.trim() || undefined;
   const exdates =
@@ -214,9 +215,9 @@ export async function updateCalendarEvent(
 
       const nextColor =
         patch.color === null || patch.color === 'default'
-          ? 'blue'
+          ? DEFAULT_EVENT_COLOR
           : patch.color !== undefined
-            ? patch.color.trim() || 'blue'
+            ? patch.color.trim() || DEFAULT_EVENT_COLOR
             : existing.color;
 
       const nextTimezone =

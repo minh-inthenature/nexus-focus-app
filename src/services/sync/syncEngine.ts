@@ -33,6 +33,7 @@ export class NexusSyncEngine implements SyncService {
   private remoteChangesHandler: (() => Promise<void>) | null = null;
 
   private started = false;
+  private isSyncing = false;
   private inFlightSync: Promise<SyncStatusSnapshot> | null = null;
   private queuedTrailingSync = false;
   private debounceTimer: number | null = null;
@@ -143,9 +144,18 @@ export class NexusSyncEngine implements SyncService {
     }, EDIT_DEBOUNCE_MS);
   }
 
+  public getIsSyncing(): boolean {
+    return this.isSyncing;
+  }
+
   public async triggerSync(
     trigger: SyncTrigger = 'manual',
   ): Promise<SyncStatusSnapshot> {
+    if (trigger === 'manual' && this.debounceTimer !== null) {
+      window.clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+
     if (this.inFlightSync) {
       if (trigger === 'local_edit' || trigger === 'manual') {
         this.queuedTrailingSync = true;
@@ -158,6 +168,7 @@ export class NexusSyncEngine implements SyncService {
       typeof navigator === 'undefined' ? true : navigator.onLine;
 
     if (!isOnline) {
+      this.isSyncing = false;
       return this.publisher.refreshCounts({
         isConnected: Boolean(ctx.userId),
         stateOverride: 'offline',
@@ -165,6 +176,7 @@ export class NexusSyncEngine implements SyncService {
     }
 
     if (!ctx.userId) {
+      this.isSyncing = false;
       return this.publisher.refreshCounts({
         isConnected: false,
         stateOverride: 'local_only',
@@ -176,7 +188,14 @@ export class NexusSyncEngine implements SyncService {
       this.retryTimer = null;
     }
 
+    if (trigger === 'manual') {
+      this.consecutiveFailures = 0;
+      await recoverStuckSyncingChanges();
+      await resetFailedChangesToPending();
+    }
+
     const runLockedSync = async (): Promise<SyncStatusSnapshot> => {
+      this.isSyncing = true;
       this.lastSyncStartedAtMs = Date.now();
       await this.publisher.refreshCounts({
         isConnected: true,
@@ -190,7 +209,10 @@ export class NexusSyncEngine implements SyncService {
           ctx.isDriveConnected ? ctx.notesFolderId : null,
         );
 
-        if (result.appliedRemoteChanges && this.remoteChangesHandler) {
+        if (
+          (result.appliedRemoteChanges || trigger === 'manual') &&
+          this.remoteChangesHandler
+        ) {
           await this.remoteChangesHandler();
         }
 
@@ -223,6 +245,16 @@ export class NexusSyncEngine implements SyncService {
           lastError:
             err instanceof Error ? err.message : 'Synchronization failed.',
         });
+      } finally {
+        this.isSyncing = false;
+        await recoverStuckSyncingChanges().catch(() => 0);
+        if (this.publisher.getSnapshot().state === 'syncing') {
+          await this.publisher
+            .refreshCounts({
+              isConnected: Boolean(this.contextResolver().userId),
+            })
+            .catch(() => undefined);
+        }
       }
     };
 
@@ -232,12 +264,17 @@ export class NexusSyncEngine implements SyncService {
         'locks' in navigator &&
         typeof navigator.locks?.request === 'function'
       ) {
-        return navigator.locks.request('nexus-sync-lock', runLockedSync);
+        try {
+          return await navigator.locks.request('nexus-sync-lock', runLockedSync);
+        } catch {
+          return runLockedSync();
+        }
       }
       return runLockedSync();
     };
 
     this.inFlightSync = runWithWebLock().finally(() => {
+      this.isSyncing = false;
       this.inFlightSync = null;
       if (this.queuedTrailingSync) {
         this.queuedTrailingSync = false;

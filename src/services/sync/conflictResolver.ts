@@ -25,6 +25,7 @@ import {
   createTask,
   purgeDeletedTaskTombstone,
 } from '@/services/storage/tasks.repository';
+import { upsertCalendarEventRowToSupabase } from './calendarEventsSync';
 import { clearPendingChangesForEntity } from './syncQueue';
 import type {
   RemoteCalendarEventMetadata,
@@ -333,41 +334,15 @@ async function pushCalendarEventToSupabase(
   }
 
   const nextRevision = overrideRevision ?? event.revision;
-  const { data, error } = await client
-    .from('calendar_events')
-    .upsert(
-      {
-        id: event.id,
-        user_id: userId,
-        title: event.title,
-        description: event.description ?? null,
-        location: event.location ?? null,
-        start_at: event.startAt,
-        end_at: event.endAt,
-        all_day: event.allDay,
-        timezone: event.timezone ?? null,
-        category: event.category,
-        color: event.color ?? null,
-        linked_note_ids: [...event.linkedNoteIds],
-        linked_task_ids: [...event.linkedTaskIds],
-        revision: nextRevision,
-        created_at: event.createdAt,
-        updated_at: event.updatedAt,
-        deleted_at: null,
-      },
-      { onConflict: 'id' },
-    )
-    .select('updated_at, revision')
-    .single();
+  const data = await upsertCalendarEventRowToSupabase(
+    client,
+    event,
+    userId,
+    nextRevision,
+  );
 
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  const syncedUpdatedAt =
-    typeof data?.updated_at === 'string' ? data.updated_at : event.updatedAt;
-  const syncedRevision =
-    typeof data?.revision === 'number' ? data.revision : nextRevision;
+  const syncedUpdatedAt = data.updated_at || event.updatedAt;
+  const syncedRevision = data.revision ?? nextRevision;
 
   const syncedRecord: CalendarEventRecord = {
     ...event,

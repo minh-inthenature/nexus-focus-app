@@ -37,6 +37,7 @@ const TONE_ICONS: Record<SyncBadgeTone, typeof Check> = {
  */
 export function SyncStatusWidget({ collapsed }: SyncStatusWidgetProps) {
   const status = useSyncStore((state) => state.status);
+  const isSyncing = useSyncStore((state) => state.isSyncing);
   const syncNow = useSyncStore((state) => state.syncNow);
   const retryFailed = useSyncStore((state) => state.retryFailed);
   const setConflictsDialogOpen = useSyncStore(
@@ -46,6 +47,7 @@ export function SyncStatusWidget({ collapsed }: SyncStatusWidgetProps) {
   const authStatus = useAuthStore((state) => state.status);
 
   const isConnected = authStatus === 'authenticated';
+  const activelySyncing = isSyncing || status.state === 'syncing';
   const badge = getSyncBadge(status, isConnected);
   const label = badge.label;
   const dotClass = SYNC_BADGE_DOT_CLASS[badge.tone];
@@ -60,7 +62,7 @@ export function SyncStatusWidget({ collapsed }: SyncStatusWidgetProps) {
       void retryFailed();
       return;
     }
-    if (isConnected && status.state !== 'syncing') {
+    if (isConnected && !activelySyncing) {
       void syncNow('manual');
     }
   };
@@ -120,15 +122,19 @@ export function SyncStatusWidget({ collapsed }: SyncStatusWidgetProps) {
         <span className="truncate tabular-nums">{label}</span>
       </button>
 
-      {isConnected && status.state !== 'syncing' ? (
+      {isConnected ? (
         <button
           type="button"
+          disabled={activelySyncing}
           onClick={() => void syncNow('manual')}
-          title="Sync now"
+          title={activelySyncing ? 'Syncing…' : 'Sync now'}
           aria-label="Sync now"
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 hover:bg-black/5 hover:text-foreground dark:hover:bg-white/5 cursor-pointer"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 hover:bg-black/5 hover:text-foreground disabled:opacity-60 dark:hover:bg-white/5 cursor-pointer"
         >
-          <RefreshCw className="h-3 w-3" aria-hidden="true" />
+          <RefreshCw
+            className={cn('h-3 w-3', activelySyncing && 'animate-spin')}
+            aria-hidden="true"
+          />
         </button>
       ) : null}
     </div>

@@ -238,13 +238,243 @@ export function formatShortHabitWeekRange(weekKeys: readonly string[]): string {
   if (weekKeys.length === 0) return '';
   const first = parseDateKeyToLocal(weekKeys[0]!);
   const last = parseDateKeyToLocal(weekKeys[weekKeys.length - 1]!);
-  const startLabel = first.toLocaleDateString(undefined, {
+  const startLabel = first.toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
   });
-  const endLabel = last.toLocaleDateString(undefined, {
+  const endLabel = last.toLocaleDateString('en-US', {
     month: first.getMonth() === last.getMonth() ? undefined : 'short',
     day: 'numeric',
   });
   return `${startLabel} – ${endLabel}`;
+}
+
+/**
+ * Resolves the local `YYYY-MM-DD` creation date key for a habit.
+ */
+export function getHabitCreatedDateKey(
+  habit: Pick<HabitRecord, 'createdAt'>,
+  fallbackKey: string = getTodayDateKey(),
+): string {
+  const parsed = new Date(habit.createdAt);
+  if (Number.isNaN(parsed.getTime())) {
+    return fallbackKey;
+  }
+  return formatLocalDateKey(parsed);
+}
+
+/**
+ * Returns 12 weekly columns (`7` rows Mon–Sun per column, `84` days total)
+ * ending on the Monday–Sunday week containing `todayKey`.
+ */
+export function getTwelveWeekMatrixColumns(
+  todayKey: string = getTodayDateKey(),
+): string[][] {
+  const currentWeek = getWeekDateKeys(todayKey);
+  const currentMonday = currentWeek[0]!;
+  return Array.from({ length: 12 }, (_, weekIdx) => {
+    const offsetWeeks = weekIdx - 11;
+    const weekMonday = addDays(currentMonday, offsetWeeks * 7);
+    return Array.from({ length: 7 }, (__, dayIdx) =>
+      addDays(weekMonday, dayIdx),
+    );
+  });
+}
+
+/**
+ * Computes consistency (`completed / max(1, scheduled_days_since_creation)`) so
+ * brand-new habits completed on day 1 read `100% (1/1d)` instead of dividing by 30.
+ */
+export function calculateHabitConsistency(
+  habit: Pick<HabitRecord, 'frequency' | 'targetDays' | 'createdAt'>,
+  completedDates: ReadonlySet<string>,
+  todayKey: string = getTodayDateKey(),
+): { completed: number; scheduled: number; percentage: number } {
+  const createdKey = getHabitCreatedDateKey(habit, todayKey);
+  let earliestKey = createdKey > todayKey ? todayKey : createdKey;
+
+  for (const dateKey of completedDates) {
+    if (dateKey <= todayKey && dateKey < earliestKey) {
+      earliestKey = dateKey;
+    }
+  }
+
+  let scheduled = 0;
+  let completed = 0;
+  let cursor = earliestKey;
+
+  for (let steps = 0; steps < 3650 && cursor <= todayKey; steps += 1) {
+    const isScheduled = isHabitScheduledOnDate(habit, cursor);
+    const isCompleted = completedDates.has(cursor);
+    if (isScheduled) {
+      scheduled += 1;
+    }
+    if (isCompleted) {
+      completed += 1;
+    }
+    cursor = addDays(cursor, 1);
+  }
+
+  const denominator = Math.max(1, scheduled);
+  const percentage = Math.min(100, Math.round((completed / denominator) * 100));
+
+  return {
+    completed,
+    scheduled: denominator,
+    percentage,
+  };
+}
+
+/**
+ * Computes the longest consecutive scheduled streak from creation (or earliest log)
+ * through `todayKey`, preserving active streaks through rest days and pending today.
+ */
+export function calculateBestHabitStreak(
+  habit: Pick<HabitRecord, 'frequency' | 'targetDays' | 'createdAt'>,
+  completedDates: ReadonlySet<string>,
+  todayKey: string = getTodayDateKey(),
+): number {
+  if (completedDates.size === 0) return 0;
+
+  let earliestKey = getHabitCreatedDateKey(habit, todayKey);
+  for (const dateKey of completedDates) {
+    if (dateKey <= todayKey && dateKey < earliestKey) {
+      earliestKey = dateKey;
+    }
+  }
+
+  let best = 0;
+  let running = 0;
+  let cursor = earliestKey;
+
+  for (let steps = 0; steps < 3650 && cursor <= todayKey; steps += 1) {
+    if (completedDates.has(cursor)) {
+      running += 1;
+      if (running > best) best = running;
+    } else if (cursor < todayKey && isHabitScheduledOnDate(habit, cursor)) {
+      running = 0;
+    }
+    cursor = addDays(cursor, 1);
+  }
+
+  const current = calculateHabitStreak(habit, completedDates, todayKey);
+  return Math.max(best, current);
+}
+
+export type HabitMatrixCellState =
+  | 'completed'
+  | 'missed'
+  | 'pre_creation'
+  | 'rest'
+  | 'upcoming';
+
+export function formatHabitTooltipDate(dateKey: string): string {
+  return parseDateKeyToLocal(dateKey).toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+export function getHabitMatrixCellMeta(
+  habit: Pick<HabitRecord, 'frequency' | 'targetDays' | 'createdAt'>,
+  dateKey: string,
+  createdDateKey: string,
+  completedDates: ReadonlySet<string>,
+  todayKey: string = getTodayDateKey(),
+): { state: HabitMatrixCellState; tooltip: string } {
+  const dateLabel = formatHabitTooltipDate(dateKey);
+  if (completedDates.has(dateKey)) {
+    return {
+      state: 'completed',
+      tooltip: `${dateLabel} · Completed`,
+    };
+  }
+  if (dateKey > todayKey) {
+    return {
+      state: 'upcoming',
+      tooltip: `${dateLabel} · Upcoming`,
+    };
+  }
+  if (dateKey < createdDateKey) {
+    return {
+      state: 'pre_creation',
+      tooltip: `${dateLabel} · Before habit created`,
+    };
+  }
+  if (!isHabitScheduledOnDate(habit, dateKey)) {
+    return {
+      state: 'rest',
+      tooltip: `${dateLabel} · Rest day`,
+    };
+  }
+  return {
+    state: 'missed',
+    tooltip: `${dateLabel} · Missed`,
+  };
+}
+
+export interface HabitsSummaryPulse {
+  readonly weekRangeLabel: string;
+  readonly todayDone: number;
+  readonly todayTotal: number;
+  readonly weekRate: number;
+  readonly bestStreak: number;
+}
+
+/**
+ * Computes the compact inline header pulse across all active habits.
+ */
+export function calculateHabitsSummaryPulse(
+  activeHabits: readonly HabitRecord[],
+  completedMap: ReadonlyMap<string, ReadonlySet<string>>,
+  weekKeys: readonly string[],
+  todayKey: string = getTodayDateKey(),
+): HabitsSummaryPulse {
+  const weekRangeLabel = formatShortHabitWeekRange(weekKeys);
+  const scheduledToday = activeHabits.filter((h) =>
+    isHabitScheduledOnDate(h, todayKey),
+  );
+  const todayDone = scheduledToday.filter((h) =>
+    completedMap.get(h.id)?.has(todayKey),
+  ).length;
+
+  let weekScheduled = 0;
+  let weekCompleted = 0;
+  let bestStreak = 0;
+
+  for (const habit of activeHabits) {
+    const completedSet = completedMap.get(habit.id) ?? new Set<string>();
+    const createdKey = getHabitCreatedDateKey(habit, todayKey);
+    const habitBest = calculateBestHabitStreak(habit, completedSet, todayKey);
+    if (habitBest > bestStreak) {
+      bestStreak = habitBest;
+    }
+
+    for (const dateKey of weekKeys) {
+      if (dateKey > todayKey) continue;
+      if (completedSet.has(dateKey)) {
+        weekCompleted += 1;
+        weekScheduled += 1;
+      } else if (
+        dateKey >= createdKey &&
+        isHabitScheduledOnDate(habit, dateKey)
+      ) {
+        weekScheduled += 1;
+      }
+    }
+  }
+
+  const weekRate =
+    weekScheduled === 0
+      ? 0
+      : Math.min(100, Math.round((weekCompleted / weekScheduled) * 100));
+
+  return {
+    weekRangeLabel,
+    todayDone,
+    todayTotal: scheduledToday.length,
+    weekRate,
+    bestStreak,
+  };
 }

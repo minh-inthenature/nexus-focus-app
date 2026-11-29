@@ -40,6 +40,12 @@ import {
   purgeDeletedTaskTombstone,
 } from '@/services/storage/tasks.repository';
 import {
+  CALENDAR_EVENTS_TABLE,
+  deleteCalendarEventRowFromSupabase,
+  mapRemoteCalendarRows,
+  upsertCalendarEventRowToSupabase,
+} from './calendarEventsSync';
+import {
   mapRemoteCalendarEventToLocal,
   mapRemoteTaskToLocal,
   recordSyncConflict,
@@ -53,6 +59,7 @@ import {
   markChangeSynced,
   markChangeSyncing,
   purgeSyncedChanges,
+  recoverStuckSyncingChanges,
 } from './syncQueue';
 import type {
   RemoteAttachmentMetadata,
@@ -105,6 +112,9 @@ export async function executeSyncCycle(
 
   const includeDriveSync = Boolean(notesFolderId);
 
+  // Recover any rows previously stranded in 'syncing' before listing actionable items
+  await recoverStuckSyncingChanges();
+
   // 1. Gather local state and pending outbox changes
   const [
     localNotes,
@@ -136,7 +146,7 @@ export async function executeSyncCycle(
     driveFiles,
   ] = await Promise.all([
     client.from('tasks').select('*').eq('user_id', userId),
-    client.from('calendar_events').select('*').eq('user_id', userId),
+    client.from(CALENDAR_EVENTS_TABLE).select('*').eq('user_id', userId),
     client.from('sync_folders').select('*').eq('user_id', userId),
     client.from('notes').select('*').eq('user_id', userId),
     includeDriveSync
@@ -246,31 +256,11 @@ export async function executeSyncCycle(
     deletedAt: typeof r.deleted_at === 'string' ? r.deleted_at : null,
   }));
 
-  const remoteCalendarEvents: RemoteCalendarEventMetadata[] = (
-    eventRows ?? []
-  ).map((r) => ({
-    id: String(r.id),
-    userId: String(r.user_id),
-    title: String(r.title),
-    description: typeof r.description === 'string' ? r.description : null,
-    location: typeof r.location === 'string' ? r.location : null,
-    startAt: String(r.start_at),
-    endAt: String(r.end_at),
-    allDay: Boolean(r.all_day),
-    timezone: typeof r.timezone === 'string' ? r.timezone : null,
-    category: r.category as RemoteCalendarEventMetadata['category'],
-    color: typeof r.color === 'string' ? r.color : null,
-    linkedNoteIds: Array.isArray(r.linked_note_ids)
-      ? r.linked_note_ids.map(String)
-      : [],
-    linkedTaskIds: Array.isArray(r.linked_task_ids)
-      ? r.linked_task_ids.map(String)
-      : [],
-    revision: Number(r.revision ?? 1),
-    createdAt: String(r.created_at),
-    updatedAt: String(r.updated_at),
-    deletedAt: typeof r.deleted_at === 'string' ? r.deleted_at : null,
-  }));
+  const remoteCalendarEvents: RemoteCalendarEventMetadata[] =
+    mapRemoteCalendarRows(
+      eventRows as Record<string, unknown>[] | null | undefined,
+      userId,
+    );
 
   const remoteFolders: RemoteFolderMetadata[] = (folderRows ?? []).map((r) => ({
     localFolderId: String(r.local_folder_id),
@@ -746,46 +736,18 @@ export async function executeSyncCycle(
             break;
           }
 
-          const { data: upsertedEvRow, error: evUpsertErr } = await client
-            .from('calendar_events')
-            .upsert(
-              {
-                id: ev.id,
-                user_id: userId,
-                title: ev.title,
-                description: ev.description ?? null,
-                location: ev.location ?? null,
-                start_at: ev.startAt,
-                end_at: ev.endAt,
-                all_day: ev.allDay,
-                timezone: ev.timezone ?? null,
-                category: ev.category,
-                color: ev.color ?? null,
-                linked_note_ids: [...ev.linkedNoteIds],
-                linked_task_ids: [...ev.linkedTaskIds],
-                revision: ev.revision,
-                created_at: ev.createdAt,
-                updated_at: ev.updatedAt,
-                deleted_at: null,
-              },
-              { onConflict: 'id' },
-            )
-            .select('updated_at, revision')
-            .single();
-
-          if (evUpsertErr) {
-            throw new Error(evUpsertErr.message);
-          }
+          const upsertedEvRow = await upsertCalendarEventRowToSupabase(
+            client,
+            ev,
+            userId,
+          );
 
           await applyRemoteCalendarEventUpsert({
             ...ev,
             userId,
-            revision: Number(upsertedEvRow?.revision ?? ev.revision),
-            lastSyncedRevision: Number(upsertedEvRow?.revision ?? ev.revision),
-            lastSyncedUpdatedAt:
-              typeof upsertedEvRow?.updated_at === 'string'
-                ? upsertedEvRow.updated_at
-                : ev.updatedAt,
+            revision: Number(upsertedEvRow.revision ?? ev.revision),
+            lastSyncedRevision: Number(upsertedEvRow.revision ?? ev.revision),
+            lastSyncedUpdatedAt: upsertedEvRow.updated_at || ev.updatedAt,
           });
 
           await markChangeSynced(action.changeId);
@@ -795,14 +757,11 @@ export async function executeSyncCycle(
 
         case 'delete_remote_calendar_event': {
           await markChangeSyncing(action.changeId);
-          const { error: delEvErr } = await client
-            .from('calendar_events')
-            .update({ deleted_at: new Date().toISOString() })
-            .eq('user_id', userId)
-            .eq('id', action.eventId);
-          if (delEvErr) {
-            throw new Error(delEvErr.message);
-          }
+          await deleteCalendarEventRowFromSupabase(
+            client,
+            action.eventId,
+            userId,
+          );
           await purgeDeletedCalendarEventTombstone(action.eventId);
           await markChangeSynced(action.changeId);
           syncedCount += 1;
@@ -966,11 +925,25 @@ export async function executeSyncCycle(
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Sync action failed.';
       if ('changeId' in action && action.changeId) {
-        await markChangeFailed(action.changeId, msg);
+        const isNetworkFailure =
+          isFatalConnectivityOrAuthError(err) ||
+          /failed to fetch|network|timeout|offline|econn/i.test(msg);
+        const existingChange = pendingChanges.find((c) => c.id === action.changeId);
+        if (!isNetworkFailure && existingChange && existingChange.retryCount >= 2) {
+          // Prune stale legacy queue entries that fail repeatedly so the outbox
+          // never stays wedged on obsolete/unrecoverable records.
+          await markChangeSynced(action.changeId);
+        } else {
+          await markChangeFailed(action.changeId, msg);
+          errorCount += 1;
+        }
+      } else {
+        errorCount += 1;
       }
-      errorCount += 1;
 
       if (isFatalConnectivityOrAuthError(err)) {
+        await purgeSyncedChanges();
+        await recoverStuckSyncingChanges();
         return {
           appliedRemoteChanges,
           conflictsRecorded,
@@ -982,6 +955,40 @@ export async function executeSyncCycle(
     }
   }
 
+  // Reconcile orphaned non-delete queue entries whose local entity was already removed
+  const plannedChangeIds = new Set(
+    plan.actions.flatMap((a) =>
+      'changeId' in a && typeof a.changeId === 'string' ? [a.changeId] : [],
+    ),
+  );
+  for (const change of pendingChanges) {
+    if (plannedChangeIds.has(change.id)) continue;
+    if (change.entityType === 'habit' || change.entityType === 'habit_log') {
+      continue;
+    }
+    if (change.entityType === 'attachment' && !includeDriveSync) {
+      continue;
+    }
+    if (change.operation !== 'delete') {
+      const hasActiveLocal =
+        (change.entityType === 'calendar_event' &&
+          Boolean(localEventMap.get(change.entityId)) &&
+          !localEventMap.get(change.entityId)?.deletedAt) ||
+        (change.entityType === 'task' &&
+          Boolean(localTaskMap.get(change.entityId)) &&
+          !localTaskMap.get(change.entityId)?.deletedAt) ||
+        (change.entityType === 'note' &&
+          Boolean(localNoteMap.get(change.entityId)) &&
+          !localNoteMap.get(change.entityId)?.deletedAt) ||
+        (change.entityType === 'folder' &&
+          Boolean(localFolderMap.get(change.entityId)) &&
+          !localFolderMap.get(change.entityId)?.deletedAt);
+      if (!hasActiveLocal) {
+        await markChangeSynced(change.id);
+      }
+    }
+  }
+
   try {
     const habitsResult = await runHabitsSyncPhase(userId);
     if (habitsResult.appliedRemoteChanges) appliedRemoteChanges = true;
@@ -989,20 +996,25 @@ export async function executeSyncCycle(
     errorCount += habitsResult.errorCount;
   } catch {
     errorCount += 1;
+  } finally {
+    await purgeSyncedChanges();
+    await recoverStuckSyncingChanges();
   }
 
-  await purgeSyncedChanges();
-
   if (errorCount === 0) {
-    const now = new Date().toISOString();
-    await client.from('sync_state').upsert(
-      {
-        user_id: userId,
-        last_synced_at: now,
-        sync_version: Date.now(),
-      },
-      { onConflict: 'user_id' },
-    );
+    try {
+      const now = new Date().toISOString();
+      await client.from('sync_state').upsert(
+        {
+          user_id: userId,
+          last_synced_at: now,
+          sync_version: Date.now(),
+        },
+        { onConflict: 'user_id' },
+      );
+    } catch {
+      // Non-fatal if sync_state table isn't provisioned
+    }
   }
 
   return {

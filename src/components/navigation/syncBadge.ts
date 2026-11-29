@@ -59,7 +59,7 @@ export function getSyncBadge(
     };
   }
 
-  if (status.state === 'syncing' || status.pendingCount > 0) {
+  if (status.state === 'syncing') {
     return {
       tone: 'syncing',
       label: 'Syncing...',

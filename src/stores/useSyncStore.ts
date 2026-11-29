@@ -16,6 +16,7 @@ import { useDriveStore } from './useDriveStore';
 
 interface SyncStoreState {
   status: SyncStatusSnapshot;
+  isSyncing: boolean;
   conflicts: SyncConflictRecord[];
   conflictsDialogOpen: boolean;
   resolvingConflictId: string | null;
@@ -33,6 +34,7 @@ interface SyncStoreState {
 
 export const useSyncStore = create<SyncStoreState>((set, get) => ({
   status: syncEngine.getSnapshot(),
+  isSyncing: syncEngine.getIsSyncing(),
   conflicts: [],
   conflictsDialogOpen: false,
   resolvingConflictId: null,
@@ -40,7 +42,10 @@ export const useSyncStore = create<SyncStoreState>((set, get) => ({
   initialize: () => {
     void get().refreshConflicts();
     return syncEngine.subscribeSnapshot((snapshot) => {
-      set({ status: snapshot });
+      set({
+        status: snapshot,
+        isSyncing: snapshot.state === 'syncing' || syncEngine.getIsSyncing(),
+      });
       void get().refreshConflicts();
     });
   },
@@ -53,13 +58,33 @@ export const useSyncStore = create<SyncStoreState>((set, get) => ({
   setConflictsDialogOpen: (open) => set({ conflictsDialogOpen: open }),
 
   syncNow: async (trigger = 'manual') => {
-    await syncEngine.triggerSync(trigger);
-    await get().refreshConflicts();
+    set({ isSyncing: true });
+    try {
+      await syncEngine.triggerSync(trigger);
+      if (trigger === 'manual') {
+        await useCalendarStore.getState().refreshEvents();
+      }
+      await get().refreshConflicts();
+    } finally {
+      set({
+        status: syncEngine.getSnapshot(),
+        isSyncing: syncEngine.getIsSyncing(),
+      });
+    }
   },
 
   retryFailed: async () => {
-    await syncEngine.retryFailed();
-    await get().refreshConflicts();
+    set({ isSyncing: true });
+    try {
+      await syncEngine.retryFailed();
+      await useCalendarStore.getState().refreshEvents();
+      await get().refreshConflicts();
+    } finally {
+      set({
+        status: syncEngine.getSnapshot(),
+        isSyncing: syncEngine.getIsSyncing(),
+      });
+    }
   },
 
   resolveConflict: async (conflictId, resolution) => {
