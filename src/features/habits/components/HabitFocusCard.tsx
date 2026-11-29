@@ -103,12 +103,12 @@ export const HabitFocusCard = memo(function HabitFocusCard({
       data-testid={`habit-focus-card-${habit.id}`}
       className="rounded-xl border border-border bg-card p-4 transition-colors duration-150 hover:border-border/90 [.forest_&]:border-[#1E2623] [.forest_&]:bg-[#0D1210] [.forest_&]:hover:border-[#2C3732] sm:p-5"
     >
-      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between md:gap-6">
+      <div className="flex flex-col gap-5 md:flex-row md:items-center md:justify-between md:gap-8">
         {/* Left Zone: Title + Tag + Menu / Mon–Sun Check-In / Inline Stats */}
         <div className="min-w-0 flex-1 space-y-4">
           {/* Top Row */}
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
               <span
                 className={cn(
                   'h-2.5 w-2.5 shrink-0 rounded-full',
@@ -119,17 +119,19 @@ export const HabitFocusCard = memo(function HabitFocusCard({
               <button
                 type="button"
                 onClick={() => onEdit(habit)}
-                className="truncate text-left font-['Plus_Jakarta_Sans',sans-serif] text-[15px] font-semibold tracking-[-0.015em] text-foreground hover:underline cursor-pointer"
+                className="min-w-0 flex-1 truncate text-left font-['Plus_Jakarta_Sans',sans-serif] text-base font-medium tracking-[-0.015em] text-foreground [.forest_&]:text-[#E4E8E6] hover:underline cursor-pointer"
               >
-                {habit.title}
+                {habit.title.trim() || 'Untitled habit'}
               </button>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
               <span className="shrink-0 rounded-md border border-border/80 bg-muted/40 px-2 py-0.5 text-[10px] font-medium text-muted-foreground [.forest_&]:border-[#1E2623] [.forest_&]:bg-[#131A17] [.forest_&]:text-[#8E9B95]">
                 {habit.category}
               </span>
-            </div>
 
-            {/* ... Action Menu (Edit / Archive / Delete) */}
-            <div className="relative shrink-0" ref={menuRef}>
+              {/* ... Action Menu (Edit / Archive / Delete) */}
+              <div className="relative shrink-0" ref={menuRef}>
               <button
                 type="button"
                 onClick={() => setMenuOpen((prev) => !prev)}
@@ -194,11 +196,12 @@ export const HabitFocusCard = memo(function HabitFocusCard({
                   </button>
                 </div>
               ) : null}
+              </div>
             </div>
           </div>
 
           {/* Middle Row: Mon–Sun Circular Check-in Strip */}
-          <div className="grid max-w-[392px] grid-cols-7 gap-1.5 sm:gap-2">
+          <div className="grid w-full max-w-[420px] grid-cols-7 gap-1.5 sm:gap-2.5 md:gap-3">
             {weekKeys.map((dateKey, idx) => {
               const isDone = completedSet.has(dateKey);
               const scheduled = isHabitScheduledOnDate(habit, dateKey);
@@ -235,7 +238,7 @@ export const HabitFocusCard = memo(function HabitFocusCard({
                     aria-label={`${habit.title} on ${dateKey}`}
                     title={`${dateKey}${!scheduled ? ' · Rest day' : isDone ? ' · Completed' : ''}`}
                     className={cn(
-                      'flex h-9 w-9 items-center justify-center rounded-full border transition-all cursor-pointer',
+                      'flex h-[34px] w-[34px] sm:h-9 sm:w-9 items-center justify-center rounded-full border transition-all cursor-pointer',
                       isDone
                         ? 'border-[#6fa38c] bg-[#4f7766]/35 text-[#b5dfd0] hover:bg-[#4f7766]/50'
                         : isToday
@@ -259,44 +262,34 @@ export const HabitFocusCard = memo(function HabitFocusCard({
             })}
           </div>
 
-          {/* Bottom Row: 3 Quiet Inline Stat Blocks */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-0.5">
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-[11px] text-muted-foreground">
-                Current Streak
+          {/* Bottom Row: Clean Horizontal Stats Row */}
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-x-4 gap-y-1.5 pt-0.5 text-xs">
+            <div className="inline-flex items-baseline gap-1 whitespace-nowrap">
+              <span className="text-muted-foreground">
+                Current Streak:
               </span>
-              <span className="text-xs font-semibold tabular-nums text-foreground">
+              <span className="font-semibold tabular-nums text-foreground">
                 {currentStreak}d
               </span>
             </div>
 
-            <span
-              className="h-3.5 w-px bg-border/80 [.forest_&]:bg-[#1E2623]"
-              aria-hidden="true"
-            />
-
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-[11px] text-muted-foreground">
-                Best Streak
+            <div className="inline-flex items-baseline gap-1 whitespace-nowrap">
+              <span className="text-muted-foreground">
+                Best Streak:
               </span>
-              <span className="text-xs font-semibold tabular-nums text-foreground">
+              <span className="font-semibold tabular-nums text-foreground">
                 {bestStreak}d
               </span>
             </div>
 
-            <span
-              className="hidden sm:block h-3.5 w-px bg-border/80 [.forest_&]:bg-[#1E2623]"
-              aria-hidden="true"
-            />
-
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-[11px] text-muted-foreground">
-                Consistency
+            <div className="inline-flex items-baseline gap-1 whitespace-nowrap">
+              <span className="text-muted-foreground">
+                Consistency:
               </span>
-              <span className="text-xs font-semibold tabular-nums text-foreground">
+              <span className="font-semibold tabular-nums text-foreground">
                 {consistency.percentage}%{' '}
                 <span className="font-normal text-muted-foreground">
-                  · {consistency.completed}/{consistency.scheduled}d
+                  ({consistency.completed}/{consistency.scheduled}d)
                 </span>
               </span>
             </div>
@@ -305,7 +298,7 @@ export const HabitFocusCard = memo(function HabitFocusCard({
 
         {/* Right Zone: 7-Row × 12-Week (84-Day) Consistency Matrix */}
         <div
-          className="shrink-0 border-t border-border/60 pt-3.5 [.forest_&]:border-[#1E2623] md:border-t-0 md:border-l md:pt-0 md:pl-6"
+          className="shrink-0 border-t border-border/60 pt-3.5 [.forest_&]:border-[#1E2623] md:border-t-0 md:border-l md:pt-0 md:pl-7"
           data-testid={`habit-matrix-12w-${habit.id}`}
         >
           <div className="mb-2 flex min-h-[14px] items-center justify-between gap-2 text-[10px] text-muted-foreground">

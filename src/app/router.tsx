@@ -42,6 +42,11 @@ const HabitsPage = lazy(() =>
     default: m.HabitsPage,
   })),
 );
+const FocusPage = lazy(() =>
+  import('@/features/focus/FocusPage').then((m) => ({
+    default: m.FocusPage,
+  })),
+);
 const SettingsPage = lazy(() =>
   import('@/features/settings/SettingsPage').then((m) => ({
     default: m.SettingsPage,
@@ -152,6 +157,14 @@ export const router = createBrowserRouter([
             element: (
               <LazyRoute label="Loading Habits…">
                 <HabitsPage />
+              </LazyRoute>
+            ),
+          },
+          {
+            path: 'focus',
+            element: (
+              <LazyRoute label="Loading Focus…">
+                <FocusPage />
               </LazyRoute>
             ),
           },

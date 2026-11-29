@@ -4,6 +4,8 @@ import { LoadingState } from '@/components/common/LoadingState';
 import { CommandPalette } from '@/components/navigation/CommandPalette';
 import { Sidebar } from '@/components/navigation/Sidebar';
 import { SyncConflictsDialog } from '@/components/navigation/SyncConflictsDialog';
+import { FloatingFocusMiniBar } from '@/features/focus/components/FloatingFocusMiniBar';
+import { useFocusAudio } from '@/hooks/useFocusAudio';
 import { useIsMobileShell } from '@/hooks/useIsMobileShell';
 import { useKeyboardShortcut } from '@/hooks/useKeyboardShortcut';
 import { useAppStore } from '@/stores/useAppStore';
@@ -20,6 +22,7 @@ const MobileAppShell = lazy(() =>
  * isolated from the minimalist mobile shell rendered below 768px or on Capacitor.
  */
 export function AppShell() {
+  useFocusAudio({ manageLifecycle: true });
   const isMobileShell = useIsMobileShell();
   const { pathname } = useLocation();
   const toggleCommandPalette = useAppStore(
@@ -60,6 +63,7 @@ export function AppShell() {
       </WorkspaceContainer>
       <CommandPalette />
       <SyncConflictsDialog />
+      <FloatingFocusMiniBar />
     </div>
   );
 }

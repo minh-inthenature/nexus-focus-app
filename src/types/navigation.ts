@@ -6,6 +6,7 @@ export type NavRouteId =
   | 'calendar'
   | 'tasks'
   | 'habits'
+  | 'focus'
   | 'settings';
 
 export interface NavItemConfig {

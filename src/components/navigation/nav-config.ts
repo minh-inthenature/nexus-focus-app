@@ -5,6 +5,7 @@ import {
   Home,
   Repeat,
   Settings,
+  Timer,
 } from 'lucide-react';
 import type { NavItemConfig } from '@/types/navigation';
 
@@ -38,6 +39,12 @@ export const PRIMARY_NAV_ITEMS: readonly NavItemConfig[] = [
     label: 'Habits',
     to: '/habits',
     icon: Repeat,
+  },
+  {
+    id: 'focus',
+    label: 'Focus',
+    to: '/focus',
+    icon: Timer,
   },
 ];
 

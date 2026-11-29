@@ -1,0 +1,59 @@
+import { db } from '@/services/storage/db';
+import {
+  pushFocusSessionToSupabase,
+  syncFocusSessionsWithSupabase,
+} from '@/services/storage/focusSessions.repository';
+import {
+  listActionableChanges,
+  markChangeFailed,
+  markChangeSynced,
+  markChangeSyncing,
+} from './syncQueue';
+
+/**
+ * Flushes queued `focus_session` mutations to Supabase sequentially, then
+ * pulls remote sessions so Focus totals stay consistent across devices.
+ */
+export async function runFocusSessionsSyncPhase(userId: string): Promise<{
+  appliedRemoteChanges: boolean;
+  syncedCount: number;
+  errorCount: number;
+}> {
+  const actionable = await listActionableChanges();
+  const focusChanges = actionable
+    .filter((c) => c.entityType === 'focus_session')
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+
+  let syncedCount = 0;
+  let errorCount = 0;
+
+  for (const change of focusChanges) {
+    await markChangeSyncing(change.id);
+    try {
+      const local = await db.focus_sessions.get(change.entityId);
+      if (local) {
+        await pushFocusSessionToSupabase(local, userId);
+      }
+      await markChangeSynced(change.id);
+      syncedCount += 1;
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Focus session sync failed.';
+      await markChangeFailed(change.id, msg);
+      errorCount += 1;
+    }
+  }
+
+  let appliedRemoteChanges = false;
+  try {
+    appliedRemoteChanges = await syncFocusSessionsWithSupabase(userId);
+  } catch {
+    errorCount += 1;
+  }
+
+  return {
+    appliedRemoteChanges,
+    syncedCount,
+    errorCount,
+  };
+}

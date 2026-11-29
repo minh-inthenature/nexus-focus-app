@@ -111,7 +111,7 @@ export function HabitsPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-[880px] 2xl:max-w-[1360px] space-y-6 px-4 py-6 sm:px-6 font-sans">
+    <div className="mx-auto w-full max-w-4xl space-y-6 px-4 py-6 sm:px-6 font-sans">
       <header className="flex flex-col gap-3 border-b border-white/[0.06] pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0 space-y-1">
           <h1
@@ -212,7 +212,7 @@ export function HabitsPage() {
         />
       ) : (
         <div
-          className="grid grid-cols-1 gap-4 2xl:grid-cols-2"
+          className="flex flex-col gap-4"
           data-testid="habits-matrix"
         >
           {visibleHabits.map((habit) => (

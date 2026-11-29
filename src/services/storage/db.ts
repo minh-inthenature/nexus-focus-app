@@ -200,6 +200,15 @@ export interface HabitLogRecord {
   readonly createdAt: ISODateString;
 }
 
+export interface FocusSessionRecord {
+  readonly id: EntityId;
+  readonly userId: EntityId;
+  readonly taskId: EntityId | null;
+  readonly taskTitle: string | null;
+  readonly durationMinutes: number;
+  readonly completedAt: ISODateString;
+}
+
 /**
  * Single local-first IndexedDB database for Nexus powered by Dexie.js.
  * Schema upgrades must increment version numbers rather than recreating stores
@@ -222,6 +231,7 @@ export class NexusDatabase extends Dexie {
   calendar_events!: Table<CalendarEventRecord, EntityId>;
   habits!: Table<HabitRecord, EntityId>;
   habit_logs!: Table<HabitLogRecord, EntityId>;
+  focus_sessions!: Table<FocusSessionRecord, EntityId>;
 
   constructor() {
     super('nexus_db');
@@ -331,6 +341,26 @@ export class NexusDatabase extends Dexie {
       calendar_events: 'id, userId, startAt, endAt, allDay, category, googleEventId, updatedAt, deletedAt',
       habits: 'id, userId, isArchived, sortOrder, createdAt',
       habit_logs: 'id, habitId, userId, completedDate, [habitId+completedDate]',
+    });
+
+    this.version(8).stores({
+      folders: 'id, parentId, name, updatedAt, deletedAt',
+      notes: 'id, folderId, title, isFavorite, isDaily, dailyDate, updatedAt, deletedAt',
+      note_links: 'id, sourceNoteId, targetNoteId, targetTitle, [sourceNoteId+targetNoteId]',
+      tags: 'id, &name',
+      note_tags: 'id, noteId, tagId, [noteId+tagId]',
+      attachments: 'id, noteId, fileName, mimeType, createdAt, deletedAt',
+      note_revisions: 'id, noteId, revision, createdAt',
+      offline_operations: 'id, entityType, entityId, queuedAt',
+      drive_note_mappings: 'id, &localNoteId, driveFileId, userId, updatedAt',
+      sync_changes: 'id, entityType, entityId, status, createdAt, [entityType+entityId]',
+      sync_conflicts: 'id, entityType, entityId, createdAt',
+      sync_meta: 'key',
+      tasks: 'id, userId, status, priority, dueDate, startDate, category, updatedAt, deletedAt',
+      calendar_events: 'id, userId, startAt, endAt, allDay, category, googleEventId, updatedAt, deletedAt',
+      habits: 'id, userId, isArchived, sortOrder, createdAt',
+      habit_logs: 'id, habitId, userId, completedDate, [habitId+completedDate]',
+      focus_sessions: 'id, userId, taskId, completedAt',
     });
   }
 }

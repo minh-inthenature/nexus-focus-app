@@ -6,11 +6,13 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Play,
   Repeat,
   Star,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useCalendarStore } from '@/features/calendar/stores/useCalendarStore';
+import { useFocusStore } from '@/features/focus/stores/useFocusStore';
 import {
   eventOccursOnDate,
   formatDayHeaderLabel,
@@ -54,6 +56,7 @@ const PRIORITY_BADGE: Record<TaskPriority, string> = {
  */
 export function MobileTodayView() {
   const navigate = useNavigate();
+  const launchForTask = useFocusStore((s) => s.launchForTask);
 
   const events = useCalendarStore((s) => s.events);
   const calendarInitialized = useCalendarStore((s) => s.initialized);
@@ -386,6 +389,20 @@ export function MobileTodayView() {
                       <span className="rounded-md border border-[#1E2623] bg-[#161D1A] px-1.5 py-0.5 text-[10px] font-medium text-[#9BA8A2] tabular-nums">
                         {durationLabel}
                       </span>
+                    )}
+                    {!isDone && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          launchForTask(task);
+                          navigate('/focus');
+                        }}
+                        aria-label={`Focus on ${task.title}`}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#7E8B85] active:bg-[#18221E] hover:text-[#6E9E88]"
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                      </button>
                     )}
                     <button
                       type="button"

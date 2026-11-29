@@ -14,7 +14,8 @@ export type SyncEntityType =
   | 'task'
   | 'calendar_event'
   | 'habit'
-  | 'habit_log';
+  | 'habit_log'
+  | 'focus_session';
 export type SyncOperation = 'create' | 'update' | 'delete';
 export type SyncChangeStatus = 'pending' | 'syncing' | 'synced' | 'failed';
 

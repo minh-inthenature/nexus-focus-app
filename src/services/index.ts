@@ -9,6 +9,7 @@ export {
   type EventCategory,
   type EventColor,
   type FolderRecord,
+  type FocusSessionRecord,
   type HabitAccentColor,
   type HabitCategory,
   type HabitFrequency,
@@ -44,6 +45,13 @@ export {
   localCalendarProvider,
   type CalendarProvider,
 } from './calendar/calendarProvider';
+export {
+  createFocusSession,
+  listFocusSessions,
+  pushFocusSessionToSupabase,
+  syncFocusSessionsWithSupabase,
+  type CreateFocusSessionInput,
+} from './storage/focusSessions.repository';
 export {
   createHabit,
   deleteHabit,

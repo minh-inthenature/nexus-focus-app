@@ -5,9 +5,11 @@ import {
   Clock,
   FileText,
   FolderKanban,
+  Play,
   Star,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { useFocusStore } from '@/features/focus/stores/useFocusStore';
 import {
   AnimatedTaskCheckbox,
   AnimatedTaskTitle,
@@ -60,6 +62,8 @@ export const TaskBoardView = memo(function TaskBoardView({
   onScheduleToday,
   onAddTaskToGroup,
 }: TaskBoardViewProps) {
+  const navigate = useNavigate();
+  const launchForTask = useFocusStore((s) => s.launchForTask);
   const [dragOverColumn, setDragOverColumn] = useState<TaskStatus | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<
     Record<string, boolean>
@@ -105,7 +109,7 @@ export const TaskBoardView = memo(function TaskBoardView({
           e.dataTransfer.effectAllowed = 'move';
         }}
         className={cn(
-          'space-y-2 rounded-xl border border-border bg-card p-3 transition-colors duration-150 hover:border-ring/60',
+          'group space-y-2 rounded-xl border border-border bg-card p-3 transition-colors duration-150 hover:border-ring/60',
           isSettling(task.id) && 'nexus-task-settling',
         )}
       >
@@ -130,6 +134,22 @@ export const TaskBoardView = memo(function TaskBoardView({
           >
             <AnimatedTaskTitle title={task.title} struck={visualDone} />
           </button>
+
+          {!isDone ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                launchForTask(task);
+                navigate('/focus');
+              }}
+              aria-label={`Focus on "${task.title}"`}
+              title="Focus on this task"
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-accent hover:text-[#6E9E88] cursor-pointer"
+            >
+              <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+            </button>
+          ) : null}
 
           {onToggleStarred ? (
             <button

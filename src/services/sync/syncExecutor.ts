@@ -52,6 +52,7 @@ import {
   upsertTaskRowToSupabase,
 } from './conflictResolver';
 import { buildSyncPlan } from './syncPlanner';
+import { runFocusSessionsSyncPhase } from './focusSync';
 import { runHabitsSyncPhase } from './habitsSync';
 import {
   listActionableChanges,
@@ -963,7 +964,11 @@ export async function executeSyncCycle(
   );
   for (const change of pendingChanges) {
     if (plannedChangeIds.has(change.id)) continue;
-    if (change.entityType === 'habit' || change.entityType === 'habit_log') {
+    if (
+      change.entityType === 'habit' ||
+      change.entityType === 'habit_log' ||
+      change.entityType === 'focus_session'
+    ) {
       continue;
     }
     if (change.entityType === 'attachment' && !includeDriveSync) {
@@ -994,6 +999,11 @@ export async function executeSyncCycle(
     if (habitsResult.appliedRemoteChanges) appliedRemoteChanges = true;
     syncedCount += habitsResult.syncedCount;
     errorCount += habitsResult.errorCount;
+
+    const focusResult = await runFocusSessionsSyncPhase(userId);
+    if (focusResult.appliedRemoteChanges) appliedRemoteChanges = true;
+    syncedCount += focusResult.syncedCount;
+    errorCount += focusResult.errorCount;
   } catch {
     errorCount += 1;
   } finally {

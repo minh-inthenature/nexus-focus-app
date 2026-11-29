@@ -8,12 +8,16 @@ import {
   RefreshCw,
   Repeat,
   Settings,
+  Timer,
 } from 'lucide-react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   getSyncBadge,
   SYNC_BADGE_DOT_CLASS,
 } from '@/components/navigation/syncBadge';
+import { FloatingFocusMiniBar } from '@/features/focus/components/FloatingFocusMiniBar';
+import { FocusPage } from '@/features/focus/FocusPage';
+import { useFocusStore } from '@/features/focus/stores/useFocusStore';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useSyncStore } from '@/stores/useSyncStore';
@@ -55,6 +59,10 @@ export function MobileAppShell() {
   const [createHabitOpen, setCreateHabitOpen] = useState(false);
 
   const isSettingsRoute = pathname.startsWith('/settings');
+  const isFocusRoute = pathname.startsWith('/focus');
+  const focusActive = useFocusStore(
+    (s) => s.status === 'running' || s.status === 'paused',
+  );
   const activeTab = resolveTabFromPath(pathname);
 
   useEffect(() => {
@@ -88,10 +96,10 @@ export function MobileAppShell() {
       {/* Safe-Area Mobile Top Header */}
       <header className="shrink-0 border-b border-[#1E2623] bg-[#0A0E0C] pt-[env(safe-area-inset-top)]">
         <div className="flex h-14 items-center justify-between px-4">
-          {isSettingsRoute ? (
+          {isSettingsRoute || isFocusRoute ? (
             <button
               type="button"
-              onClick={() => navigate('/')}
+              onClick={() => navigate(-1)}
               className="flex items-center gap-1.5 text-sm font-medium text-[#8AB8A3]"
             >
               <ArrowLeft className="h-4 w-4" />
@@ -131,6 +139,19 @@ export function MobileAppShell() {
                 )}
               />
             </button>
+            {!isFocusRoute && (
+              <button
+                type="button"
+                onClick={() => navigate('/focus')}
+                aria-label="Focus timer"
+                className={cn(
+                  'flex h-9 w-9 items-center justify-center rounded-lg active:bg-[#18221E]',
+                  focusActive ? 'text-[#6E9E88]' : 'text-[#7E8B85]',
+                )}
+              >
+                <Timer className="h-4 w-4" />
+              </button>
+            )}
             {!isSettingsRoute && (
               <button
                 type="button"
@@ -151,6 +172,8 @@ export function MobileAppShell() {
           <div className="px-4 py-4">
             <Outlet />
           </div>
+        ) : isFocusRoute ? (
+          <FocusPage />
         ) : activeTab === 'notes' ? (
           <MobileNotesView onOpenNote={(noteId) => setEditingNoteId(noteId)} />
         ) : activeTab === 'tasks' ? (
@@ -165,8 +188,10 @@ export function MobileAppShell() {
         )}
       </main>
 
+      <FloatingFocusMiniBar variant="mobile" />
+
       {/* Floating Quick-Capture Button (+) */}
-      {!isSettingsRoute && (
+      {!isSettingsRoute && !isFocusRoute && (
         <button
           type="button"
           onClick={() => {

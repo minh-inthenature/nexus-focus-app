@@ -1,5 +1,6 @@
-import { ArrowRight, Plus } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { ArrowRight, Play, Plus } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { useFocusStore } from '@/features/focus/stores/useFocusStore';
 import {
   AnimatedTaskCheckbox,
   AnimatedTaskTitle,
@@ -26,6 +27,8 @@ export function TaskOverviewWidget({
   onToggleComplete,
   onCreateTask,
 }: TaskOverviewWidgetProps) {
+  const navigate = useNavigate();
+  const launchForTask = useFocusStore((s) => s.launchForTask);
   const { isSettling, isVisuallyDone, handleToggle } =
     useDelayedTaskCompletion(onToggleComplete);
   const groups: Array<{
@@ -118,7 +121,7 @@ export function TaskOverviewWidget({
                       <div
                         key={task.id}
                         className={cn(
-                          '-mx-2 flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 transition-colors duration-150 ease-out hover:bg-accent/55',
+                          'group -mx-2 flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 transition-colors duration-150 ease-out hover:bg-accent/55',
                           isSettling(task.id) && 'nexus-task-settling',
                         )}
                       >
@@ -151,23 +154,41 @@ export function TaskOverviewWidget({
                           </Link>
                         </div>
 
-                        {task.dueDate ? (
-                          <Link
-                            to={`/calendar?date=${task.dueDate}`}
-                            className={cn(
-                              'shrink-0 text-[11px] tabular-nums hover:underline',
-                              group.isOverdue
-                                ? 'font-medium text-destructive'
-                                : 'text-muted-foreground',
-                            )}
-                          >
-                            {task.dueDate}
-                          </Link>
-                        ) : (
-                          <span className="shrink-0 text-[11px] text-muted-foreground capitalize">
-                            {task.priority}
-                          </span>
-                        )}
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {!isDone ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                launchForTask(task);
+                                navigate('/focus');
+                              }}
+                              aria-label={`Focus on "${task.title}"`}
+                              title="Focus on this task"
+                              className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-accent hover:text-[#6E9E88] cursor-pointer"
+                            >
+                              <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                            </button>
+                          ) : null}
+
+                          {task.dueDate ? (
+                            <Link
+                              to={`/calendar?date=${task.dueDate}`}
+                              className={cn(
+                                'shrink-0 text-[11px] tabular-nums hover:underline',
+                                group.isOverdue
+                                  ? 'font-medium text-destructive'
+                                  : 'text-muted-foreground',
+                              )}
+                            >
+                              {task.dueDate}
+                            </Link>
+                          ) : (
+                            <span className="shrink-0 text-[11px] text-muted-foreground capitalize">
+                              {task.priority}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     );
                   })}

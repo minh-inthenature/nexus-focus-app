@@ -6,9 +6,11 @@ import {
   FileText,
   FolderKanban,
   Pencil,
+  Play,
   Star,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { useFocusStore } from '@/features/focus/stores/useFocusStore';
 import {
   AnimatedTaskCheckbox,
   AnimatedTaskTitle,
@@ -66,6 +68,8 @@ export const TaskListView = memo(function TaskListView({
   onScheduleToday,
   onAddTaskToGroup,
 }: TaskListViewProps) {
+  const navigate = useNavigate();
+  const launchForTask = useFocusStore((s) => s.launchForTask);
   const [collapsedGroups, setCollapsedGroups] = useState<
     Record<string, boolean>
   >({});
@@ -283,6 +287,22 @@ export const TaskListView = memo(function TaskListView({
             <option value="in_progress">In progress</option>
             <option value="done">Done</option>
           </select>
+
+          {!isDone ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                launchForTask(task);
+                navigate('/focus');
+              }}
+              aria-label={`Focus on "${task.title}"`}
+              title="Focus on this task"
+              className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-accent hover:text-[#6E9E88] cursor-pointer"
+            >
+              <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+            </button>
+          ) : null}
 
           <button
             type="button"
