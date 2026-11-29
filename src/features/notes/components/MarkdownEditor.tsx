@@ -25,6 +25,7 @@ import { languages } from '@codemirror/language-data';
 import {
   Annotation,
   Compartment,
+  EditorSelection,
   EditorState,
   StateField,
 } from '@codemirror/state';
@@ -46,6 +47,10 @@ import {
   getCanvasElementCount,
 } from '@/features/notes/utils/canvasNote';
 import { renderExcalidrawSvg } from '@/features/notes/utils/excalidrawSvg';
+import {
+  computeMarkdownDelimiterBackspace,
+  computeMarkdownDelimiterInput,
+} from '@/features/notes/utils/markdownDelimiters';
 import { useTheme } from '@/hooks/useTheme';
 import { buildFolderPathMap, type FolderRecord, type NoteRecord } from '@/services';
 import type { ResolvedTheme } from '@/types/theme';
@@ -611,7 +616,46 @@ export const MarkdownEditor = forwardRef<
         highlightCompartmentRef.current.of(
           syntaxHighlighting(buildHighlightStyle(resolvedTheme)),
         ),
+        EditorView.inputHandler.of((view, from, to, text) => {
+          if (view.state.selection.ranges.length !== 1) return false;
+          const edit = computeMarkdownDelimiterInput(
+            view.state.doc.toString(),
+            from,
+            to,
+            text,
+          );
+          if (!edit) return false;
+          view.dispatch({
+            changes: { from: edit.from, to: edit.to, insert: edit.insert },
+            selection: EditorSelection.range(
+              edit.selectionStart,
+              edit.selectionEnd,
+            ),
+            userEvent: 'input.type',
+          });
+          return true;
+        }),
         keymap.of([
+          {
+            key: 'Backspace',
+            run: (view) => {
+              if (view.state.selection.ranges.length !== 1) return false;
+              const main = view.state.selection.main;
+              if (!main.empty) return false;
+              const edit = computeMarkdownDelimiterBackspace(
+                view.state.doc.toString(),
+                main.from,
+                main.to,
+              );
+              if (!edit) return false;
+              view.dispatch({
+                changes: { from: edit.from, to: edit.to, insert: edit.insert },
+                selection: EditorSelection.cursor(edit.selectionStart),
+                userEvent: 'delete.backward',
+              });
+              return true;
+            },
+          },
           {
             key: 'Mod-b',
             run: (view) => wrapSelection(view, '**', '**', 'bold text'),

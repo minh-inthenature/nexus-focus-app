@@ -19,6 +19,11 @@ import { MarkdownPreview } from '@/features/notes/components/MarkdownPreview';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
 import { isCanvasNote } from '@/features/notes/utils/canvasNote';
 import {
+  applyDelimiterEdit,
+  computeMarkdownDelimiterBackspace,
+  computeMarkdownDelimiterInput,
+} from '@/features/notes/utils/markdownDelimiters';
+import {
   applyPlainTextTab,
   countTextMetrics,
   isTextNote,
@@ -302,17 +307,41 @@ export function MobileNoteEditor({
             value={contentDraft}
             onChange={(e) => handleContentChange(e.target.value)}
             onKeyDown={(e) => {
-              if (!textOnly || e.key !== 'Tab') return;
-              e.preventDefault();
               const el = e.currentTarget;
-              applyPlainEdit(
-                applyPlainTextTab(
-                  contentDraft,
-                  el.selectionStart ?? 0,
-                  el.selectionEnd ?? 0,
-                  e.shiftKey,
-                ),
-              );
+              const start = el.selectionStart ?? 0;
+              const end = el.selectionEnd ?? 0;
+
+              if (textOnly) {
+                if (e.key !== 'Tab') return;
+                e.preventDefault();
+                applyPlainEdit(
+                  applyPlainTextTab(contentDraft, start, end, e.shiftKey),
+                );
+                return;
+              }
+
+              if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+              const edit =
+                e.key === 'Backspace'
+                  ? computeMarkdownDelimiterBackspace(contentDraft, start, end)
+                  : e.key.length === 1
+                    ? computeMarkdownDelimiterInput(
+                        contentDraft,
+                        start,
+                        end,
+                        e.key,
+                      )
+                    : null;
+
+              if (edit) {
+                e.preventDefault();
+                applyPlainEdit({
+                  value: applyDelimiterEdit(contentDraft, edit),
+                  selectionStart: edit.selectionStart,
+                  selectionEnd: edit.selectionEnd,
+                });
+              }
             }}
             onBlur={() => void flushContentSave()}
             placeholder={
