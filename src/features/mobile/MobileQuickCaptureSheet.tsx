@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { CheckSquare, FileText, X } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { CheckSquare, ChevronDown, FileText, Folder, X } from 'lucide-react';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
 import { useTasksStore } from '@/features/tasks/stores/useTasksStore';
 import {
@@ -9,6 +9,7 @@ import {
   parseQuickAddTaskInput,
 } from '@/features/tasks/utils/taskFilters';
 import { cn } from '@/utils/cn';
+import { MobileFolderPickerSheet } from './MobileFolderPickerSheet';
 
 export interface MobileQuickCaptureSheetProps {
   open: boolean;
@@ -21,7 +22,7 @@ type QuickScheduleChoice = 'today' | 'tomorrow' | 'backlog';
 
 /**
  * Fast bottom-sheet modal launched from the floating `+` button for zero-friction
- * Quick Note (saved to Inbox or root) and Quick Task capture.
+ * Quick Note (defaulting to active folder pill, Inbox, or Uncategorized) and Quick Task capture.
  */
 export function MobileQuickCaptureSheet({
   open,
@@ -29,6 +30,7 @@ export function MobileQuickCaptureSheet({
   onOpenNote,
 }: MobileQuickCaptureSheetProps) {
   const folders = useNotesStore((s) => s.folders);
+  const selectedFolderFilterId = useNotesStore((s) => s.selectedFolderFilterId);
   const notesInitialized = useNotesStore((s) => s.initialized);
   const initNotes = useNotesStore((s) => s.initialize);
   const createNote = useNotesStore((s) => s.createNote);
@@ -45,6 +47,8 @@ export function MobileQuickCaptureSheet({
   const [noteTitle, setNoteTitle] = useState('');
   const [noteBody, setNoteBody] = useState('');
   const [noteType, setNoteType] = useState<'markdown' | 'text'>('markdown');
+  const [noteFolderId, setNoteFolderId] = useState<string | null>(null);
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
 
   // Quick Task fields
   const [taskTitle, setTaskTitle] = useState('');
@@ -58,6 +62,23 @@ export function MobileQuickCaptureSheet({
     if (!tasksInitialized) void initTasks();
   }, [open, notesInitialized, initNotes, tasksInitialized, initTasks]);
 
+  useEffect(() => {
+    if (!open) return;
+    if (selectedFolderFilterId) {
+      setNoteFolderId(selectedFolderFilterId);
+    } else {
+      const inboxFolder = folders.find(
+        (f) => f.name.trim().toLowerCase() === 'inbox',
+      );
+      setNoteFolderId(inboxFolder?.id ?? null);
+    }
+  }, [open, selectedFolderFilterId, folders]);
+
+  const activeFolderName = useMemo(() => {
+    if (!noteFolderId) return 'Uncategorized';
+    return folders.find((f) => f.id === noteFolderId)?.name ?? 'Uncategorized';
+  }, [folders, noteFolderId]);
+
   if (!open) return null;
 
   const existingGroups = extractAllTaskGroups(tasks);
@@ -66,6 +87,7 @@ export function MobileQuickCaptureSheet({
     setNoteTitle('');
     setNoteBody('');
     setNoteType('markdown');
+    setFolderPickerOpen(false);
     setTaskTitle('');
     setTaskGroup('');
     setScheduleChoice('today');
@@ -83,9 +105,6 @@ export function MobileQuickCaptureSheet({
 
     setSaving(true);
     try {
-      const inboxFolder = folders.find(
-        (f) => f.name.trim().toLowerCase() === 'inbox',
-      );
       const derivedTitle =
         trimmedTitle ||
         trimmedBody.split(/\r?\n/)[0]?.slice(0, 48).trim() ||
@@ -95,7 +114,7 @@ export function MobileQuickCaptureSheet({
         title: derivedTitle,
         content: trimmedBody,
         type: noteType,
-        folderId: inboxFolder?.id ?? null,
+        folderId: noteFolderId,
       });
       resetFields();
       if (openAfterSave) {
@@ -195,29 +214,43 @@ export function MobileQuickCaptureSheet({
 
         {mode === 'note' ? (
           <div className="space-y-3">
-            <div className="flex items-center gap-1.5">
-              {(
-                [
-                  { id: 'markdown', label: 'Markdown (.md)' },
-                  { id: 'text', label: 'Text (.txt)' },
-                ] as const
-              ).map((kind) => (
-                <button
-                  key={kind.id}
-                  type="button"
-                  onClick={() => setNoteType(kind.id)}
-                  aria-pressed={noteType === kind.id}
-                  className={cn(
-                    'rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors',
-                    noteType === kind.id
-                      ? 'border-[#8AB8A3]/45 bg-[#18221E] text-[#8AB8A3]'
-                      : 'border-[#1E2623] bg-[#0D1210] text-[#7E8B85]',
-                  )}
-                >
-                  {kind.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                {(
+                  [
+                    { id: 'markdown', label: 'Markdown (.md)' },
+                    { id: 'text', label: 'Text (.txt)' },
+                  ] as const
+                ).map((kind) => (
+                  <button
+                    key={kind.id}
+                    type="button"
+                    onClick={() => setNoteType(kind.id)}
+                    aria-pressed={noteType === kind.id}
+                    className={cn(
+                      'rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors',
+                      noteType === kind.id
+                        ? 'border-[#8AB8A3]/45 bg-[#18221E] text-[#8AB8A3]'
+                        : 'border-[#1E2623] bg-[#0D1210] text-[#7E8B85]',
+                    )}
+                  >
+                    {kind.label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setFolderPickerOpen(true)}
+                aria-label="Select note folder"
+                className="inline-flex max-w-[160px] items-center gap-1.5 rounded-full border border-[#1E2623] bg-[#0D1210] px-2.5 py-1 text-[11px] font-medium text-[#8AB8A3] active:bg-[#18221E]"
+              >
+                <Folder className="h-3 w-3 shrink-0" />
+                <span className="truncate">{activeFolderName}</span>
+                <ChevronDown className="h-3 w-3 shrink-0 text-[#7E8B85]" />
+              </button>
             </div>
+
             <input
               type="text"
               value={noteTitle}
@@ -229,7 +262,7 @@ export function MobileQuickCaptureSheet({
             <textarea
               value={noteBody}
               onChange={(e) => setNoteBody(e.target.value)}
-              placeholder="Write a quick note (auto-saved to Inbox)…"
+              placeholder={`Write a quick note (${activeFolderName})…`}
               aria-label="Quick note body"
               rows={4}
               autoFocus
@@ -312,11 +345,21 @@ export function MobileQuickCaptureSheet({
               disabled={saving || !taskTitle.trim()}
               className="h-10 w-full rounded-xl bg-[#d97757] text-xs font-semibold text-[#0A0E0C] disabled:opacity-40"
             >
-              Add Task
+              {saving ? 'Adding…' : 'Add Task'}
             </button>
           </form>
         )}
       </div>
+
+      <MobileFolderPickerSheet
+        open={folderPickerOpen}
+        title="Save Note to Folder"
+        selectedFolderId={noteFolderId}
+        onSelect={(folderId) => {
+          setNoteFolderId(folderId);
+        }}
+        onClose={() => setFolderPickerOpen(false)}
+      />
     </div>
   );
 }

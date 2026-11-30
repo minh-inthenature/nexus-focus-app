@@ -24,6 +24,7 @@ export { habitLogEntityId, parseHabitLogEntityId };
 export interface CreateHabitInput {
   readonly userId?: string;
   readonly title: string;
+  readonly description?: string;
   readonly category?: HabitCategory;
   readonly frequency?: HabitFrequency;
   readonly targetDays?: readonly number[];
@@ -33,6 +34,7 @@ export interface CreateHabitInput {
 
 export interface UpdateHabitPatch {
   readonly title?: string;
+  readonly description?: string | null;
   readonly category?: HabitCategory;
   readonly frequency?: HabitFrequency;
   readonly targetDays?: readonly number[];
@@ -41,12 +43,6 @@ export interface UpdateHabitPatch {
   readonly isArchived?: boolean;
 }
 
-const VALID_CATEGORIES = new Set<HabitCategory>([
-  'Study',
-  'Health',
-  'Focus',
-  'Personal',
-]);
 const VALID_FREQUENCIES = new Set<HabitFrequency>([
   'daily',
   'weekdays',
@@ -59,6 +55,12 @@ const VALID_ACCENTS = new Set<HabitAccentColor>([
   'terracotta',
   'violet',
 ]);
+
+function normalizeHabitCategory(raw: unknown): HabitCategory {
+  if (typeof raw !== 'string') return 'Personal';
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed.slice(0, 40) : 'Personal';
+}
 
 function resolveTargetDays(
   frequency: HabitFrequency,
@@ -100,7 +102,8 @@ export async function createHabit(input: CreateHabitInput): Promise<HabitRecord>
   }
 
   const frequency: HabitFrequency = input.frequency ?? 'daily';
-  const category: HabitCategory = input.category ?? 'Personal';
+  const category: HabitCategory = normalizeHabitCategory(input.category);
+  const description = input.description?.trim() || undefined;
   const accentColor: HabitAccentColor = input.accentColor ?? 'sage';
   const targetDays = resolveTargetDays(frequency, input.targetDays);
   const existing = await db.habits.toArray();
@@ -111,6 +114,7 @@ export async function createHabit(input: CreateHabitInput): Promise<HabitRecord>
     id: createUuid(),
     userId: input.userId || 'local',
     title,
+    ...(description ? { description } : {}),
     category,
     frequency,
     targetDays,
@@ -153,10 +157,22 @@ export async function updateHabit(
         )
       : [...existing.targetDays];
 
+  const nextDescription =
+    patch.description === null
+      ? undefined
+      : patch.description !== undefined
+        ? patch.description.trim() || undefined
+        : existing.description;
+
+  const { description: _prevDesc, ...existingWithoutDesc } = existing;
   const updated: HabitRecord = {
-    ...existing,
+    ...existingWithoutDesc,
     title: nextTitle,
-    category: patch.category ?? existing.category,
+    ...(nextDescription ? { description: nextDescription } : {}),
+    category:
+      patch.category !== undefined
+        ? normalizeHabitCategory(patch.category)
+        : existing.category,
     frequency: nextFrequency,
     targetDays: nextTargetDays,
     accentColor: patch.accentColor ?? existing.accentColor,
@@ -240,25 +256,52 @@ export async function pushHabitToSupabase(
   const client = getSupabaseClient();
   if (!client || !userId || userId === 'local') return;
 
-  const { error } = await client.from('habits').upsert(
-    {
-      id: habit.id,
-      user_id: userId,
-      title: habit.title,
-      category: habit.category,
-      frequency: habit.frequency,
-      target_days: [...habit.targetDays],
-      accent_color: habit.accentColor,
-      sort_order: habit.sortOrder,
-      is_archived: habit.isArchived,
-      created_at: habit.createdAt,
-      updated_at: habit.updatedAt,
-    },
-    { onConflict: 'id' },
-  );
+  const basePayload = {
+    id: habit.id,
+    user_id: userId,
+    title: habit.title,
+    category: habit.category,
+    frequency: habit.frequency,
+    target_days: [...habit.targetDays],
+    accent_color: habit.accentColor,
+    sort_order: habit.sortOrder,
+    is_archived: habit.isArchived,
+    created_at: habit.createdAt,
+    updated_at: habit.updatedAt,
+  };
 
-  if (error && !isMissingHabitTableError(error)) {
+  const fullPayload = {
+    ...basePayload,
+    description: habit.description ?? null,
+  };
+
+  const { error } = await client
+    .from('habits')
+    .upsert(fullPayload, { onConflict: 'id' });
+
+  if (!error || isMissingHabitTableError(error)) return;
+
+  // Fallback if `description` column or relaxed `category` check migration wasn't applied yet
+  const isSchemaOrCategoryCheck =
+    error.code === 'PGRST204' ||
+    error.code === '42703' ||
+    error.code === '23514' ||
+    /description|category|schema cache/i.test(error.message ?? '');
+
+  if (!isSchemaOrCategoryCheck) {
     throw new Error(error.message);
+  }
+
+  const presetCategories = new Set(['Study', 'Health', 'Focus', 'Personal']);
+  const safeCategory = presetCategories.has(habit.category)
+    ? habit.category
+    : 'Personal';
+  const fallback = await client
+    .from('habits')
+    .upsert({ ...basePayload, category: safeCategory }, { onConflict: 'id' });
+
+  if (fallback.error && !isMissingHabitTableError(fallback.error)) {
+    throw new Error(fallback.error.message);
   }
 }
 
@@ -354,18 +397,22 @@ export async function syncHabitsWithSupabase(userId: string): Promise<boolean> {
   );
 
   const remoteHabits: HabitRecord[] = (habitsRes.data ?? []).map((r) => {
-    const cat = String(r.category) as HabitCategory;
     const freq = String(r.frequency) as HabitFrequency;
     const color = String(r.accent_color) as HabitAccentColor;
     const frequency = VALID_FREQUENCIES.has(freq) ? freq : 'daily';
     const rawDays = Array.isArray(r.target_days)
       ? r.target_days.map(Number)
       : undefined;
+    const desc =
+      typeof r.description === 'string' && r.description.trim()
+        ? r.description.trim()
+        : undefined;
     return {
       id: String(r.id),
       userId: String(r.user_id),
       title: String(r.title),
-      category: VALID_CATEGORIES.has(cat) ? cat : 'Personal',
+      ...(desc ? { description: desc } : {}),
+      category: normalizeHabitCategory(r.category),
       frequency,
       targetDays: resolveTargetDays(frequency, rawDays),
       accentColor: VALID_ACCENTS.has(color) ? color : 'sage',
@@ -401,6 +448,7 @@ export async function syncHabitsWithSupabase(userId: string): Promise<boolean> {
       local &&
       remote.updatedAt === local.updatedAt &&
       (remote.title !== local.title ||
+        (remote.description ?? undefined) !== (local.description ?? undefined) ||
         remote.category !== local.category ||
         remote.frequency !== local.frequency ||
         remote.accentColor !== local.accentColor ||

@@ -200,6 +200,12 @@ export const HabitFocusCard = memo(function HabitFocusCard({
             </div>
           </div>
 
+          {habit.description ? (
+            <p className="truncate text-xs text-muted-foreground [.forest_&]:text-[#7E8B85]">
+              {habit.description}
+            </p>
+          ) : null}
+
           {/* Middle Row: Mon–Sun Circular Check-in Strip */}
           <div className="grid w-full max-w-[420px] grid-cols-7 gap-1.5 sm:gap-2.5 md:gap-3">
             {weekKeys.map((dateKey, idx) => {

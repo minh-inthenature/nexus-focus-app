@@ -1,32 +1,82 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Archive, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import {
-  addDays,
-  getTodayDateKey,
-} from '@/features/calendar/utils/calendarDateUtils';
-import { HabitFocusCard } from '@/features/habits/components/HabitFocusCard';
-import { useHabitsStore } from '@/features/habits/stores/useHabitsStore';
+  Archive,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Flame,
+  Plus,
+} from 'lucide-react';
+import { parseDateKeyToLocal } from '@/features/calendar/utils/calendarDateUtils';
 import {
   buildHabitCompletedSetMap,
-  calculateHabitsSummaryPulse,
-  formatShortHabitWeekRange,
-  getTwelveWeekMatrixColumns,
-  getWeekDateKeys,
+  calculateHabitStreak,
+  getHabitAccentMeta,
+  isHabitScheduledOnDate,
 } from '@/features/habits/utils/habitUtils';
+import { useHabitsStore } from '@/features/habits/stores/useHabitsStore';
+import { MobileHabitSheet } from '@/features/mobile/MobileHabitSheet';
 import type { HabitRecord } from '@/services';
 import { cn } from '@/utils/cn';
-import { MobileHabitSheet } from './MobileHabitSheet';
-
-const EMPTY_COMPLETED_DATES: ReadonlySet<string> = new Set();
 
 export interface MobileHabitsViewProps {
   externalCreateOpen?: boolean;
   onCloseExternalCreate?: () => void;
 }
 
+const DAY_INITIALS_MON_FIRST = ['M', 'T', 'W', 'T', 'F', 'S', 'S'] as const;
+
+function toLocalDateKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function buildWeekDays(todayKey: string, weekOffset: number) {
+  const today = parseDateKeyToLocal(todayKey);
+  const mondayOffset = (today.getDay() + 6) % 7;
+  const monday = new Date(today);
+  monday.setDate(today.getDate() - mondayOffset + weekOffset * 7);
+
+  return Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(monday);
+    day.setDate(monday.getDate() + index);
+    const dateKey = toLocalDateKey(day);
+    return {
+      dateKey,
+      letter: DAY_INITIALS_MON_FIRST[index] ?? '',
+      dayNum: day.getDate(),
+      isToday: dateKey === todayKey,
+      isFuture: dateKey > todayKey,
+    };
+  });
+}
+
+function formatWeekLabel(
+  weekOffset: number,
+  weekDays: ReadonlyArray<{ dateKey: string }>,
+): string {
+  if (weekOffset === 0) return 'This Week';
+  if (weekOffset === -1) return 'Last Week';
+  const firstDay = weekDays[0];
+  const lastDay = weekDays[weekDays.length - 1];
+  if (!firstDay || !lastDay) return 'Week';
+  const start = parseDateKeyToLocal(firstDay.dateKey).toLocaleDateString(
+    'en-US',
+    { month: 'short', day: 'numeric' },
+  );
+  const end = parseDateKeyToLocal(lastDay.dateKey).toLocaleDateString(
+    'en-US',
+    { month: 'short', day: 'numeric' },
+  );
+  return `${start} – ${end}`;
+}
+
 /**
- * Mobile Habits tab pairing a compact week switcher and inline summary pulse
- * with self-contained Habit Focus Cards and stacked 12-week matrices.
+ * Compact mobile Habits workspace with an interactive Mon–Sun week selector strip,
+ * single-tap left check circles, and right-body tap targets opening the Detail & Edit sheet.
  */
 export function MobileHabitsView({
   externalCreateOpen = false,
@@ -38,162 +88,391 @@ export function MobileHabitsView({
   const initialize = useHabitsStore((s) => s.initialize);
   const toggleCompletion = useHabitsStore((s) => s.toggleCompletion);
   const toggleArchiveHabit = useHabitsStore((s) => s.toggleArchiveHabit);
-  const deleteHabit = useHabitsStore((s) => s.deleteHabit);
 
-  const todayKey = getTodayDateKey();
-  const [weekAnchorKey, setWeekAnchorKey] = useState(todayKey);
+  const todayKey = toLocalDateKey(new Date());
+  const [weekOffset, setWeekOffset] = useState(0);
+  const [selectedDateKey, setSelectedDateKey] = useState(todayKey);
   const [showArchived, setShowArchived] = useState(false);
-  const [localCreateOpen, setLocalCreateOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<HabitRecord | null>(null);
 
   useEffect(() => {
-    if (!initialized) void initialize();
+    if (externalCreateOpen) {
+      setEditingHabit(null);
+      setSheetOpen(true);
+    }
+  }, [externalCreateOpen]);
+
+  useEffect(() => {
+    if (!initialized) {
+      void initialize();
+    }
   }, [initialized, initialize]);
 
-  const weekKeys = useMemo(
-    () => getWeekDateKeys(weekAnchorKey),
-    [weekAnchorKey],
+  const weekDays = useMemo(
+    () => buildWeekDays(todayKey, weekOffset),
+    [todayKey, weekOffset],
   );
-  const weekRangeLabel = useMemo(
-    () => formatShortHabitWeekRange(weekKeys),
-    [weekKeys],
-  );
-  const matrixColumns = useMemo(
-    () => getTwelveWeekMatrixColumns(todayKey),
-    [todayKey],
-  );
+
   const completedMap = useMemo(() => buildHabitCompletedSetMap(logs), [logs]);
 
   const activeHabits = useMemo(
     () => habits.filter((h) => !h.isArchived),
     [habits],
   );
+
   const archivedHabits = useMemo(
     () => habits.filter((h) => h.isArchived),
     [habits],
   );
-  const visibleHabits = showArchived ? archivedHabits : activeHabits;
 
-  const pulse = useMemo(
+  const completedOnSelectedCount = useMemo(
     () =>
-      calculateHabitsSummaryPulse(activeHabits, completedMap, weekKeys, todayKey),
-    [activeHabits, completedMap, weekKeys, todayKey],
+      activeHabits.filter((habit) =>
+        (completedMap.get(habit.id) ?? new Set<string>()).has(selectedDateKey),
+      ).length,
+    [activeHabits, completedMap, selectedDateKey],
   );
 
-  const sheetOpen = externalCreateOpen || localCreateOpen || editingHabit !== null;
-
-  const handleCloseSheet = () => {
-    setLocalCreateOpen(false);
-    setEditingHabit(null);
-    onCloseExternalCreate?.();
+  const handleShiftWeek = (delta: number) => {
+    const nextOffset = Math.min(0, weekOffset + delta);
+    setWeekOffset(nextOffset);
+    if (nextOffset === 0) {
+      setSelectedDateKey(todayKey);
+    } else {
+      const nextDays = buildWeekDays(todayKey, nextOffset);
+      const lastSelectable =
+        [...nextDays].reverse().find((d) => !d.isFuture) ?? nextDays[0];
+      if (lastSelectable) {
+        setSelectedDateKey(lastSelectable.dateKey);
+      }
+    }
   };
 
+  const openCreateSheet = () => {
+    setEditingHabit(null);
+    setSheetOpen(true);
+  };
+
+  const openDetailSheet = (habit: HabitRecord) => {
+    setEditingHabit(habit);
+    setSheetOpen(true);
+  };
+
+  const weekLabel = formatWeekLabel(weekOffset, weekDays);
+
   return (
-    <div className="px-4 py-4 space-y-4 font-sans">
-      {/* Inline Pulse & Week Controls */}
-      <div className="space-y-2.5">
+    <div className="flex h-full flex-col bg-[#0A0E0C]">
+      {/* Header */}
+      <div className="shrink-0 border-b border-[#1E2623] bg-[#0A0E0C] px-4 pt-3 pb-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="inline-flex items-center rounded-lg border border-[#1E2623] bg-[#111614] p-0.5">
+          <div>
+            <h1 className="font-['Plus_Jakarta_Sans',sans-serif] text-xl font-semibold tracking-tight text-[#E4E8E6]">
+              Habits
+            </h1>
+            <p
+              data-testid="mobile-habits-counter"
+              className="mt-0.5 text-xs tabular-nums text-[#7E8B85]"
+            >
+              {activeHabits.length > 0
+                ? `${completedOnSelectedCount}/${activeHabits.length} completed`
+                : 'No active habits yet'}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={openCreateSheet}
+            data-testid="mobile-new-habit-btn"
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-[#d97757] px-3 text-xs font-medium text-white shadow-sm active:bg-[#c56749]"
+          >
+            <Plus className="h-3.5 w-3.5 stroke-[2.25]" />
+            <span>New Habit</span>
+          </button>
+        </div>
+
+        {/* Week Navigation + 7-Day Selector Strip */}
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <div className="inline-flex items-center rounded-lg border border-[#1E2623] bg-[#0D1210] p-0.5 text-[11px] text-[#9DB0A8]">
             <button
               type="button"
-              onClick={() => setWeekAnchorKey((k) => addDays(k, -7))}
+              onClick={() => handleShiftWeek(-1)}
               aria-label="Previous week"
-              className="flex h-7 w-7 items-center justify-center rounded-md text-[#7E8B85] transition-colors active:bg-[#18221E] hover:text-[#E4E8E6]"
+              className="flex h-6 w-6 items-center justify-center rounded-md text-[#7E8B85] active:bg-[#18221E] active:text-[#E4E8E6]"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
-              onClick={() => setWeekAnchorKey(todayKey)}
-              className="px-2.5 text-xs font-medium text-[#E4E8E6]"
+              onClick={() => {
+                setWeekOffset(0);
+                setSelectedDateKey(todayKey);
+              }}
+              className="px-2 font-medium text-[#E4E8E6]"
             >
-              This Week
+              {weekLabel}
             </button>
             <button
               type="button"
-              onClick={() => setWeekAnchorKey((k) => addDays(k, 7))}
+              disabled={weekOffset >= 0}
+              onClick={() => handleShiftWeek(1)}
               aria-label="Next week"
-              className="flex h-7 w-7 items-center justify-center rounded-md text-[#7E8B85] transition-colors active:bg-[#18221E] hover:text-[#E4E8E6]"
+              className="flex h-6 w-6 items-center justify-center rounded-md text-[#7E8B85] active:bg-[#18221E] active:text-[#E4E8E6] disabled:opacity-30"
             >
               <ChevronRight className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            {archivedHabits.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowArchived((prev) => !prev)}
-                className={cn(
-                  'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium',
-                  showArchived
-                    ? 'border-[#6fa38c]/45 bg-[#18221E] text-[#6fa38c]'
-                    : 'border-[#1E2623] bg-[#111614] text-[#7E8B85]',
-                )}
-              >
-                <Archive className="h-3 w-3" />
-                <span>{showArchived ? 'Active' : `${archivedHabits.length}`}</span>
-              </button>
-            )}
+          {selectedDateKey !== todayKey ? (
             <button
               type="button"
-              onClick={() => setLocalCreateOpen(true)}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#d97e5a] px-2.5 py-1.5 text-xs font-semibold text-[#0A0E0C] active:bg-[#e18c6a]"
+              onClick={() => {
+                setWeekOffset(0);
+                setSelectedDateKey(todayKey);
+              }}
+              className="text-[11px] font-medium text-[#8AB8A3]"
             >
-              <Plus className="h-3.5 w-3.5 stroke-[2.25]" />
-              <span>Habit</span>
+              Jump to Today
             </button>
-          </div>
+          ) : null}
         </div>
 
-        <p className="text-[11px] leading-relaxed text-[#7E8B85] tabular-nums">
-          {activeHabits.length > 0
-            ? `${pulse.weekRangeLabel} · ${pulse.todayDone}/${pulse.todayTotal} today · ${pulse.weekRate}% this week · ${pulse.bestStreak}d best streak`
-            : `${weekRangeLabel} · Daily & weekly consistency tracker`}
-        </p>
+        <div className="mt-2.5 grid grid-cols-7 gap-1.5">
+          {weekDays.map((day) => {
+            const selected = day.dateKey === selectedDateKey;
+            return (
+              <button
+                key={day.dateKey}
+                type="button"
+                disabled={day.isFuture}
+                data-testid={`mobile-habit-day-${day.dateKey}`}
+                onClick={() => setSelectedDateKey(day.dateKey)}
+                aria-pressed={selected}
+                aria-label={`Select ${day.dateKey}`}
+                className={cn(
+                  'flex flex-col items-center justify-center rounded-xl border py-1.5 transition-colors',
+                  day.isFuture
+                    ? 'cursor-not-allowed border-[#161C19] bg-[#0B0F0D] text-[#3B443F]'
+                    : selected
+                      ? 'border-[#6E9E88] bg-[#16221D] text-[#E4E8E6]'
+                      : 'border-[#1E2623] bg-[#0D1210] text-[#7E8B85] active:bg-[#151D1A]',
+                )}
+              >
+                <span
+                  className={cn(
+                    'text-[10px] font-medium',
+                    day.isToday && !selected && 'text-[#d97e5a]',
+                  )}
+                >
+                  {day.letter}
+                </span>
+                <span
+                  className={cn(
+                    'mt-0.5 text-xs font-semibold tabular-nums',
+                    selected ? 'text-[#8AB8A3]' : day.isToday ? 'text-[#E4E8E6]' : '',
+                  )}
+                >
+                  {day.dayNum}
+                </span>
+                <span
+                  className={cn(
+                    'mt-0.5 h-1 w-1 rounded-full',
+                    day.isToday ? 'bg-[#d97e5a]' : 'bg-transparent',
+                  )}
+                />
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Focus Cards */}
-      {visibleHabits.length === 0 ? (
-        <div className="rounded-xl border border-[#1E2623] bg-[#111614] px-3.5 py-6 text-center text-xs text-[#7E8B85]">
-          {showArchived ? (
-            <div className="space-y-2">
-              <p>No archived habits.</p>
-              <button
-                type="button"
-                onClick={() => setShowArchived(false)}
-                className="inline-flex items-center rounded-lg border border-[#1E2623] bg-[#141A17] px-3 py-1.5 text-xs font-medium text-[#E4E8E6]"
-              >
-                Back to Active Habits
-              </button>
-            </div>
-          ) : (
-            'No habits yet. Tap + Habit to create your first daily ritual.'
-          )}
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {visibleHabits.map((habit) => (
-            <HabitFocusCard
-              key={habit.id}
-              habit={habit}
-              completedSet={completedMap.get(habit.id) ?? EMPTY_COMPLETED_DATES}
-              weekKeys={weekKeys}
-              matrixColumns={matrixColumns}
-              todayKey={todayKey}
-              onToggleCompletion={toggleCompletion}
-              onEdit={setEditingHabit}
-              onToggleArchive={toggleArchiveHabit}
-              onDelete={deleteHabit}
-            />
-          ))}
-        </div>
-      )}
+      {/* Scrollable Habit Rows */}
+      <div className="flex-1 overflow-y-auto px-4 pt-3 pb-24">
+        {activeHabits.length === 0 ? (
+          <div className="rounded-xl border border-[#1E2623] bg-[#0D1210] px-5 py-10 text-center">
+            <p className="text-sm font-medium text-[#E4E8E6]">No active habits yet</p>
+            <p className="mt-1 text-xs text-[#7E8B85]">
+              Create a daily or weekly habit to track streaks across devices.
+            </p>
+            <button
+              type="button"
+              onClick={openCreateSheet}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-[#d97757] px-4 py-2 text-xs font-medium text-white active:bg-[#c56749]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>New Habit</span>
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {activeHabits.map((habit) => {
+              const completedSet = completedMap.get(habit.id) ?? new Set<string>();
+              const isDone = completedSet.has(selectedDateKey);
+              const scheduled = isHabitScheduledOnDate(habit, selectedDateKey);
+              const streak = calculateHabitStreak(habit, completedSet, todayKey);
+              const accent = getHabitAccentMeta(habit.accentColor);
+
+              return (
+                <div
+                  key={habit.id}
+                  data-testid={`mobile-habit-row-${habit.id}`}
+                  className={cn(
+                    'flex items-stretch overflow-hidden rounded-xl border transition-colors',
+                    isDone
+                      ? 'border-[#25362E] bg-[#0D1310]'
+                      : 'border-[#1E2623] bg-[#0D1210]',
+                  )}
+                >
+                  {/* Left Tap Target: Check Circle Only */}
+                  <button
+                    type="button"
+                    data-testid={`habit-check-${habit.id}`}
+                    onClick={() => void toggleCompletion(habit.id, selectedDateKey)}
+                    aria-pressed={isDone}
+                    aria-label={`${isDone ? 'Undo' : 'Complete'} ${habit.title} for ${selectedDateKey}`}
+                    className="flex w-12 shrink-0 items-center justify-center border-r border-[#1E2623]/60 active:bg-[#16201C]"
+                  >
+                    <span
+                      className={cn(
+                        'flex h-[22px] w-[22px] items-center justify-center rounded-full border transition-all',
+                        isDone
+                          ? 'border-[#6FA38C] bg-[#4F7766] text-white'
+                          : scheduled
+                            ? 'border-[#3A4741] bg-[#0A0E0C]'
+                            : 'border-dashed border-[#2C3631] bg-transparent opacity-60',
+                      )}
+                    >
+                      {isDone ? <Check className="h-3.5 w-3.5 stroke-[2.5]" /> : null}
+                    </span>
+                  </button>
+
+                  {/* Right Tap Target: Card Body Opens Detail & Edit Sheet */}
+                  <button
+                    type="button"
+                    data-testid={`habit-body-${habit.id}`}
+                    onClick={() => openDetailSheet(habit)}
+                    aria-label={`View and edit ${habit.title}`}
+                    className="flex min-w-0 flex-1 items-center justify-between gap-3 px-3.5 py-3 text-left active:bg-[#141B18]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={cn(
+                            'h-2 w-2 shrink-0 rounded-full',
+                            accent.dotClass,
+                            isDone && 'opacity-60',
+                          )}
+                          aria-hidden="true"
+                        />
+                        <span
+                          className={cn(
+                            'truncate text-sm font-medium transition-colors',
+                            isDone
+                              ? 'text-[#7E8B85] line-through'
+                              : 'text-[#E4E8E6]',
+                          )}
+                        >
+                          {habit.title}
+                        </span>
+                      </div>
+
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-4">
+                        <span className="rounded-md border border-[#1E2623] bg-[#131A17] px-1.5 py-0.5 text-[10px] font-medium text-[#8E9B95]">
+                          {habit.category}
+                        </span>
+                        {!scheduled ? (
+                          <span className="text-[10px] text-[#5F6D66]">
+                            Rest day
+                          </span>
+                        ) : null}
+                        {habit.description ? (
+                          <span className="truncate text-[11px] text-[#6E7D76]">
+                            · {habit.description}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    {/* Right Streak Badge */}
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span
+                        data-testid={`habit-streak-${habit.id}`}
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums',
+                          streak > 0 || isDone
+                            ? 'border-[#2D453B] bg-[#13201B] text-[#8AB8A3]'
+                            : 'border-[#1E2623] bg-[#0A0E0C] text-[#7E8B85]',
+                        )}
+                      >
+                        <Flame className="h-3 w-3" />
+                        <span>{streak}d</span>
+                      </span>
+                    </div>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Archived Habits */}
+        {archivedHabits.length > 0 ? (
+          <div className="mt-5">
+            <button
+              type="button"
+              onClick={() => setShowArchived((prev) => !prev)}
+              className="flex items-center gap-1.5 text-xs font-medium text-[#7E8B85]"
+            >
+              <Archive className="h-3.5 w-3.5" />
+              <span>Archived ({archivedHabits.length})</span>
+              <ChevronDown
+                className={cn(
+                  'h-3.5 w-3.5 transition-transform',
+                  showArchived && 'rotate-180',
+                )}
+              />
+            </button>
+
+            {showArchived ? (
+              <div className="mt-2 space-y-2 opacity-75">
+                {archivedHabits.map((habit) => (
+                  <div
+                    key={habit.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-[#1E2623] bg-[#0D1210] px-3.5 py-2.5"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => openDetailSheet(habit)}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <p className="truncate text-sm text-[#9DB0A8]">
+                        {habit.title}
+                      </p>
+                      <p className="text-[11px] text-[#6E7D76]">{habit.category}</p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void toggleArchiveHabit(habit.id)}
+                      className="rounded-lg border border-[#1E2623] bg-[#131A17] px-2.5 py-1 text-[11px] font-medium text-[#8AB8A3]"
+                    >
+                      Restore
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
 
       <MobileHabitSheet
         open={sheetOpen}
         habit={editingHabit}
-        onClose={handleCloseSheet}
+        selectedDateKey={selectedDateKey}
+        onClose={() => {
+          setSheetOpen(false);
+          onCloseExternalCreate?.();
+        }}
       />
     </div>
   );

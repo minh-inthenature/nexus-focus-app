@@ -169,7 +169,13 @@ export interface DriveNoteMappingRecord {
   readonly updatedAt: ISODateString;
 }
 
-export type HabitCategory = 'Study' | 'Health' | 'Focus' | 'Personal';
+export type HabitCategory = string;
+export const DEFAULT_HABIT_CATEGORIES = [
+  'Study',
+  'Health',
+  'Focus',
+  'Personal',
+] as const;
 export type HabitFrequency = 'daily' | 'weekdays' | 'custom_days';
 export type HabitAccentColor =
   | 'sage'
@@ -182,6 +188,7 @@ export interface HabitRecord {
   readonly id: EntityId;
   readonly userId: EntityId;
   readonly title: string;
+  readonly description?: string;
   readonly category: HabitCategory;
   readonly frequency: HabitFrequency;
   readonly targetDays: readonly number[];

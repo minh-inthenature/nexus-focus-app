@@ -4,9 +4,11 @@ import {
   Bold,
   Check,
   CheckSquare,
+  ChevronDown,
   Code,
   Copy,
   Eye,
+  Folder,
   Heading2,
   IndentIncrease,
   Italic,
@@ -31,6 +33,7 @@ import {
 } from '@/features/notes/utils/textNote';
 import type { NoteRecord } from '@/services';
 import { cn } from '@/utils/cn';
+import { MobileFolderPickerSheet } from './MobileFolderPickerSheet';
 
 export interface MobileNoteEditorProps {
   note: NoteRecord;
@@ -49,6 +52,8 @@ export function MobileNoteEditor({
   onSelectNote,
   onFilterByTag,
 }: MobileNoteEditorProps) {
+  const folders = useNotesStore((s) => s.folders);
+  const moveNote = useNotesStore((s) => s.moveNote);
   const saveNoteContent = useNotesStore((s) => s.saveNoteContent);
   const renameNote = useNotesStore((s) => s.renameNote);
   const toggleFavorite = useNotesStore((s) => s.toggleFavorite);
@@ -63,6 +68,12 @@ export function MobileNoteEditor({
   );
   const [copied, setCopied] = useState(false);
   const [viewportHeight, setViewportHeight] = useState<number | null>(null);
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
+
+  const activeFolderName =
+    (note.folderId
+      ? folders.find((f) => f.id === note.folderId)?.name
+      : null) ?? 'Uncategorized';
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
@@ -272,6 +283,21 @@ export function MobileNoteEditor({
               )}
             </button>
           )}
+        </div>
+
+        {/* Folder Picker Metadata Bar */}
+        <div className="flex items-center gap-2 border-t border-[#1E2623]/70 px-4 py-1.5">
+          <button
+            type="button"
+            onClick={() => setFolderPickerOpen(true)}
+            data-testid="mobile-editor-folder-pill"
+            aria-label="Change note folder"
+            className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#1E2623] bg-[#0F1412] px-2.5 py-1 text-[11px] font-medium text-[#9DB0A8] transition-colors active:bg-[#18221E]"
+          >
+            <Folder className="h-3 w-3 shrink-0 text-[#6E9E88]" />
+            <span className="truncate">{activeFolderName}</span>
+            <ChevronDown className="h-3 w-3 shrink-0 text-[#7E8B85]" />
+          </button>
         </div>
       </header>
 
@@ -527,6 +553,16 @@ export function MobileNoteEditor({
           )}
         </div>
       )}
+
+      <MobileFolderPickerSheet
+        open={folderPickerOpen}
+        title="Move Note to Folder"
+        selectedFolderId={note.folderId}
+        onSelect={async (folderId) => {
+          await moveNote(note.id, folderId);
+        }}
+        onClose={() => setFolderPickerOpen(false)}
+      />
     </div>
   );
 }

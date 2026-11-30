@@ -19,6 +19,31 @@ export const HABIT_CATEGORIES: readonly HabitCategory[] = [
   'Personal',
 ];
 
+/**
+ * Collects built-in habit categories alongside any custom categories/tags
+ * already used on active or archived habits.
+ */
+export function getAvailableHabitCategories(
+  habits: readonly Pick<HabitRecord, 'category'>[],
+): string[] {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  for (const preset of HABIT_CATEGORIES) {
+    seen.add(preset.toLowerCase());
+    ordered.push(preset);
+  }
+  for (const h of habits) {
+    const trimmed = h.category.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      ordered.push(trimmed);
+    }
+  }
+  return ordered;
+}
+
 export const HABIT_FREQUENCIES: readonly {
   id: HabitFrequency;
   label: string;

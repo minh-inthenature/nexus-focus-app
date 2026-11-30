@@ -30,7 +30,11 @@ import {
   DialogDescription,
   DialogTitle,
 } from '@/components/ui/dialog';
-import type { EditorMode, SaveStatus } from '@/features/notes/stores/useNotesStore';
+import {
+  useNotesStore,
+  type EditorMode,
+  type SaveStatus,
+} from '@/features/notes/stores/useNotesStore';
 import { isCanvasNote } from '@/features/notes/utils/canvasNote';
 import { isTextNote } from '@/features/notes/utils/textNote';
 import { isCodeNote } from '@/features/notes/utils/codeNote';
@@ -97,7 +101,11 @@ export function NoteTopBar({
   const [titleDraft, setTitleDraft] = useState(note.title);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [cloudPopoverOpen, setCloudPopoverOpen] = useState(false);
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [creatingFolderBusy, setCreatingFolderBusy] = useState(false);
   const cloudPopoverRef = useRef<HTMLDivElement | null>(null);
+  const createFolder = useNotesStore((state) => state.createFolder);
 
   const authStatus = useAuthStore((state) => state.status);
   const exitLocalMode = useAuthStore((state) => state.exitLocalMode);
@@ -107,7 +115,22 @@ export function NoteTopBar({
 
   useEffect(() => {
     setTitleDraft(note.title);
+    setCreatingFolder(false);
+    setNewFolderName('');
   }, [note.id, note.title]);
+
+  const submitNewFolder = () => {
+    const trimmed = newFolderName.trim();
+    if (!trimmed || creatingFolderBusy) return;
+    setCreatingFolderBusy(true);
+    void createFolder(trimmed, null)
+      .then((folder) => onMoveNote(folder.id))
+      .then(() => {
+        setNewFolderName('');
+        setCreatingFolder(false);
+      })
+      .finally(() => setCreatingFolderBusy(false));
+  };
 
   useEffect(() => {
     if (!cloudPopoverOpen) return;
@@ -201,22 +224,76 @@ export function NoteTopBar({
           />
 
           {/* Move folder selector */}
-          <label className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground sm:inline-flex">
-            <FolderInput className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <select
-              aria-label="Move note to folder"
-              value={note.folderId ?? ''}
-              onChange={(e) => void onMoveNote(e.target.value || null)}
-              className="max-w-[110px] truncate rounded border border-border bg-card px-1.5 py-1 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring cursor-pointer"
-            >
-              <option value="">Root</option>
-              {sortedFolders.map((folder) => (
-                <option key={folder.id} value={folder.id}>
-                  {folderPathMap.get(folder.id) ?? folder.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          {creatingFolder ? (
+            <div className="hidden shrink-0 items-center gap-1 sm:inline-flex">
+              <input
+                type="text"
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    submitNewFolder();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setNewFolderName('');
+                    setCreatingFolder(false);
+                  }
+                }}
+                placeholder="Folder name..."
+                aria-label="New folder name"
+                autoFocus
+                className="h-7 w-28 rounded border border-border bg-card px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!newFolderName.trim() || creatingFolderBusy}
+                onClick={submitNewFolder}
+                className="h-7 px-2 text-[11px]"
+              >
+                Add
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setNewFolderName('');
+                  setCreatingFolder(false);
+                }}
+                className="h-7 px-1.5 text-[11px] text-muted-foreground"
+              >
+                Cancel
+              </Button>
+            </div>
+          ) : (
+            <label className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground sm:inline-flex">
+              <FolderInput className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <select
+                aria-label="Move note to folder"
+                value={note.folderId ?? ''}
+                onChange={(e) => {
+                  if (e.target.value === '__create_new__') {
+                    setNewFolderName('');
+                    setCreatingFolder(true);
+                    return;
+                  }
+                  void onMoveNote(e.target.value || null);
+                }}
+                className="max-w-[130px] truncate rounded border border-border bg-card px-1.5 py-1 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring cursor-pointer"
+              >
+                <option value="">Uncategorized</option>
+                {sortedFolders.map((folder) => (
+                  <option key={folder.id} value={folder.id}>
+                    {folderPathMap.get(folder.id) ?? folder.name}
+                  </option>
+                ))}
+                <option value="__create_new__">+ New Folder...</option>
+              </select>
+            </label>
+          )}
         </div>
 
         {/* Right: Daily nav + Save status + Mode + Actions */}

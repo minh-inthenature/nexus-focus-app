@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Archive, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Archive, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -7,9 +7,10 @@ import {
   DialogDescription,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useHabitsStore } from '@/features/habits/stores/useHabitsStore';
 import {
+  getAvailableHabitCategories,
   HABIT_ACCENT_OPTIONS,
-  HABIT_CATEGORIES,
   HABIT_FREQUENCIES,
   WEEKDAY_LABELS_MON_FIRST,
 } from '@/features/habits/utils/habitUtils';
@@ -26,6 +27,7 @@ export interface HabitEditorDialogProps {
   habit: HabitRecord | null;
   onSave: (payload: {
     title: string;
+    description?: string;
     category: HabitCategory;
     frequency: HabitFrequency;
     targetDays: number[];
@@ -47,11 +49,15 @@ export function HabitEditorDialog({
   onDelete,
   onClose,
 }: HabitEditorDialogProps) {
+  const habits = useHabitsStore((s) => s.habits);
   const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
   const [category, setCategory] = useState<HabitCategory>('Personal');
   const [frequency, setFrequency] = useState<HabitFrequency>('daily');
   const [targetDays, setTargetDays] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
   const [accentColor, setAccentColor] = useState<HabitAccentColor>('sage');
+  const [addingTag, setAddingTag] = useState(false);
+  const [customTagInput, setCustomTagInput] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -60,20 +66,43 @@ export function HabitEditorDialog({
     if (!open) return;
     setConfirmDelete(false);
     setErrorMsg(null);
+    setAddingTag(false);
+    setCustomTagInput('');
     if (habit) {
       setTitle(habit.title);
+      setDescription(habit.description ?? '');
       setCategory(habit.category);
       setFrequency(habit.frequency);
       setTargetDays([...habit.targetDays]);
       setAccentColor(habit.accentColor);
     } else {
       setTitle('');
+      setDescription('');
       setCategory('Personal');
       setFrequency('daily');
       setTargetDays([0, 1, 2, 3, 4, 5, 6]);
       setAccentColor('sage');
     }
   }, [open, habit]);
+
+  const availableCategories = useMemo(() => {
+    const base = getAvailableHabitCategories(habits);
+    if (category && !base.includes(category)) {
+      return [...base, category];
+    }
+    return base;
+  }, [habits, category]);
+
+  const handleAddCustomTag = () => {
+    const trimmed = customTagInput.trim();
+    if (!trimmed) {
+      setAddingTag(false);
+      return;
+    }
+    setCategory(trimmed);
+    setCustomTagInput('');
+    setAddingTag(false);
+  };
 
   const toggleDay = (dayIdx: number) => {
     setTargetDays((prev) =>
@@ -109,6 +138,7 @@ export function HabitEditorDialog({
     try {
       await onSave({
         title: trimmed,
+        description: description.trim(),
         category,
         frequency,
         targetDays,
@@ -167,7 +197,7 @@ export function HabitEditorDialog({
               Category
             </span>
             <div className="flex flex-wrap gap-1.5">
-              {HABIT_CATEGORIES.map((cat) => {
+              {availableCategories.map((cat) => {
                 const active = category === cat;
                 return (
                   <button
@@ -186,7 +216,74 @@ export function HabitEditorDialog({
                   </button>
                 );
               })}
+              {!addingTag ? (
+                <button
+                  type="button"
+                  onClick={() => setAddingTag(true)}
+                  className="inline-flex items-center gap-1 rounded-full border border-dashed border-border px-2.5 py-1 text-xs font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>New tag</span>
+                </button>
+              ) : null}
             </div>
+
+            {addingTag ? (
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  type="text"
+                  value={customTagInput}
+                  onChange={(e) => setCustomTagInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddCustomTag();
+                    }
+                  }}
+                  placeholder="Custom category..."
+                  autoFocus
+                  className="h-8 flex-1 rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={handleAddCustomTag}
+                  className="h-8 text-xs"
+                >
+                  Add
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setAddingTag(false);
+                    setCustomTagInput('');
+                  }}
+                  className="h-8 text-xs"
+                >
+                  Cancel
+                </Button>
+              </div>
+            ) : null}
+          </div>
+
+          <div className="space-y-1">
+            <label
+              htmlFor="habit-description-input"
+              className="text-xs font-medium text-muted-foreground"
+            >
+              Notes / Cue (optional)
+            </label>
+            <textarea
+              id="habit-description-input"
+              rows={2}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Optional cue, routine detail, or reminder..."
+              className="w-full resize-none rounded-md border border-border bg-background px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+            />
           </div>
 
           <div className="space-y-2">

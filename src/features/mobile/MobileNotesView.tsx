@@ -1,9 +1,20 @@
-import { useEffect, useMemo } from 'react';
-import { AlignLeft, FileText, Search, Star, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlignLeft,
+  FileText,
+  Folder,
+  FolderCog,
+  Plus,
+  Search,
+  Star,
+  X,
+} from 'lucide-react';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
 import { isTextNote } from '@/features/notes/utils/textNote';
 import type { NoteRecord } from '@/services';
 import { cn } from '@/utils/cn';
+import { MobileFolderPickerSheet } from './MobileFolderPickerSheet';
+import { MobileFoldersSheet } from './MobileFoldersSheet';
 
 export interface MobileNotesViewProps {
   onOpenNote: (noteId: string) => void;
@@ -24,8 +35,8 @@ function getPreviewSnippet(note: NoteRecord): string {
 }
 
 /**
- * Flat, minimalist mobile Notes browser with Favorites pinned on top,
- * instant search, and compact horizontal folder filter pills.
+ * Minimalist mobile Notes browser with Favorites pinned on top, instant search,
+ * folder pill filtering, dedicated folder management, and 1-tap note moving.
  */
 export function MobileNotesView({ onOpenNote }: MobileNotesViewProps) {
   const notes = useNotesStore((s) => s.notes);
@@ -40,6 +51,12 @@ export function MobileNotesView({ onOpenNote }: MobileNotesViewProps) {
   );
   const toggleFavorite = useNotesStore((s) => s.toggleFavorite);
   const setActiveNoteId = useNotesStore((s) => s.setActiveNoteId);
+  const moveNote = useNotesStore((s) => s.moveNote);
+  const createNote = useNotesStore((s) => s.createNote);
+
+  const [foldersSheetOpen, setFoldersSheetOpen] = useState(false);
+  const [movingNote, setMovingNote] = useState<NoteRecord | null>(null);
+  const [creatingInFolder, setCreatingInFolder] = useState(false);
 
   useEffect(() => {
     if (!initialized) void initialize();
@@ -48,6 +65,14 @@ export function MobileNotesView({ onOpenNote }: MobileNotesViewProps) {
   const folderNameMap = useMemo(
     () => new Map(folders.map((f) => [f.id, f.name])),
     [folders],
+  );
+
+  const activeFolder = useMemo(
+    () =>
+      selectedFolderFilterId
+        ? folders.find((f) => f.id === selectedFolderFilterId) ?? null
+        : null,
+    [folders, selectedFolderFilterId],
   );
 
   const filteredNotes = useMemo(() => {
@@ -82,6 +107,21 @@ export function MobileNotesView({ onOpenNote }: MobileNotesViewProps) {
   const handleOpen = (noteId: string) => {
     void setActiveNoteId(noteId);
     onOpenNote(noteId);
+  };
+
+  const handleCreateInActiveFolder = async () => {
+    if (!activeFolder || creatingInFolder) return;
+    setCreatingInFolder(true);
+    try {
+      const created = await createNote({
+        title: 'Untitled Note',
+        content: '',
+        folderId: activeFolder.id,
+      });
+      onOpenNote(created.id);
+    } finally {
+      setCreatingInFolder(false);
+    }
   };
 
   const renderNoteRow = (note: NoteRecord) => {
@@ -125,11 +165,18 @@ export function MobileNotesView({ onOpenNote }: MobileNotesViewProps) {
           <p className="text-xs text-[#7E8B85] truncate mt-0.5">
             {getPreviewSnippet(note)}
           </p>
-          {folderLabel && (
-            <span className="inline-block mt-1.5 rounded px-1.5 py-0.5 text-[10px] bg-[#18221E] text-[#8AB8A3] border border-[#1E2623]">
-              {folderLabel}
-            </span>
-          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setMovingNote(note);
+            }}
+            aria-label={`Move "${note.title || 'Untitled note'}" to folder`}
+            className="mt-1.5 inline-flex max-w-full items-center gap-1 rounded border border-[#1E2623] bg-[#18221E] px-1.5 py-0.5 text-[10px] font-medium text-[#8AB8A3] active:border-[#8AB8A3]/50"
+          >
+            <Folder className="h-2.5 w-2.5 shrink-0" />
+            <span className="truncate">{folderLabel ?? 'Uncategorized'}</span>
+          </button>
         </div>
         <button
           type="button"
@@ -176,40 +223,88 @@ export function MobileNotesView({ onOpenNote }: MobileNotesViewProps) {
         )}
       </div>
 
-      {/* Compact Folder Filter Pills */}
-      {folders.length > 0 && (
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+      {/* Horizontal Folder Pill Bar + Dedicated Folder Manager Trigger */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+        <button
+          type="button"
+          onClick={() => setFoldersSheetOpen(true)}
+          aria-label="Manage folders"
+          title="Folders"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#1E2623] bg-[#111614] text-[#8AB8A3] active:bg-[#18221E]"
+        >
+          <FolderCog className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSelectedFolderFilterId(null)}
+          className={cn(
+            'shrink-0 rounded-full px-3 py-1.5 text-xs font-medium border transition-colors',
+            selectedFolderFilterId === null
+              ? 'border-[#8AB8A3]/40 bg-[#18221E] text-[#8AB8A3]'
+              : 'border-[#1E2623] bg-[#111614] text-[#7E8B85]',
+          )}
+        >
+          All Folders
+        </button>
+        {folders.map((folder) => (
           <button
+            key={folder.id}
             type="button"
-            onClick={() => setSelectedFolderFilterId(null)}
+            onClick={() =>
+              setSelectedFolderFilterId(
+                selectedFolderFilterId === folder.id ? null : folder.id,
+              )
+            }
             className={cn(
               'shrink-0 rounded-full px-3 py-1.5 text-xs font-medium border transition-colors',
-              selectedFolderFilterId === null
+              selectedFolderFilterId === folder.id
                 ? 'border-[#8AB8A3]/40 bg-[#18221E] text-[#8AB8A3]'
                 : 'border-[#1E2623] bg-[#111614] text-[#7E8B85]',
             )}
           >
-            All Folders
+            {folder.name}
           </button>
-          {folders.map((folder) => (
+        ))}
+      </div>
+
+      {/* Dedicated Filtered Folder Header */}
+      {activeFolder && (
+        <div
+          data-testid="mobile-folder-header"
+          className="flex items-center justify-between gap-2 rounded-xl border border-[#1E2623] bg-[#111614] px-3.5 py-2.5"
+        >
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <Folder className="h-3.5 w-3.5 shrink-0 text-[#8AB8A3]" />
+              <p className="truncate text-sm font-medium text-[#E4E8E6]">
+                {activeFolder.name}
+              </p>
+            </div>
+            <p className="text-[11px] text-[#7E8B85] tabular-nums">
+              {filteredNotes.length}{' '}
+              {filteredNotes.length === 1 ? 'note' : 'notes'}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
-              key={folder.id}
               type="button"
-              onClick={() =>
-                setSelectedFolderFilterId(
-                  selectedFolderFilterId === folder.id ? null : folder.id,
-                )
-              }
-              className={cn(
-                'shrink-0 rounded-full px-3 py-1.5 text-xs font-medium border transition-colors',
-                selectedFolderFilterId === folder.id
-                  ? 'border-[#8AB8A3]/40 bg-[#18221E] text-[#8AB8A3]'
-                  : 'border-[#1E2623] bg-[#111614] text-[#7E8B85]',
-              )}
+              disabled={creatingInFolder}
+              onClick={() => void handleCreateInActiveFolder()}
+              className="inline-flex items-center gap-1 rounded-lg bg-[#d97757] px-2.5 py-1.5 text-[11px] font-semibold text-[#0A0E0C] active:opacity-90 disabled:opacity-50"
             >
-              {folder.name}
+              <Plus className="h-3 w-3 stroke-[2.25]" />
+              <span>Note in folder</span>
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={() => setSelectedFolderFilterId(null)}
+              aria-label="Exit folder view"
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#1E2623] text-[#7E8B85]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -231,12 +326,36 @@ export function MobileNotesView({ onOpenNote }: MobileNotesViewProps) {
         </h2>
         {filteredNotes.length === 0 ? (
           <div className="rounded-xl border border-[#1E2623] bg-[#111614] px-3.5 py-6 text-center text-xs text-[#7E8B85]">
-            No matching notes. Tap + below to write a quick note.
+            {activeFolder
+              ? `No notes in "${activeFolder.name}" yet.`
+              : 'No matching notes. Tap + below to write a quick note.'}
           </div>
         ) : (
           <div className="space-y-2">{recent.map(renderNoteRow)}</div>
         )}
       </section>
+
+      <MobileFoldersSheet
+        open={foldersSheetOpen}
+        selectedFolderId={selectedFolderFilterId}
+        onSelectFolder={(folderId) => setSelectedFolderFilterId(folderId)}
+        onClose={() => setFoldersSheetOpen(false)}
+      />
+
+      <MobileFolderPickerSheet
+        open={movingNote !== null}
+        title={
+          movingNote
+            ? `Move "${movingNote.title || 'Untitled note'}"`
+            : 'Move note'
+        }
+        selectedFolderId={movingNote?.folderId ?? null}
+        onSelect={async (targetFolderId) => {
+          if (!movingNote) return;
+          await moveNote(movingNote.id, targetFolderId);
+        }}
+        onClose={() => setMovingNote(null)}
+      />
     </div>
   );
 }

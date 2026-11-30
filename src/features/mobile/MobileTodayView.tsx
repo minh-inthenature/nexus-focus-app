@@ -231,7 +231,7 @@ export function MobileTodayView() {
                     <span
                       className={cn(
                         'min-w-0 flex-1 truncate text-xs font-medium',
-                        isDone ? 'text-[#7E8B85]' : 'text-[#E4E8E6]',
+                        isDone ? 'text-[#7E8B85] line-through' : 'text-[#E4E8E6]',
                       )}
                     >
                       {habit.title}

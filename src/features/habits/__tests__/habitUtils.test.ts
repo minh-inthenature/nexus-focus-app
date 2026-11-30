@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   calculateHabitCompletionRate,
   calculateHabitStreak,
+  getAvailableHabitCategories,
   getLast30DateKeys,
   getWeekDateKeys,
   isHabitScheduledOnDate,
@@ -230,5 +231,23 @@ describe('habit focus card metrics and 12-week matrix', () => {
       weekRate: 100,
       bestStreak: 1,
     });
+  });
+
+  it('merges default habit categories with unique custom categories', () => {
+    const categories = getAvailableHabitCategories([
+      { category: 'Personal' },
+      { category: 'Mindfulness' },
+      { category: 'Languages' },
+      { category: 'Mindfulness' },
+      { category: '  ' },
+    ]);
+    expect(categories).toEqual([
+      'Study',
+      'Health',
+      'Focus',
+      'Personal',
+      'Mindfulness',
+      'Languages',
+    ]);
   });
 });
