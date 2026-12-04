@@ -3,6 +3,7 @@ import {
   useEffect,
   useImperativeHandle,
   useRef,
+  useState,
 } from 'react';
 import {
   autocompletion,
@@ -51,14 +52,21 @@ import {
   computeMarkdownDelimiterBackspace,
   computeMarkdownDelimiterInput,
 } from '@/features/notes/utils/markdownDelimiters';
+import { computeToggleWrap } from '@/features/notes/utils/markdownFormatting';
 import { useTheme } from '@/hooks/useTheme';
 import { buildFolderPathMap, type FolderRecord, type NoteRecord } from '@/services';
 import type { ResolvedTheme } from '@/types/theme';
+import {
+  EditorContextMenu,
+  type EditorContextMenuState,
+} from './EditorContextMenu';
 
 export type FormatAction =
   | 'heading'
   | 'bold'
   | 'italic'
+  | 'strikethrough'
+  | 'inline-math'
   | 'ul'
   | 'ol'
   | 'checklist'
@@ -93,6 +101,7 @@ export interface MarkdownEditorProps {
   onChange: (nextValue: string) => void;
   onTogglePreview: () => void;
   onEditDiagram?: (request: DiagramEditRequest) => void;
+  onCreateTaskFromSelection?: (selectedText: string) => Promise<void> | void;
 }
 
 function buildEditorTheme(theme: ResolvedTheme) {
@@ -449,19 +458,95 @@ function wrapSelection(
   placeholderText: string,
 ): boolean {
   const { from, to } = view.state.selection.main;
-  const selected = view.state.sliceDoc(from, to);
-  const inner = selected || placeholderText;
-  const insert = `${before}${inner}${after}`;
+  const edit = computeToggleWrap(
+    view.state.doc.toString(),
+    from,
+    to,
+    before,
+    after,
+    placeholderText,
+  );
 
   view.dispatch({
-    changes: { from, to, insert },
+    changes: { from: edit.from, to: edit.to, insert: edit.insert },
     selection: {
-      anchor: from + before.length,
-      head: from + before.length + inner.length,
+      anchor: edit.selectionStart,
+      head: edit.selectionEnd,
     },
   });
   view.focus();
   return true;
+}
+
+function applyFormatToView(view: EditorView, action: FormatAction): void {
+  switch (action) {
+    case 'heading':
+      prefixSelectedLines(view, '## ');
+      break;
+    case 'bold':
+      wrapSelection(view, '**', '**', 'bold text');
+      break;
+    case 'italic':
+      wrapSelection(view, '*', '*', 'italic text');
+      break;
+    case 'strikethrough':
+      wrapSelection(view, '~~', '~~', 'strikethrough');
+      break;
+    case 'inline-math':
+      wrapSelection(view, '$', '$', 'x^2');
+      break;
+    case 'ul':
+      prefixSelectedLines(view, '- ');
+      break;
+    case 'ol':
+      prefixSelectedLines(view, '1. ');
+      break;
+    case 'checklist':
+      prefixSelectedLines(view, '- [ ] ');
+      break;
+    case 'quote':
+      prefixSelectedLines(view, '> ');
+      break;
+    case 'code':
+      wrapSelection(view, '`', '`', 'code');
+      break;
+    case 'codeblock':
+      wrapSelection(view, '```ts\n', '\n```', '// code');
+      break;
+    case 'link':
+      wrapSelection(view, '[', '](url)', 'link text');
+      break;
+    case 'table': {
+      const { from, to } = view.state.selection.main;
+      const tableSnippet =
+        '| Column 1 | Column 2 |\n| --- | --- |\n| Value 1 | Value 2 |\n';
+      view.dispatch({
+        changes: { from, to, insert: tableSnippet },
+        selection: { anchor: from + tableSnippet.length },
+      });
+      view.focus();
+      break;
+    }
+    case 'math':
+      wrapSelection(view, '$$\n', '\n$$', 'E = mc^2');
+      break;
+    case 'diagram': {
+      const { from, to } = view.state.selection.main;
+      const prefix =
+        from > 0 && view.state.sliceDoc(from - 1, from) !== '\n'
+          ? '\n\n'
+          : from > 0
+            ? '\n'
+            : '';
+      const snippet = `${prefix}${createInlineDiagramMarkdown()}\n`;
+      view.dispatch({
+        changes: { from, to, insert: snippet },
+        selection: { anchor: from + snippet.length },
+      });
+      view.focus();
+      break;
+    }
+  }
 }
 
 function prefixSelectedLines(view: EditorView, prefix: string): boolean {
@@ -488,7 +573,16 @@ export const MarkdownEditor = forwardRef<
   MarkdownEditorHandle,
   MarkdownEditorProps
 >(function MarkdownEditor(
-  { noteId, value, notes, folders, onChange, onTogglePreview, onEditDiagram },
+  {
+    noteId,
+    value,
+    notes,
+    folders,
+    onChange,
+    onTogglePreview,
+    onEditDiagram,
+    onCreateTaskFromSelection,
+  },
   ref,
 ) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -496,6 +590,9 @@ export const MarkdownEditor = forwardRef<
   const themeCompartmentRef = useRef(new Compartment());
   const highlightCompartmentRef = useRef(new Compartment());
   const diagramCompartmentRef = useRef(new Compartment());
+  const [contextMenu, setContextMenu] = useState<EditorContextMenuState | null>(
+    null,
+  );
 
   const { resolvedTheme } = useTheme();
   const onChangeRef = useRef(onChange);
@@ -747,64 +844,7 @@ export const MarkdownEditor = forwardRef<
       applyFormat: (action) => {
         const view = viewRef.current;
         if (!view) return;
-
-        switch (action) {
-          case 'heading':
-            prefixSelectedLines(view, '## ');
-            break;
-          case 'bold':
-            wrapSelection(view, '**', '**', 'bold text');
-            break;
-          case 'italic':
-            wrapSelection(view, '*', '*', 'italic text');
-            break;
-          case 'ul':
-            prefixSelectedLines(view, '- ');
-            break;
-          case 'ol':
-            prefixSelectedLines(view, '1. ');
-            break;
-          case 'checklist':
-            prefixSelectedLines(view, '- [ ] ');
-            break;
-          case 'quote':
-            prefixSelectedLines(view, '> ');
-            break;
-          case 'code':
-            wrapSelection(view, '`', '`', 'code');
-            break;
-          case 'codeblock':
-            wrapSelection(view, '```ts\n', '\n```', '// code');
-            break;
-          case 'link':
-            wrapSelection(view, '[', '](https://)', 'link text');
-            break;
-          case 'table': {
-            const { from, to } = view.state.selection.main;
-            const tableSnippet =
-              '| Column 1 | Column 2 |\n| --- | --- |\n| Value 1 | Value 2 |\n';
-            view.dispatch({
-              changes: { from, to, insert: tableSnippet },
-              selection: { anchor: from + tableSnippet.length },
-            });
-            view.focus();
-            break;
-          }
-          case 'math':
-            wrapSelection(view, '$$\n', '\n$$', 'E = mc^2');
-            break;
-          case 'diagram': {
-            const { from, to } = view.state.selection.main;
-            const prefix = from > 0 && view.state.sliceDoc(from - 1, from) !== '\n' ? '\n\n' : from > 0 ? '\n' : '';
-            const snippet = `${prefix}${createInlineDiagramMarkdown()}\n`;
-            view.dispatch({
-              changes: { from, to, insert: snippet },
-              selection: { anchor: from + snippet.length },
-            });
-            view.focus();
-            break;
-          }
-        }
+        applyFormatToView(view, action);
       },
       insertText: (text) => {
         const view = viewRef.current;
@@ -833,11 +873,96 @@ export const MarkdownEditor = forwardRef<
     [],
   );
 
+  const handleContextCut = async () => {
+    const view = viewRef.current;
+    if (!view) return;
+    const { from, to } = view.state.selection.main;
+    if (from === to) return;
+    const selected = view.state.sliceDoc(from, to);
+    try {
+      await navigator.clipboard.writeText(selected);
+    } catch {
+      // Clipboard API may be unavailable in restricted contexts.
+    }
+    view.dispatch({
+      changes: { from, to, insert: '' },
+      selection: { anchor: from },
+    });
+  };
+
+  const handleContextCopy = async () => {
+    const view = viewRef.current;
+    if (!view) return;
+    const { from, to } = view.state.selection.main;
+    if (from === to) return;
+    try {
+      await navigator.clipboard.writeText(view.state.sliceDoc(from, to));
+    } catch {
+      // Clipboard API may be unavailable in restricted contexts.
+    }
+  };
+
+  const handleContextPaste = async () => {
+    const view = viewRef.current;
+    if (!view) return;
+    try {
+      const clip = await navigator.clipboard.readText();
+      const { from, to } = view.state.selection.main;
+      view.dispatch({
+        changes: { from, to, insert: clip },
+        selection: { anchor: from + clip.length },
+      });
+    } catch {
+      // Clipboard read may be unavailable in restricted contexts.
+    }
+  };
+
+  const handleContextSelectAll = () => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      selection: { anchor: 0, head: view.state.doc.length },
+    });
+  };
+
   return (
-    <div
-      ref={hostRef}
-      aria-label="Markdown editor"
-      className="min-h-[420px] w-full flex-1"
-    />
+    <>
+      <div
+        ref={hostRef}
+        aria-label="Markdown editor"
+        onContextMenu={(e) => {
+          const view = viewRef.current;
+          if (!view) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const { from, to } = view.state.selection.main;
+          setContextMenu({
+            x: e.clientX,
+            y: e.clientY,
+            hasSelection: from !== to,
+            selectedText: from !== to ? view.state.sliceDoc(from, to) : '',
+          });
+        }}
+        className="min-h-[420px] w-full flex-1"
+      />
+
+      <EditorContextMenu
+        menu={contextMenu}
+        mode="markdown"
+        onClose={() => setContextMenu(null)}
+        onRestoreFocus={() => viewRef.current?.focus()}
+        onFormatMarkdown={(action) => {
+          const view = viewRef.current;
+          if (view) {
+            applyFormatToView(view, action);
+          }
+        }}
+        onCut={handleContextCut}
+        onCopy={handleContextCopy}
+        onPaste={handleContextPaste}
+        onSelectAll={handleContextSelectAll}
+        onCreateTaskFromSelection={onCreateTaskFromSelection}
+      />
+    </>
   );
 });

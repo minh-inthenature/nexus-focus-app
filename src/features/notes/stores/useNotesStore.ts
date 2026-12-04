@@ -83,6 +83,7 @@ interface NotesStoreState {
   updateNoteLanguage: (noteId: string, language: CodeLanguage) => Promise<NoteRecord>;
   moveNote: (noteId: string, folderId: string | null) => Promise<NoteRecord>;
   toggleFavorite: (noteId: string) => Promise<NoteRecord>;
+  duplicateNote: (noteId: string) => Promise<NoteRecord>;
   deleteNote: (noteId: string) => Promise<void>;
 
   createFolder: (name: string, parentId?: string | null) => Promise<FolderRecord>;
@@ -299,6 +300,21 @@ export const useNotesStore = create<NotesStoreState>()(
         const updated = await repoToggleFavoriteNote(noteId);
         await get().refreshVault();
         return updated;
+      },
+
+      duplicateNote: async (noteId) => {
+        const source = get().notes.find((note) => note.id === noteId);
+        if (!source) {
+          throw new Error('Note not found.');
+        }
+        const baseTitle = source.title.trim() || 'Untitled Note';
+        return get().createNote({
+          title: `${baseTitle} (Copy)`,
+          content: source.content,
+          folderId: source.folderId,
+          type: source.type,
+          ...(source.language ? { language: source.language } : {}),
+        });
       },
 
       deleteNote: async (noteId) => {

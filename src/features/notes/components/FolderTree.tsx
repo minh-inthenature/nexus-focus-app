@@ -10,11 +10,16 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  MoreHorizontal,
   Pencil,
   Shapes,
   Star,
   Trash2,
 } from 'lucide-react';
+import {
+  NoteContextMenu,
+  type NoteContextMenuState,
+} from '@/features/notes/components/NoteContextMenu';
 import { isCanvasNote } from '@/features/notes/utils/canvasNote';
 import {
   getCodeLanguageMeta,
@@ -38,6 +43,8 @@ export interface FolderTreeProps {
   onRenameNote: (noteId: string, title: string) => Promise<void>;
   onToggleFavorite: (noteId: string) => Promise<void>;
   onMoveNote: (noteId: string, targetFolderId: string | null) => Promise<void>;
+  onDuplicateNote?: (noteId: string) => Promise<void>;
+  onDeleteNote?: (noteId: string) => Promise<void>;
   onRequestDeleteFolder: (folder: FolderRecord) => void;
 }
 
@@ -87,9 +94,14 @@ export const FolderTree = memo(function FolderTree({
   onRenameNote,
   onToggleFavorite,
   onMoveNote,
+  onDuplicateNote,
+  onDeleteNote,
   onRequestDeleteFolder,
 }: FolderTreeProps) {
   const [editing, setEditing] = useState<EditingTarget>(null);
+  const [contextMenu, setContextMenu] = useState<NoteContextMenuState | null>(
+    null,
+  );
   const [dragOverFolderId, setDragOverFolderId] = useState<string | 'root' | null>(
     null,
   );
@@ -150,6 +162,12 @@ export const FolderTree = memo(function FolderTree({
         onDragStart={(event) => {
           event.dataTransfer.setData('text/nexus-note-id', note.id);
           event.dataTransfer.effectAllowed = 'move';
+        }}
+        onContextMenu={(e) => {
+          if (isRenaming) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setContextMenu({ note, x: e.clientX, y: e.clientY });
         }}
         style={{ paddingLeft: `${depth * 14 + 8}px` }}
         className={cn(
@@ -277,17 +295,18 @@ export const FolderTree = memo(function FolderTree({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setEditing({
-                    kind: 'rename-note',
-                    id: note.id,
-                    value: note.title,
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setContextMenu({
+                    note,
+                    x: rect.left,
+                    y: rect.bottom + 4,
                   });
                 }}
-                aria-label={`Rename ${note.title}`}
-                title="Rename note"
-                className="hidden h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground group-hover:flex hover:bg-background/60 hover:text-foreground cursor-pointer"
+                aria-label={`More actions for ${note.title}`}
+                title="More actions"
+                className="hidden h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground group-hover:flex focus:flex hover:bg-background/60 hover:text-foreground cursor-pointer"
               >
-                <Pencil className="h-3 w-3" aria-hidden="true" />
+                <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>
           </>
@@ -489,6 +508,31 @@ export const FolderTree = memo(function FolderTree({
       ) : (
         renderBranch(null, 0)
       )}
+
+      <NoteContextMenu
+        menu={contextMenu}
+        folders={folders}
+        onClose={() => setContextMenu(null)}
+        onRename={(note) =>
+          setEditing({
+            kind: 'rename-note',
+            id: note.id,
+            value: note.title,
+          })
+        }
+        onToggleFavorite={(note) => onToggleFavorite(note.id)}
+        onMoveToFolder={(note, folderId) => onMoveNote(note.id, folderId)}
+        onDuplicate={async (note) => {
+          if (onDuplicateNote) {
+            await onDuplicateNote(note.id);
+          }
+        }}
+        onDelete={async (note) => {
+          if (onDeleteNote) {
+            await onDeleteNote(note.id);
+          }
+        }}
+      />
     </div>
   );
 });

@@ -17,12 +17,17 @@ import {
   FolderOpen,
   FolderPlus,
   Hash,
+  MoreHorizontal,
   Search,
   Shapes,
   Star,
   Upload,
   X,
 } from 'lucide-react';
+import {
+  NoteContextMenu,
+  type NoteContextMenuState,
+} from '@/features/notes/components/NoteContextMenu';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
 import { isCanvasNote } from '@/features/notes/utils/canvasNote';
 import {
@@ -103,6 +108,8 @@ export function NotesExplorer({
     renameNote,
     moveNote,
     toggleFavorite,
+    duplicateNote,
+    deleteNote,
     deleteFolder,
     openDailyNote,
     importFiles,
@@ -114,6 +121,13 @@ export function NotesExplorer({
   const [folderToDelete, setFolderToDelete] = useState<FolderRecord | null>(
     null,
   );
+  const [contextMenu, setContextMenu] = useState<NoteContextMenuState | null>(
+    null,
+  );
+  const [renamingNote, setRenamingNote] = useState<{
+    id: string;
+    value: string;
+  } | null>(null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -237,6 +251,41 @@ export function NotesExplorer({
     },
     [toggleFavorite],
   );
+
+  const handleTreeDuplicateNote = useCallback(
+    async (noteId: string) => {
+      await onBeforeSelectNote();
+      await duplicateNote(noteId);
+      onCloseMobile?.();
+    },
+    [onBeforeSelectNote, duplicateNote, onCloseMobile],
+  );
+
+  const handleTreeDeleteNote = useCallback(
+    async (noteId: string) => {
+      await deleteNote(noteId);
+    },
+    [deleteNote],
+  );
+
+  const commitExplorerRename = async () => {
+    if (!renamingNote) return;
+    const current = renamingNote;
+    setRenamingNote(null);
+    const trimmed = current.value.trim();
+    if (!trimmed) return;
+    await renameNote(current.id, trimmed);
+  };
+
+  const handleExplorerRenameKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void commitExplorerRename();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      setRenamingNote(null);
+    }
+  };
 
   const handleTreeMoveNote = useCallback(
     async (noteId: string, folderId: string | null) => {
@@ -618,6 +667,8 @@ export function NotesExplorer({
               onRenameNote={handleTreeRenameNote}
               onToggleFavorite={handleTreeToggleFavorite}
               onMoveNote={handleTreeMoveNote}
+              onDuplicateNote={handleTreeDuplicateNote}
+              onDeleteNote={handleTreeDeleteNote}
               onRequestDeleteFolder={setFolderToDelete}
             />
           </div>
@@ -662,19 +713,47 @@ export function NotesExplorer({
                 const codeMeta = isCodeNote(note)
                   ? getCodeLanguageMeta(getNoteLanguage(note))
                   : null;
+                const isRenaming = renamingNote?.id === note.id;
+                if (isRenaming) {
+                  return (
+                    <div key={note.id} className="px-1 py-0.5">
+                      <input
+                        type="text"
+                        value={renamingNote.value}
+                        onChange={(e) =>
+                          setRenamingNote((prev) =>
+                            prev ? { ...prev, value: e.target.value } : null,
+                          )
+                        }
+                        onKeyDown={handleExplorerRenameKeyDown}
+                        onBlur={() => void commitExplorerRename()}
+                        autoFocus
+                        aria-label="Rename note"
+                        className="h-6 w-full rounded border border-ring bg-background px-1.5 text-xs text-foreground focus:outline-none"
+                      />
+                    </div>
+                  );
+                }
                 return (
-                  <button
+                  <div
                     key={note.id}
-                    type="button"
-                    onClick={() => void handleSelectNote(note.id)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setContextMenu({ note, x: e.clientX, y: e.clientY });
+                    }}
                     className={cn(
-                      'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer',
+                      'group flex w-full items-center justify-between gap-1.5 rounded-md px-2 py-1.5 text-left text-xs transition-colors',
                       note.id === activeNoteId
                         ? 'bg-accent text-accent-foreground [.forest_&]:bg-[#18221E] [.forest_&]:text-[#8AB8A3] [.forest_&]:shadow-[inset_2px_0_0_#8AB8A3]'
                         : 'text-sidebar-foreground/85 hover:bg-accent/60 [.forest_&]:hover:bg-white/[0.05]',
                     )}
                   >
-                    <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleSelectNote(note.id)}
+                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+                    >
                       {isCanvas ? (
                         <Shapes
                           className="h-3 w-3 shrink-0 text-primary/85"
@@ -710,11 +789,27 @@ export function NotesExplorer({
                           TXT
                         </span>
                       ) : null}
-                    </span>
-                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                    </button>
+                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground group-hover:hidden">
                       {note.updatedAt.slice(5, 10)}
                     </span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        setContextMenu({
+                          note,
+                          x: rect.left,
+                          y: rect.bottom + 4,
+                        });
+                      }}
+                      aria-label={`More actions for ${note.title}`}
+                      className="hidden h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground group-hover:flex hover:bg-background/60 hover:text-foreground cursor-pointer"
+                    >
+                      <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
                 );
               })
             )}
@@ -732,43 +827,102 @@ export function NotesExplorer({
                 const codeMeta = isCodeNote(note)
                   ? getCodeLanguageMeta(getNoteLanguage(note))
                   : null;
+                const isRenaming = renamingNote?.id === note.id;
+                if (isRenaming) {
+                  return (
+                    <div key={note.id} className="px-1 py-0.5">
+                      <input
+                        type="text"
+                        value={renamingNote.value}
+                        onChange={(e) =>
+                          setRenamingNote((prev) =>
+                            prev ? { ...prev, value: e.target.value } : null,
+                          )
+                        }
+                        onKeyDown={handleExplorerRenameKeyDown}
+                        onBlur={() => void commitExplorerRename()}
+                        autoFocus
+                        aria-label="Rename note"
+                        className="h-6 w-full rounded border border-ring bg-background px-1.5 text-xs text-foreground focus:outline-none"
+                      />
+                    </div>
+                  );
+                }
                 return (
-                  <button
+                  <div
                     key={note.id}
-                    type="button"
-                    onClick={() => void handleSelectNote(note.id)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setContextMenu({ note, x: e.clientX, y: e.clientY });
+                    }}
                     className={cn(
-                      'flex w-full items-center gap-1.5 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer',
+                      'group flex w-full items-center justify-between gap-1.5 rounded-md px-2 py-1.5 text-left text-xs transition-colors',
                       note.id === activeNoteId
                         ? 'bg-accent text-accent-foreground [.forest_&]:bg-[#18221E] [.forest_&]:text-[#8AB8A3] [.forest_&]:shadow-[inset_2px_0_0_#8AB8A3]'
                         : 'text-sidebar-foreground/85 hover:bg-accent/60 [.forest_&]:hover:bg-white/[0.05]',
                     )}
                   >
-                    <Star
-                      className="h-3 w-3 shrink-0 fill-current text-amber-500"
-                      aria-hidden="true"
-                    />
-                    <span className="min-w-0 flex-1 truncate">{note.title}</span>
-                    {isCanvas ? (
-                      <span className="shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
-                        CANVAS
-                      </span>
-                    ) : codeMeta ? (
-                      <span className="shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
-                        {codeMeta.badge}
-                      </span>
-                    ) : isText ? (
-                      <span className="shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
-                        TXT
-                      </span>
-                    ) : null}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSelectNote(note.id)}
+                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+                    >
+                      <Star
+                        className="h-3 w-3 shrink-0 fill-current text-amber-500"
+                        aria-hidden="true"
+                      />
+                      <span className="min-w-0 flex-1 truncate">{note.title}</span>
+                      {isCanvas ? (
+                        <span className="shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
+                          CANVAS
+                        </span>
+                      ) : codeMeta ? (
+                        <span className="shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
+                          {codeMeta.badge}
+                        </span>
+                      ) : isText ? (
+                        <span className="shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
+                          TXT
+                        </span>
+                      ) : null}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        setContextMenu({
+                          note,
+                          x: rect.left,
+                          y: rect.bottom + 4,
+                        });
+                      }}
+                      aria-label={`More actions for ${note.title}`}
+                      className="hidden h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground group-hover:flex hover:bg-background/60 hover:text-foreground cursor-pointer"
+                    >
+                      <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
                 );
               })
             )}
           </div>
         )}
       </div>
+
+      <NoteContextMenu
+        menu={contextMenu}
+        folders={folders}
+        onClose={() => setContextMenu(null)}
+        onRename={(note) =>
+          setRenamingNote({ id: note.id, value: note.title })
+        }
+        onToggleFavorite={(note) => toggleFavorite(note.id)}
+        onMoveToFolder={(note, folderId) => moveNote(note.id, folderId)}
+        onDuplicate={(note) => handleTreeDuplicateNote(note.id)}
+        onDelete={(note) => handleTreeDeleteNote(note.id)}
+      />
 
       <DeleteFolderDialog
         folder={folderToDelete}

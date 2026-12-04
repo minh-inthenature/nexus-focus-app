@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   AlignLeft,
   FileText,
@@ -9,6 +9,10 @@ import {
   Star,
   X,
 } from 'lucide-react';
+import {
+  NoteContextMenu,
+  type NoteContextMenuState,
+} from '@/features/notes/components/NoteContextMenu';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
 import { isTextNote } from '@/features/notes/utils/textNote';
 import type { NoteRecord } from '@/services';
@@ -53,10 +57,54 @@ export function MobileNotesView({ onOpenNote }: MobileNotesViewProps) {
   const setActiveNoteId = useNotesStore((s) => s.setActiveNoteId);
   const moveNote = useNotesStore((s) => s.moveNote);
   const createNote = useNotesStore((s) => s.createNote);
+  const renameNote = useNotesStore((s) => s.renameNote);
+  const duplicateNote = useNotesStore((s) => s.duplicateNote);
+  const deleteNote = useNotesStore((s) => s.deleteNote);
 
   const [foldersSheetOpen, setFoldersSheetOpen] = useState(false);
   const [movingNote, setMovingNote] = useState<NoteRecord | null>(null);
   const [creatingInFolder, setCreatingInFolder] = useState(false);
+  const [contextMenu, setContextMenu] = useState<NoteContextMenuState | null>(
+    null,
+  );
+  const [renamingNote, setRenamingNote] = useState<{
+    id: string;
+    value: string;
+  } | null>(null);
+
+  const longPressTimerRef = useRef<number | null>(null);
+  const touchOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressNextClickRef = useRef(false);
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => clearLongPressTimer();
+  }, []);
+
+  const commitMobileRename = async () => {
+    if (!renamingNote) return;
+    const current = renamingNote;
+    setRenamingNote(null);
+    const trimmed = current.value.trim();
+    if (!trimmed) return;
+    await renameNote(current.id, trimmed);
+  };
+
+  const handleMobileRenameKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void commitMobileRename();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      setRenamingNote(null);
+    }
+  };
 
   useEffect(() => {
     if (!initialized) void initialize();
@@ -127,19 +175,62 @@ export function MobileNotesView({ onOpenNote }: MobileNotesViewProps) {
   const renderNoteRow = (note: NoteRecord) => {
     const folderLabel = note.folderId ? folderNameMap.get(note.folderId) : null;
     const isText = isTextNote(note);
+    const isRenaming = renamingNote?.id === note.id;
     return (
       <div
         key={note.id}
         role="button"
         tabIndex={0}
-        onClick={() => handleOpen(note.id)}
+        onClick={() => {
+          if (isRenaming) return;
+          if (suppressNextClickRef.current) {
+            suppressNextClickRef.current = false;
+            return;
+          }
+          handleOpen(note.id);
+        }}
+        onContextMenu={(e) => {
+          if (isRenaming) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setContextMenu({ note, x: e.clientX, y: e.clientY });
+        }}
+        onTouchStart={(e) => {
+          if (isRenaming || e.touches.length !== 1) return;
+          const touch = e.touches[0];
+          if (!touch) return;
+          const x = touch.clientX;
+          const y = touch.clientY;
+          touchOriginRef.current = { x, y };
+          clearLongPressTimer();
+          longPressTimerRef.current = window.setTimeout(() => {
+            suppressNextClickRef.current = true;
+            setContextMenu({ note, x, y });
+          }, 480);
+        }}
+        onTouchMove={(e) => {
+          if (!touchOriginRef.current || e.touches.length !== 1) {
+            clearLongPressTimer();
+            return;
+          }
+          const touch = e.touches[0];
+          if (!touch) return;
+          const dx = touch.clientX - touchOriginRef.current.x;
+          const dy = touch.clientY - touchOriginRef.current.y;
+          if (Math.hypot(dx, dy) > 10) {
+            clearLongPressTimer();
+          }
+        }}
+        onTouchEnd={() => clearLongPressTimer()}
+        onTouchCancel={() => clearLongPressTimer()}
         onKeyDown={(e) => {
+          if (isRenaming) return;
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             handleOpen(note.id);
           }
         }}
-        className="flex items-start gap-2.5 rounded-xl border border-[#1E2623] bg-[#111614] px-3.5 py-3 active:bg-[#18221E] transition-colors cursor-pointer"
+        className="flex items-start gap-2.5 rounded-xl border border-[#1E2623] bg-[#111614] px-3.5 py-3 active:bg-[#18221E] transition-colors cursor-pointer select-none"
       >
         {isText ? (
           <AlignLeft className="h-4 w-4 mt-0.5 shrink-0 text-[#8AB8A3]" />
@@ -148,10 +239,28 @@ export function MobileNotesView({ onOpenNote }: MobileNotesViewProps) {
         )}
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <p className="text-sm font-medium text-[#E4E8E6] truncate">
-                {note.title || 'Untitled note'}
-              </p>
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              {isRenaming ? (
+                <input
+                  type="text"
+                  value={renamingNote.value}
+                  onChange={(e) =>
+                    setRenamingNote((prev) =>
+                      prev ? { ...prev, value: e.target.value } : null,
+                    )
+                  }
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={handleMobileRenameKeyDown}
+                  onBlur={() => void commitMobileRename()}
+                  autoFocus
+                  aria-label="Rename note"
+                  className="h-6 w-full rounded border border-[#6E9E88] bg-[#0A0E0C] px-1.5 text-sm font-medium text-[#E4E8E6] outline-none"
+                />
+              ) : (
+                <p className="text-sm font-medium text-[#E4E8E6] truncate">
+                  {note.title || 'Untitled note'}
+                </p>
+              )}
               {isText && (
                 <span className="shrink-0 rounded border border-[#1E2623] bg-[#161D1A] px-1 py-0.5 font-mono text-[9px] text-[#7E8B85]">
                   TXT
@@ -355,6 +464,22 @@ export function MobileNotesView({ onOpenNote }: MobileNotesViewProps) {
           await moveNote(movingNote.id, targetFolderId);
         }}
         onClose={() => setMovingNote(null)}
+      />
+
+      <NoteContextMenu
+        menu={contextMenu}
+        folders={folders}
+        onClose={() => setContextMenu(null)}
+        onRename={(note) =>
+          setRenamingNote({ id: note.id, value: note.title })
+        }
+        onToggleFavorite={(note) => toggleFavorite(note.id)}
+        onMoveToFolder={(note, folderId) => moveNote(note.id, folderId)}
+        onDuplicate={async (note) => {
+          const created = await duplicateNote(note.id);
+          onOpenNote(created.id);
+        }}
+        onDelete={(note) => deleteNote(note.id)}
       />
     </div>
   );

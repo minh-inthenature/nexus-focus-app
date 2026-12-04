@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { ChevronUp, Hash, Trash2 } from 'lucide-react';
+import { Check, ChevronUp, Hash, Trash2 } from 'lucide-react';
 import { useCalendarStore } from '@/features/calendar/stores/useCalendarStore';
 import type { CodeDiagnosticsSummary } from '@/features/notes/hooks/useCodeDiagnostics';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
@@ -150,6 +150,37 @@ export function NoteEditorWorkspace({
   } | null>(null);
 
   const authSession = useAuthStore((state) => state.session);
+  const createTask = useTasksStore((state) => state.createTask);
+  const [taskToast, setTaskToast] = useState<string | null>(null);
+  const taskToastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (taskToastTimerRef.current !== null) {
+        window.clearTimeout(taskToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCreateTaskFromSelection = useCallback(
+    async (selectedText: string) => {
+      const normalized = selectedText.replace(/\s+/g, ' ').trim().slice(0, 180);
+      if (!normalized) return;
+      await createTask({
+        title: normalized,
+        linkedNoteIds: [note.id],
+      });
+      setTaskToast('Task created & linked to note');
+      if (taskToastTimerRef.current !== null) {
+        window.clearTimeout(taskToastTimerRef.current);
+      }
+      taskToastTimerRef.current = window.setTimeout(() => {
+        taskToastTimerRef.current = null;
+        setTaskToast(null);
+      }, 2600);
+    },
+    [createTask, note.id],
+  );
   const driveConnection = useDriveStore((state) => state.connection);
   const pendingConflict = useDriveStore((state) => state.pendingConflict);
   const driveBusy = useDriveStore((state) => state.busyAction);
@@ -521,6 +552,7 @@ export function NoteEditorWorkspace({
                 noteId={note.id}
                 value={draftContent}
                 onChange={handleEditorChange}
+                onCreateTaskFromSelection={handleCreateTaskFromSelection}
               />
             ) : codeMode ? (
               <Suspense
@@ -554,6 +586,7 @@ export function NoteEditorWorkspace({
                 onEditDiagram={(request) =>
                   setEditingDiagram({ mode: 'edit', ...request })
                 }
+                onCreateTaskFromSelection={handleCreateTaskFromSelection}
               />
             ) : (
               <MarkdownPreview
@@ -775,6 +808,18 @@ export function NoteEditorWorkspace({
           );
         }}
       />
+
+      {taskToast ? (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="editor-task-toast"
+          className="fixed right-5 bottom-5 z-[95] flex items-center gap-2 rounded-lg border border-[#1E2623] bg-[#0D1210] px-3.5 py-2 text-[13px] font-medium text-[#E4E8E6] shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
+        >
+          <Check className="h-3.5 w-3.5 shrink-0 text-[#6FA38C]" aria-hidden="true" />
+          <span>{taskToast}</span>
+        </div>
+      ) : null}
     </div>
   );
 }

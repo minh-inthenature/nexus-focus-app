@@ -1,10 +1,11 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import {
   AlignLeft,
   FileCode2,
   FileText,
   Folder,
   Moon,
+  MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
@@ -13,7 +14,7 @@ import {
   Trees,
   X,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Kbd } from '@/components/ui/kbd';
 import { Separator } from '@/components/ui/separator';
 import {
@@ -21,6 +22,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import {
+  NoteContextMenu,
+  type NoteContextMenuState,
+} from '@/features/notes/components/NoteContextMenu';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
 import { isCanvasNote } from '@/features/notes/utils/canvasNote';
 import {
@@ -30,6 +35,7 @@ import {
 } from '@/features/notes/utils/codeNote';
 import { isTextNote } from '@/features/notes/utils/textNote';
 import { useTheme } from '@/hooks/useTheme';
+import type { NoteRecord } from '@/services';
 import { useAppStore } from '@/stores/useAppStore';
 import { cn } from '@/utils/cn';
 import { PRIMARY_NAV_ITEMS, SETTINGS_NAV_ITEM } from './nav-config';
@@ -50,13 +56,32 @@ export function Sidebar() {
   const setCommandPaletteOpen = useAppStore(
     (state) => state.setCommandPaletteOpen,
   );
+  const location = useLocation();
+  const navigate = useNavigate();
   const { resolvedTheme, toggleTheme } = useTheme();
   const notes = useNotesStore((state) => state.notes);
   const folders = useNotesStore((state) => state.folders);
   const initializeNotes = useNotesStore((state) => state.initialize);
+  const renameNote = useNotesStore((state) => state.renameNote);
+  const toggleFavorite = useNotesStore((state) => state.toggleFavorite);
+  const moveNote = useNotesStore((state) => state.moveNote);
+  const duplicateNote = useNotesStore((state) => state.duplicateNote);
+  const deleteNote = useNotesStore((state) => state.deleteNote);
   const setSelectedFolderFilterId = useNotesStore(
     (state) => state.setSelectedFolderFilterId,
   );
+
+  const [contextMenu, setContextMenu] = useState<NoteContextMenuState | null>(
+    null,
+  );
+  const [contextSection, setContextSection] = useState<'favorites' | 'recent'>(
+    'recent',
+  );
+  const [renamingNote, setRenamingNote] = useState<{
+    section: 'favorites' | 'recent';
+    id: string;
+    value: string;
+  } | null>(null);
 
   useEffect(() => {
     void initializeNotes();
@@ -97,6 +122,143 @@ export function Sidebar() {
     if (mobileSidebarOpen) {
       setMobileSidebarOpen(false);
     }
+  };
+
+  const commitSidebarRename = async () => {
+    if (!renamingNote) return;
+    const current = renamingNote;
+    setRenamingNote(null);
+    const trimmed = current.value.trim();
+    if (!trimmed) return;
+    await renameNote(current.id, trimmed);
+  };
+
+  const handleRenameKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void commitSidebarRename();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      setRenamingNote(null);
+    }
+  };
+
+  const openNoteContextMenu = (
+    note: NoteRecord,
+    section: 'favorites' | 'recent',
+    x: number,
+    y: number,
+  ) => {
+    setContextSection(section);
+    setContextMenu({ note, x, y });
+  };
+
+  const renderSidebarNoteItem = (
+    note: NoteRecord,
+    section: 'favorites' | 'recent',
+  ) => {
+    const isRenaming =
+      renamingNote?.section === section && renamingNote.id === note.id;
+    const isCanvas = isCanvasNote(note);
+    const isText = isTextNote(note);
+    const codeMeta = isCodeNote(note)
+      ? getCodeLanguageMeta(getNoteLanguage(note))
+      : null;
+
+    if (isRenaming) {
+      return (
+        <div key={note.id} className="px-1 py-0.5">
+          <input
+            type="text"
+            value={renamingNote.value}
+            onChange={(e) =>
+              setRenamingNote((prev) =>
+                prev ? { ...prev, value: e.target.value } : null,
+              )
+            }
+            onKeyDown={handleRenameKeyDown}
+            onBlur={() => void commitSidebarRename()}
+            autoFocus
+            aria-label="Rename note"
+            className="h-6 w-full rounded border border-ring bg-background px-1.5 text-xs text-foreground focus:outline-none"
+          />
+        </div>
+      );
+    }
+
+    return (
+      <div
+        key={note.id}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openNoteContextMenu(note, section, e.clientX, e.clientY);
+        }}
+        className="group flex h-7 items-center gap-1 rounded-lg px-2 text-xs text-sidebar-foreground/80 transition-colors duration-150 ease-out hover:bg-sidebar-accent hover:text-sidebar-foreground"
+      >
+        <Link
+          to={`/notes/${note.id}`}
+          onClick={closeMobile}
+          className="flex min-w-0 flex-1 items-center gap-2"
+        >
+          {section === 'favorites' ? (
+            <Star
+              className="h-3 w-3 shrink-0 fill-current text-primary"
+              aria-hidden="true"
+            />
+          ) : isCanvas ? (
+            <Shapes
+              className="h-3 w-3 shrink-0 text-primary/80"
+              aria-hidden="true"
+            />
+          ) : codeMeta ? (
+            <FileCode2
+              className="h-3 w-3 shrink-0 text-primary/80"
+              aria-hidden="true"
+            />
+          ) : isText ? (
+            <AlignLeft
+              className="h-3 w-3 shrink-0 text-primary/80"
+              aria-hidden="true"
+            />
+          ) : (
+            <FileText
+              className="h-3 w-3 shrink-0 text-muted-foreground"
+              aria-hidden="true"
+            />
+          )}
+          <span className="min-w-0 flex-1 truncate">{note.title}</span>
+          {isCanvas ? (
+            <span className="shrink-0 rounded border border-border/70 bg-muted/50 px-1 font-mono text-[9px] text-muted-foreground">
+              CANVAS
+            </span>
+          ) : codeMeta ? (
+            <span className="shrink-0 rounded border border-border/70 bg-muted/50 px-1 font-mono text-[9px] text-muted-foreground">
+              {codeMeta.badge}
+            </span>
+          ) : isText ? (
+            <span className="shrink-0 rounded border border-border/70 bg-muted/50 px-1 font-mono text-[9px] text-muted-foreground">
+              TXT
+            </span>
+          ) : null}
+        </Link>
+
+        <button
+          type="button"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const rect = e.currentTarget.getBoundingClientRect();
+            openNoteContextMenu(note, section, rect.left, rect.bottom + 4);
+          }}
+          aria-label={`More actions for ${note.title || 'Untitled note'}`}
+          title="More actions"
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 hover:bg-background/60 hover:text-foreground cursor-pointer"
+        >
+          <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </div>
+    );
   };
 
   const renderSidebarBody = (collapsed: boolean, isMobileDrawer: boolean) => (
@@ -207,40 +369,9 @@ export function Sidebar() {
           {favoriteNotes.length > 0 ? (
             <SidebarSection title="Favorites" emptyLabel="No favorite items yet">
               <div className="space-y-0.5">
-                {favoriteNotes.map((note) => {
-                  const isCanvas = isCanvasNote(note);
-                  const isText = isTextNote(note);
-                  const codeMeta = isCodeNote(note)
-                    ? getCodeLanguageMeta(getNoteLanguage(note))
-                    : null;
-                  return (
-                    <Link
-                      key={note.id}
-                      to={`/notes/${note.id}`}
-                      onClick={closeMobile}
-                      className="flex h-7 items-center gap-2 rounded-lg px-2 text-xs text-sidebar-foreground/80 transition-colors duration-150 ease-out hover:bg-sidebar-accent hover:text-sidebar-foreground"
-                    >
-                      <Star
-                        className="h-3 w-3 shrink-0 fill-current text-primary"
-                        aria-hidden="true"
-                      />
-                      <span className="min-w-0 flex-1 truncate">{note.title}</span>
-                      {isCanvas ? (
-                        <span className="shrink-0 rounded border border-border/70 bg-muted/50 px-1 font-mono text-[9px] text-muted-foreground">
-                          CANVAS
-                        </span>
-                      ) : codeMeta ? (
-                        <span className="shrink-0 rounded border border-border/70 bg-muted/50 px-1 font-mono text-[9px] text-muted-foreground">
-                          {codeMeta.badge}
-                        </span>
-                      ) : isText ? (
-                        <span className="shrink-0 rounded border border-border/70 bg-muted/50 px-1 font-mono text-[9px] text-muted-foreground">
-                          TXT
-                        </span>
-                      ) : null}
-                    </Link>
-                  );
-                })}
+                {favoriteNotes.map((note) =>
+                  renderSidebarNoteItem(note, 'favorites'),
+                )}
               </div>
             </SidebarSection>
           ) : null}
@@ -250,57 +381,9 @@ export function Sidebar() {
           >
             {recentNotes.length > 0 ? (
               <div className="space-y-0.5">
-                {recentNotes.map((note) => {
-                  const isCanvas = isCanvasNote(note);
-                  const isText = isTextNote(note);
-                  const codeMeta = isCodeNote(note)
-                    ? getCodeLanguageMeta(getNoteLanguage(note))
-                    : null;
-                  return (
-                    <Link
-                      key={note.id}
-                      to={`/notes/${note.id}`}
-                      onClick={closeMobile}
-                      className="flex h-7 items-center gap-2 rounded-lg px-2 text-xs text-sidebar-foreground/80 transition-colors duration-150 ease-out hover:bg-sidebar-accent hover:text-sidebar-foreground"
-                    >
-                      {isCanvas ? (
-                        <Shapes
-                          className="h-3 w-3 shrink-0 text-primary/80"
-                          aria-hidden="true"
-                        />
-                      ) : codeMeta ? (
-                        <FileCode2
-                          className="h-3 w-3 shrink-0 text-primary/80"
-                          aria-hidden="true"
-                        />
-                      ) : isText ? (
-                        <AlignLeft
-                          className="h-3 w-3 shrink-0 text-primary/80"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <FileText
-                          className="h-3 w-3 shrink-0 text-muted-foreground"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span className="min-w-0 flex-1 truncate">{note.title}</span>
-                      {isCanvas ? (
-                        <span className="shrink-0 rounded border border-border/70 bg-muted/50 px-1 font-mono text-[9px] text-muted-foreground">
-                          CANVAS
-                        </span>
-                      ) : codeMeta ? (
-                        <span className="shrink-0 rounded border border-border/70 bg-muted/50 px-1 font-mono text-[9px] text-muted-foreground">
-                          {codeMeta.badge}
-                        </span>
-                      ) : isText ? (
-                        <span className="shrink-0 rounded border border-border/70 bg-muted/50 px-1 font-mono text-[9px] text-muted-foreground">
-                          TXT
-                        </span>
-                      ) : null}
-                    </Link>
-                  );
-                })}
+                {recentNotes.map((note) =>
+                  renderSidebarNoteItem(note, 'recent'),
+                )}
               </div>
             ) : undefined}
           </SidebarSection>
@@ -444,6 +527,32 @@ export function Sidebar() {
           </aside>
         </div>
       ) : null}
+
+      <NoteContextMenu
+        menu={contextMenu}
+        folders={folders}
+        onClose={() => setContextMenu(null)}
+        onRename={(note) =>
+          setRenamingNote({
+            section: contextSection,
+            id: note.id,
+            value: note.title,
+          })
+        }
+        onToggleFavorite={(note) => toggleFavorite(note.id)}
+        onMoveToFolder={(note, folderId) => moveNote(note.id, folderId)}
+        onDuplicate={async (note) => {
+          const created = await duplicateNote(note.id);
+          closeMobile();
+          navigate(`/notes/${created.id}`);
+        }}
+        onDelete={async (note) => {
+          await deleteNote(note.id);
+          if (location.pathname === `/notes/${note.id}`) {
+            navigate('/notes', { replace: true });
+          }
+        }}
+      />
     </>
   );
 }
