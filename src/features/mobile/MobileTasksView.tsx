@@ -4,9 +4,13 @@ import {
   ChevronDown,
   ChevronRight,
   FolderKanban,
+  Layers,
+  List,
   Play,
   Plus,
+  Search,
   Star,
+  X,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useFocusStore } from '@/features/focus/stores/useFocusStore';
@@ -30,7 +34,7 @@ import type { TaskPriority, TaskRecord } from '@/services';
 import { cn } from '@/utils/cn';
 import { MobileTaskEditSheet } from './MobileTaskEditSheet';
 
-type MobileTaskTab = 'active' | 'today' | 'backlog' | 'completed';
+type MobileTaskTab = 'active' | 'today' | 'upcoming' | 'backlog' | 'completed';
 
 const MOBILE_TABS: readonly {
   id: MobileTaskTab;
@@ -39,8 +43,9 @@ const MOBILE_TABS: readonly {
 }[] = [
   { id: 'active', label: 'Active', preset: 'active' },
   { id: 'today', label: 'Today', preset: 'today' },
+  { id: 'upcoming', label: 'Upcoming', preset: 'upcoming' },
   { id: 'backlog', label: 'Backlog', preset: 'backlog' },
-  { id: 'completed', label: 'Done', preset: 'completed' },
+  { id: 'completed', label: 'Completed', preset: 'completed' },
 ];
 
 const PRIORITY_TONE: Record<TaskPriority, string> = {
@@ -50,8 +55,9 @@ const PRIORITY_TONE: Record<TaskPriority, string> = {
 };
 
 /**
- * Minimalist mobile Tasks view with pinned starred tasks on top, collapsible groups,
- * duration pills, inline quick-add (`@Group`), and tap-to-edit bottom sheet.
+ * Minimalist mobile Tasks view with search, filter strip, grouped/flat toggle,
+ * collapsible subgroups with `+` quick-add, always-visible Focus (`▶`) buttons,
+ * inline quick-add (`@Group`), and a full Create/Edit bottom sheet.
  */
 export function MobileTasksView() {
   const navigate = useNavigate();
@@ -67,12 +73,16 @@ export function MobileTasksView() {
   const updateTask = useTasksStore((s) => s.updateTask);
 
   const [tab, setTab] = useState<MobileTaskTab>('active');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [groupMode, setGroupMode] = useState<'grouped' | 'flat'>('grouped');
   const [draftTitle, setDraftTitle] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<
     Record<string, boolean>
   >({});
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [createGroup, setCreateGroup] = useState<string>('');
 
   useEffect(() => {
     if (!initialized) void initialize();
@@ -88,20 +98,18 @@ export function MobileTasksView() {
       priorityFilter: 'all',
       tagFilter: null,
       categoryFilter: null,
-      searchQuery: '',
+      searchQuery,
       sortBy: 'dueDate',
       today,
     });
-  }, [tasks, tab, today]);
+  }, [tasks, tab, searchQuery, today]);
 
   const buckets = useMemo(() => groupTasksByGroup(visibleTasks), [visibleTasks]);
 
-  const tabCounts = useMemo(
-    () => ({
-      active: tasks.filter((t) => t.status !== 'done' && !isTaskInBacklog(t))
-        .length,
-      today: filterAndSortTasks(tasks, {
-        preset: 'today',
+  const tabCounts = useMemo(() => {
+    const countFor = (preset: TaskFilterPreset) =>
+      filterAndSortTasks(tasks, {
+        preset,
         statusFilter: 'all',
         priorityFilter: 'all',
         tagFilter: null,
@@ -109,16 +117,19 @@ export function MobileTasksView() {
         searchQuery: '',
         sortBy: 'dueDate',
         today,
-      }).length,
-      backlog: tasks.filter((t) => t.status !== 'done' && isTaskInBacklog(t))
-        .length,
-      completed: tasks.filter((t) => t.status === 'done').length,
-    }),
-    [tasks, today],
-  );
+      }).length;
+    return {
+      active: countFor('active'),
+      today: countFor('today'),
+      upcoming: countFor('upcoming'),
+      backlog: countFor('backlog'),
+      completed: countFor('completed'),
+    };
+  }, [tasks, today]);
 
   const editingTask = useMemo(
-    () => (editingTaskId ? tasks.find((t) => t.id === editingTaskId) ?? null : null),
+    () =>
+      editingTaskId ? tasks.find((t) => t.id === editingTaskId) ?? null : null,
     [tasks, editingTaskId],
   );
 
@@ -143,6 +154,18 @@ export function MobileTasksView() {
     }
   };
 
+  const openEditSheet = (taskId: string) => {
+    setCreateGroup('');
+    setEditingTaskId(taskId);
+    setSheetOpen(true);
+  };
+
+  const openCreateSheet = (groupName: string) => {
+    setEditingTaskId(null);
+    setCreateGroup(groupName);
+    setSheetOpen(true);
+  };
+
   const toggleGroup = (key: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
   };
@@ -156,6 +179,7 @@ export function MobileTasksView() {
     return (
       <div
         key={task.id}
+        data-testid={`mobile-task-card-${task.id}`}
         className={cn(
           'flex items-center gap-1 rounded-xl border border-[#1E2623] bg-[#111614] pr-2 py-1',
           isSettling(task.id) && 'nexus-task-settling',
@@ -172,7 +196,7 @@ export function MobileTasksView() {
 
         <button
           type="button"
-          onClick={() => setEditingTaskId(task.id)}
+          onClick={() => openEditSheet(task.id)}
           className="min-w-0 flex-1 py-1.5 text-left"
         >
           <p
@@ -185,7 +209,13 @@ export function MobileTasksView() {
           >
             <AnimatedTaskTitle title={task.title} struck={visualDone} />
           </p>
-          <div className="flex flex-wrap items-center gap-1.5 mt-1">
+          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            {groupMode === 'flat' && task.group ? (
+              <span className="inline-flex items-center gap-1 rounded border border-[#1E2623] bg-[#161D1A] px-1.5 py-0.5 text-[10px] font-medium text-[#8AB8A3]">
+                <FolderKanban className="h-2.5 w-2.5" />
+                {task.group}
+              </span>
+            ) : null}
             {task.dueDate && (
               <span
                 className={cn(
@@ -239,13 +269,15 @@ export function MobileTasksView() {
           {!isDone && (
             <button
               type="button"
+              data-testid={`mobile-task-focus-${task.id}`}
               onClick={(e) => {
                 e.stopPropagation();
                 launchForTask(task);
                 navigate('/focus');
               }}
               aria-label={`Focus on ${task.title}`}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#7E8B85] active:bg-[#18221E] hover:text-[#6E9E88]"
+              title="Start Focus session"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#1E2623] bg-[#161D1A] text-[#8AB8A3] active:bg-[#1E2C27]"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
             </button>
@@ -260,7 +292,7 @@ export function MobileTasksView() {
             aria-label={
               task.isStarred ? `Unstar ${task.title}` : `Star ${task.title}`
             }
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#6E7D76] active:bg-[#18221E]"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#6E7D76] active:bg-[#18221E]"
           >
             <Star
               className={cn(
@@ -275,7 +307,59 @@ export function MobileTasksView() {
   };
 
   return (
-    <div className="px-4 py-4 space-y-4">
+    <div className="px-4 py-4 space-y-3.5">
+      {/* Search Bar + Grouped/Flat Toggle */}
+      <div className="flex items-center gap-2">
+        <div className="relative flex min-w-0 flex-1 items-center">
+          <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[#6E7D76]" />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search tasks…"
+            aria-label="Search tasks"
+            className="h-9 w-full rounded-xl border border-[#1E2623] bg-[#111614] pl-8 pr-8 text-xs text-[#E4E8E6] placeholder:text-[#6E7D76] outline-none focus:border-[#6E9E88]/60"
+          />
+          {searchQuery ? (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear task search"
+              className="absolute right-2 rounded p-1 text-[#7E8B85]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+        </div>
+
+        <button
+          type="button"
+          data-testid="mobile-tasks-group-toggle"
+          onClick={() =>
+            setGroupMode((prev) => (prev === 'grouped' ? 'flat' : 'grouped'))
+          }
+          aria-pressed={groupMode === 'grouped'}
+          aria-label={
+            groupMode === 'grouped'
+              ? 'Switch to flat task list'
+              : 'Switch to grouped task list'
+          }
+          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-[#1E2623] bg-[#111614] px-2.5 text-xs font-medium text-[#8AB8A3] active:bg-[#18221E]"
+        >
+          {groupMode === 'grouped' ? (
+            <>
+              <Layers className="h-3.5 w-3.5" />
+              <span>Grouped</span>
+            </>
+          ) : (
+            <>
+              <List className="h-3.5 w-3.5" />
+              <span>Flat</span>
+            </>
+          )}
+        </button>
+      </div>
+
       {/* Compact Filter Tabs */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
         {MOBILE_TABS.map((item) => {
@@ -327,11 +411,15 @@ export function MobileTasksView() {
         </form>
       )}
 
-      {/* Grouped Task List */}
+      {/* Task List (Grouped or Flat) */}
       {visibleTasks.length === 0 ? (
         <div className="rounded-xl border border-[#1E2623] bg-[#111614] px-3.5 py-6 text-center text-xs text-[#7E8B85]">
-          No tasks in {MOBILE_TABS.find((t) => t.id === tab)?.label}.
+          {searchQuery.trim()
+            ? 'No tasks match your search.'
+            : `No tasks in ${MOBILE_TABS.find((t) => t.id === tab)?.label}.`}
         </div>
+      ) : groupMode === 'flat' ? (
+        <div className="space-y-2">{visibleTasks.map(renderTaskRow)}</div>
       ) : (
         <div className="space-y-4">
           {buckets.map((bucket) => {
@@ -340,25 +428,40 @@ export function MobileTasksView() {
             const isCollapsed = !!collapsedGroups[key];
             return (
               <div key={key} className="space-y-2">
-                <button
-                  type="button"
-                  onClick={() => toggleGroup(key)}
-                  aria-expanded={!isCollapsed}
-                  className="flex w-full items-center justify-between px-1 py-1 text-left"
-                >
-                  <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#8AB8A3]">
+                <div className="flex items-center justify-between gap-2 px-1 py-0.5">
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(key)}
+                    aria-expanded={!isCollapsed}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left"
+                  >
                     {isCollapsed ? (
-                      <ChevronRight className="h-3.5 w-3.5 text-[#6E7D76]" />
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#6E7D76]" />
                     ) : (
-                      <ChevronDown className="h-3.5 w-3.5 text-[#6E7D76]" />
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#6E7D76]" />
                     )}
-                    <FolderKanban className="h-3.5 w-3.5 text-[#6E7D76]" />
-                    <span className="truncate">{label}</span>
-                  </span>
-                  <span className="text-[11px] text-[#7E8B85]">
-                    {bucket.completedCount}/{bucket.totalCount}
-                  </span>
-                </button>
+                    <FolderKanban className="h-3.5 w-3.5 shrink-0 text-[#6E7D76]" />
+                    <span className="truncate text-xs font-semibold uppercase tracking-wider text-[#8AB8A3]">
+                      {label}
+                    </span>
+                    <span className="shrink-0 text-[11px] tabular-nums text-[#7E8B85]">
+                      {bucket.completedCount}/{bucket.totalCount}
+                    </span>
+                  </button>
+
+                  {tab !== 'completed' ? (
+                    <button
+                      type="button"
+                      onClick={() => openCreateSheet(bucket.groupName ?? '')}
+                      aria-label={`Add task to ${label}`}
+                      title={`Add task to ${label}`}
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#1E2623] bg-[#111614] text-[#8AB8A3] active:bg-[#18221E]"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  ) : null}
+                </div>
+
                 {!isCollapsed && (
                   <div className="space-y-2">
                     {bucket.tasks.map(renderTaskRow)}
@@ -371,8 +474,15 @@ export function MobileTasksView() {
       )}
 
       <MobileTaskEditSheet
+        open={sheetOpen}
         task={editingTask}
-        onClose={() => setEditingTaskId(null)}
+        initialGroup={createGroup}
+        defaultBacklog={tab === 'backlog'}
+        defaultDueDate={tab === 'today' ? today : undefined}
+        onClose={() => {
+          setSheetOpen(false);
+          setEditingTaskId(null);
+        }}
       />
     </div>
   );

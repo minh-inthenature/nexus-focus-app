@@ -40,6 +40,10 @@ export interface TaskListViewProps {
   onToggleComplete: (taskId: string) => Promise<void>;
   onToggleStarred?: (taskId: string) => Promise<void>;
   onChangeStatus: (taskId: string, status: TaskStatus) => Promise<void>;
+  onMoveTaskToGroup?: (
+    taskId: string,
+    group: string | null,
+  ) => Promise<void>;
   onEditTask: (taskId: string) => void;
   onMoveToActive: (taskId: string) => Promise<void>;
   onScheduleToday: (taskId: string) => Promise<void>;
@@ -63,6 +67,7 @@ export const TaskListView = memo(function TaskListView({
   onToggleComplete,
   onToggleStarred,
   onChangeStatus,
+  onMoveTaskToGroup,
   onEditTask,
   onMoveToActive,
   onScheduleToday,
@@ -73,6 +78,7 @@ export const TaskListView = memo(function TaskListView({
   const [collapsedGroups, setCollapsedGroups] = useState<
     Record<string, boolean>
   >({});
+  const [dragOverGroup, setDragOverGroup] = useState<string | null>(null);
   const today = getTodayDateString();
   const hasAnyGroups = tasks.some((t) => Boolean(t.group?.trim()));
   const showGrouped = groupBy === 'group' && hasAnyGroups;
@@ -96,6 +102,11 @@ export const TaskListView = memo(function TaskListView({
     return (
       <div
         key={task.id}
+        draggable
+        onDragStart={(e) => {
+          e.dataTransfer.setData('text/nexus-task-id', task.id);
+          e.dataTransfer.effectAllowed = 'move';
+        }}
         className={cn(
           'group flex flex-col gap-2 px-3.5 py-2.5 transition-colors duration-150 ease-out hover:bg-accent/55 md:flex-row md:items-center md:justify-between',
           isSettling(task.id) && 'nexus-task-settling',
@@ -325,11 +336,35 @@ export const TaskListView = memo(function TaskListView({
         {buckets.map((bucket) => {
           const key = bucket.groupName ?? '__ungrouped__';
           const collapsed = Boolean(collapsedGroups[key]);
+          const isGroupOver = dragOverGroup === key;
           return (
             <section
               key={key}
               aria-label={bucket.groupName ?? 'Ungrouped tasks'}
-              className="overflow-hidden rounded-xl border border-border bg-card"
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOverGroup(key);
+              }}
+              onDragLeave={(e) => {
+                if (
+                  !e.currentTarget.contains(e.relatedTarget as Node) &&
+                  dragOverGroup === key
+                ) {
+                  setDragOverGroup(null);
+                }
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOverGroup(null);
+                const taskId = e.dataTransfer.getData('text/nexus-task-id');
+                if (taskId && onMoveTaskToGroup) {
+                  void onMoveTaskToGroup(taskId, bucket.groupName ?? null);
+                }
+              }}
+              className={cn(
+                'overflow-hidden rounded-xl border border-border bg-card transition-colors duration-150',
+                isGroupOver && 'border-[#6E9E88]/60 bg-[#6E9E88]/[0.05]',
+              )}
             >
               <TaskGroupHeader
                 groupName={bucket.groupName}

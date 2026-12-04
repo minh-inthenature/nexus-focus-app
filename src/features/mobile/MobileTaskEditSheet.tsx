@@ -22,7 +22,11 @@ import type { TaskPriority, TaskRecord, TaskStatus } from '@/services';
 import { cn } from '@/utils/cn';
 
 export interface MobileTaskEditSheetProps {
+  open?: boolean;
   task: TaskRecord | null;
+  initialGroup?: string;
+  defaultBacklog?: boolean;
+  defaultDueDate?: string;
   onClose: () => void;
 }
 
@@ -45,12 +49,19 @@ const STATUS_OPTIONS: readonly { value: TaskStatus; label: string }[] = [
  * "Extend Deadline by Duration", and delete confirmation.
  */
 export function MobileTaskEditSheet({
+  open,
   task,
+  initialGroup = '',
+  defaultBacklog = false,
+  defaultDueDate,
   onClose,
 }: MobileTaskEditSheetProps) {
   const tasks = useTasksStore((s) => s.tasks);
+  const createTask = useTasksStore((s) => s.createTask);
   const updateTask = useTasksStore((s) => s.updateTask);
   const deleteTask = useTasksStore((s) => s.deleteTask);
+
+  const isVisible = open ?? Boolean(task);
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -70,29 +81,44 @@ export function MobileTaskEditSheet({
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (!task) return;
-    setTitle(task.title);
-    setDescription(task.description ?? '');
-    setStatus(task.status);
-    setPriority(task.priority);
-    setGroup(task.group ?? '');
-    setCategory(task.category ?? '');
-    setDueDate(task.dueDate ?? '');
-    setDueTime(task.dueTime ?? '');
-    setIsBacklog(task.status !== 'done' && isTaskInBacklog(task));
-    setIsStarred(Boolean(task.isStarred));
+    if (!isVisible) return;
+    if (task) {
+      setTitle(task.title);
+      setDescription(task.description ?? '');
+      setStatus(task.status);
+      setPriority(task.priority);
+      setGroup(task.group ?? '');
+      setCategory(task.category ?? '');
+      setDueDate(task.dueDate ?? '');
+      setDueTime(task.dueTime ?? '');
+      setIsBacklog(task.status !== 'done' && isTaskInBacklog(task));
+      setIsStarred(Boolean(task.isStarred));
 
-    const mins = task.durationMinutes ?? 0;
-    setDurationHours(String(Math.floor(mins / 60)));
-    setDurationMins(String(mins % 60));
+      const mins = task.durationMinutes ?? 0;
+      setDurationHours(String(Math.floor(mins / 60)));
+      setDurationMins(String(mins % 60));
+    } else {
+      setTitle('');
+      setDescription('');
+      setStatus('todo');
+      setPriority('medium');
+      setGroup(initialGroup);
+      setCategory('');
+      setDueDate(defaultBacklog ? '' : defaultDueDate ?? '');
+      setDueTime('');
+      setIsBacklog(defaultBacklog);
+      setIsStarred(false);
+      setDurationHours('0');
+      setDurationMins('0');
+    }
     setExtendedNotice(null);
     setConfirmDelete(false);
     setErrorMsg(null);
-  }, [task]);
+  }, [isVisible, task, initialGroup, defaultBacklog, defaultDueDate]);
 
   const existingGroups = useMemo(() => extractAllTaskGroups(tasks), [tasks]);
 
-  if (!task) return null;
+  if (!isVisible) return null;
 
   const todayStr = getTodayDateString();
   const tomorrowStr = getOffsetDateString(1);
@@ -103,10 +129,11 @@ export function MobileTaskEditSheet({
   const formattedDuration = formatDurationLabel(totalMinutes);
 
   const isCurrentlyOverdue =
+    Boolean(task) &&
     status !== 'done' &&
     !isBacklog &&
     Boolean(dueDate) &&
-    isTaskOverdue({ ...task, status, isBacklog, dueDate }, todayStr);
+    isTaskOverdue({ ...task!, status, isBacklog, dueDate }, todayStr);
 
   const applyPresetMinutes = (minutes: number) => {
     setDurationHours(String(Math.floor(minutes / 60)));
@@ -138,19 +165,35 @@ export function MobileTaskEditSheet({
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      await updateTask(task.id, {
-        title: trimmed,
-        description,
-        status,
-        priority,
-        group: group.trim() || null,
-        category: category.trim() || null,
-        dueDate: isBacklog ? null : dueDate || null,
-        dueTime: isBacklog ? null : dueTime || null,
-        isBacklog,
-        isStarred,
-        durationMinutes: totalMinutes > 0 ? totalMinutes : null,
-      });
+      if (task) {
+        await updateTask(task.id, {
+          title: trimmed,
+          description,
+          status,
+          priority,
+          group: group.trim() || null,
+          category: category.trim() || null,
+          dueDate: isBacklog ? null : dueDate || null,
+          dueTime: isBacklog ? null : dueTime || null,
+          isBacklog,
+          isStarred,
+          durationMinutes: totalMinutes > 0 ? totalMinutes : null,
+        });
+      } else {
+        await createTask({
+          title: trimmed,
+          description: description.trim() || undefined,
+          status,
+          priority,
+          group: group.trim() || undefined,
+          category: category.trim() || undefined,
+          dueDate: isBacklog ? undefined : dueDate || undefined,
+          dueTime: isBacklog ? undefined : dueTime || undefined,
+          isBacklog,
+          isStarred,
+          durationMinutes: totalMinutes > 0 ? totalMinutes : undefined,
+        });
+      }
       onClose();
     } catch (err) {
       setErrorMsg(
@@ -162,6 +205,7 @@ export function MobileTaskEditSheet({
   };
 
   const handleDelete = async () => {
+    if (!task) return;
     setSubmitting(true);
     try {
       await deleteTask(task.id);
@@ -176,7 +220,7 @@ export function MobileTaskEditSheet({
       className="fixed inset-0 z-50 flex flex-col justify-end bg-[#050706]/75 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
-      aria-label="Edit Task"
+      aria-label={task ? 'Edit Task' : 'New Task'}
       onClick={onClose}
     >
       <div
@@ -187,7 +231,9 @@ export function MobileTaskEditSheet({
         <div className="shrink-0 px-4 pt-2.5 pb-3 border-b border-[#1E2623]">
           <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-[#2A332F]" />
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-[#E4E8E6]">Edit Task</h2>
+            <h2 className="text-sm font-semibold text-[#E4E8E6]">
+              {task ? 'Edit Task' : 'New Task'}
+            </h2>
 
             <div className="flex items-center gap-1.5">
               <button
@@ -595,22 +641,30 @@ export function MobileTaskEditSheet({
               </div>
             ) : (
               <div className="flex items-center justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={() => setConfirmDelete(true)}
-                  aria-label="Delete task"
-                  className="flex h-10 items-center gap-1.5 rounded-xl border border-[#1E2623] bg-[#111614] px-3.5 text-xs font-medium text-[#9BA8A2] active:text-[#f0a287]"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Delete</span>
-                </button>
+                {task ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(true)}
+                    aria-label="Delete task"
+                    className="flex h-10 items-center gap-1.5 rounded-xl border border-[#1E2623] bg-[#111614] px-3.5 text-xs font-medium text-[#9BA8A2] active:text-[#f0a287]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Delete</span>
+                  </button>
+                ) : (
+                  <div />
+                )}
 
                 <button
                   type="submit"
                   disabled={submitting || !title.trim()}
                   className="h-10 flex-1 rounded-xl bg-[#d97757] text-xs font-semibold text-[#0A0E0C] disabled:opacity-40 active:scale-[0.99] transition-transform"
                 >
-                  {submitting ? 'Saving…' : 'Save'}
+                  {submitting
+                    ? 'Saving…'
+                    : task
+                      ? 'Save'
+                      : 'Create Task'}
                 </button>
               </div>
             )}

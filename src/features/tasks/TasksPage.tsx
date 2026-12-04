@@ -13,6 +13,7 @@ import { PageHeader } from '@/components/common/PageHeader';
 import { Button } from '@/components/ui/button';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
 import { useKeyboardShortcut } from '@/hooks/useKeyboardShortcut';
+import type { TaskStatus } from '@/services';
 import { TaskBoardView } from './components/TaskBoardView';
 import { TaskEditorDialog } from './components/TaskEditorDialog';
 import { TaskFiltersBar } from './components/TaskFiltersBar';
@@ -216,11 +217,25 @@ export function TasksPage() {
   const handleAddTaskToGroup = useCallback(
     (groupName: string) => {
       openCreateModal([], {
-        group: groupName,
+        group: groupName || null,
         isBacklog: preset === 'backlog',
       });
     },
     [openCreateModal, preset],
+  );
+
+  const handleMoveTaskToSubgroup = useCallback(
+    async (taskId: string, status: TaskStatus, group: string | null) => {
+      await updateTask(taskId, { status, group });
+    },
+    [updateTask],
+  );
+
+  const handleMoveTaskToGroup = useCallback(
+    async (taskId: string, group: string | null) => {
+      await updateTask(taskId, { group });
+    },
+    [updateTask],
   );
 
   const editingTask = editingTaskId
@@ -371,6 +386,7 @@ export function TasksPage() {
           onToggleComplete={handleToggleComplete}
           onToggleStarred={handleToggleStarred}
           onChangeStatus={handleChangeStatus}
+          onMoveTaskToGroup={handleMoveTaskToGroup}
           onEditTask={openEditModal}
           onMoveToActive={handleMoveToActive}
           onScheduleToday={handleScheduleToday}
@@ -384,6 +400,7 @@ export function TasksPage() {
           onToggleComplete={handleToggleComplete}
           onToggleStarred={handleToggleStarred}
           onChangeStatus={handleChangeStatus}
+          onMoveTaskToSubgroup={handleMoveTaskToSubgroup}
           onEditTask={openEditModal}
           onMoveToActive={handleMoveToActive}
           onScheduleToday={handleScheduleToday}

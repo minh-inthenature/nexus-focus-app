@@ -93,12 +93,12 @@ export function TaskGroupHeader({
           ) : null}
         </button>
 
-        {groupName && onAddTaskToGroup ? (
+        {onAddTaskToGroup ? (
           <button
             type="button"
-            onClick={() => onAddTaskToGroup(groupName)}
-            title={`Add task to ${groupName}`}
-            aria-label={`Add task to ${groupName}`}
+            onClick={() => onAddTaskToGroup(groupName ?? '')}
+            title={`Add task to ${displayLabel}`}
+            aria-label={`Add task to ${displayLabel}`}
             className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
           >
             <Plus className="h-3 w-3" aria-hidden="true" />

@@ -34,6 +34,11 @@ export interface TaskBoardViewProps {
   onToggleComplete: (taskId: string) => Promise<void>;
   onToggleStarred?: (taskId: string) => Promise<void>;
   onChangeStatus: (taskId: string, status: TaskStatus) => Promise<void>;
+  onMoveTaskToSubgroup?: (
+    taskId: string,
+    status: TaskStatus,
+    group: string | null,
+  ) => Promise<void>;
   onEditTask: (taskId: string) => void;
   onMoveToActive: (taskId: string) => Promise<void>;
   onScheduleToday: (taskId: string) => Promise<void>;
@@ -57,6 +62,7 @@ export const TaskBoardView = memo(function TaskBoardView({
   onToggleComplete,
   onToggleStarred,
   onChangeStatus,
+  onMoveTaskToSubgroup,
   onEditTask,
   onMoveToActive,
   onScheduleToday,
@@ -65,6 +71,7 @@ export const TaskBoardView = memo(function TaskBoardView({
   const navigate = useNavigate();
   const launchForTask = useFocusStore((s) => s.launchForTask);
   const [dragOverColumn, setDragOverColumn] = useState<TaskStatus | null>(null);
+  const [dragOverSubgroup, setDragOverSubgroup] = useState<string | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<
     Record<string, boolean>
   >({});
@@ -85,8 +92,27 @@ export const TaskBoardView = memo(function TaskBoardView({
   ) => {
     event.preventDefault();
     setDragOverColumn(null);
+    setDragOverSubgroup(null);
     const taskId = event.dataTransfer.getData('text/nexus-task-id');
     if (taskId) {
+      await onChangeStatus(taskId, targetStatus);
+    }
+  };
+
+  const handleDropOnSubgroup = async (
+    event: DragEvent<HTMLElement>,
+    targetStatus: TaskStatus,
+    targetGroup: string | null,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setDragOverColumn(null);
+    setDragOverSubgroup(null);
+    const taskId = event.dataTransfer.getData('text/nexus-task-id');
+    if (!taskId) return;
+    if (onMoveTaskToSubgroup) {
+      await onMoveTaskToSubgroup(taskId, targetStatus, targetGroup);
+    } else {
       await onChangeStatus(taskId, targetStatus);
     }
   };
@@ -320,10 +346,37 @@ export const TaskBoardView = memo(function TaskBoardView({
                 groupTasksByGroup(colTasks).map((bucket) => {
                   const key = `${col.id}:${bucket.groupName ?? '__ungrouped__'}`;
                   const collapsed = Boolean(collapsedGroups[key]);
+                  const isSubgroupOver = dragOverSubgroup === key;
                   return (
                     <div
                       key={key}
-                      className="overflow-hidden rounded-lg border border-border/80 bg-background/40"
+                      data-testid={`board-subgroup-${col.id}-${bucket.groupName ?? 'ungrouped'}`}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setDragOverColumn(col.id);
+                        setDragOverSubgroup(key);
+                      }}
+                      onDragLeave={(e) => {
+                        e.stopPropagation();
+                        if (
+                          !e.currentTarget.contains(e.relatedTarget as Node) &&
+                          dragOverSubgroup === key
+                        ) {
+                          setDragOverSubgroup(null);
+                        }
+                      }}
+                      onDrop={(e) =>
+                        void handleDropOnSubgroup(
+                          e,
+                          col.id,
+                          bucket.groupName ?? null,
+                        )
+                      }
+                      className={cn(
+                        'overflow-hidden rounded-lg border border-border/80 bg-background/40 transition-colors duration-150',
+                        isSubgroupOver && 'border-[#6E9E88]/60 bg-[#6E9E88]/[0.05]',
+                      )}
                     >
                       <TaskGroupHeader
                         groupName={bucket.groupName}
