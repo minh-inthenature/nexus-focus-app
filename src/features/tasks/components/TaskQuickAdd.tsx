@@ -1,9 +1,8 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { FolderKanban, Inbox, Plus } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { FolderKanban, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { parseQuickAddTaskInput } from '@/features/tasks/utils/taskFilters';
 import type { TaskPriority } from '@/services';
-import { cn } from '@/utils/cn';
 
 export interface TaskQuickAddProps {
   existingGroups: readonly string[];
@@ -19,7 +18,7 @@ export interface TaskQuickAddProps {
 
 /**
  * Single-line quick task creation bar supporting title-only entry, `@Group`
- * syntax, optional group combobox, Backlog toggle, priority, and due date.
+ * syntax, optional group combobox, priority, and due date.
  */
 export function TaskQuickAdd({
   existingGroups,
@@ -30,14 +29,7 @@ export function TaskQuickAdd({
   const [priority, setPriority] = useState<TaskPriority>('medium');
   const [dueDate, setDueDate] = useState('');
   const [group, setGroup] = useState('');
-  const [backlogToggle, setBacklogToggle] = useState<boolean>(defaultBacklog);
   const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    setBacklogToggle(defaultBacklog);
-  }, [defaultBacklog]);
-
-  const effectiveIsBacklog = backlogToggle || !dueDate;
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -46,18 +38,18 @@ export function TaskQuickAdd({
 
     setSubmitting(true);
     try {
+      const isBacklog = defaultBacklog || !dueDate;
       await onCreate({
         title: parsed.title,
         priority,
-        ...(dueDate && !backlogToggle ? { dueDate } : {}),
+        ...(dueDate ? { dueDate } : {}),
         ...(parsed.group ? { group: parsed.group } : {}),
-        isBacklog: effectiveIsBacklog,
+        isBacklog,
       });
       setTitle('');
       setDueDate('');
       setGroup('');
       setPriority('medium');
-      setBacklogToggle(defaultBacklog);
     } finally {
       setSubmitting(false);
     }
@@ -118,37 +110,9 @@ export function TaskQuickAdd({
           type="date"
           aria-label="Quick add due date"
           value={dueDate}
-          onChange={(e) => {
-            const val = e.target.value;
-            setDueDate(val);
-            if (val) {
-              setBacklogToggle(false);
-            }
-          }}
+          onChange={(e) => setDueDate(e.target.value)}
           className="h-7 rounded border border-border bg-background px-2 text-xs text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
         />
-
-        <button
-          type="button"
-          onClick={() => {
-            const next = !backlogToggle;
-            setBacklogToggle(next);
-            if (next) {
-              setDueDate('');
-            }
-          }}
-          aria-pressed={effectiveIsBacklog}
-          title="Keep in Backlog (unscheduled)"
-          className={cn(
-            'inline-flex h-7 items-center gap-1 rounded border px-2 text-xs font-medium transition-colors cursor-pointer',
-            effectiveIsBacklog
-              ? 'border-primary/50 bg-primary/15 text-primary'
-              : 'border-border bg-background text-muted-foreground hover:text-foreground',
-          )}
-        >
-          <Inbox className="h-3 w-3" aria-hidden="true" />
-          <span>Backlog</span>
-        </button>
 
         <Button
           type="submit"

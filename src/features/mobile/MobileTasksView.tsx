@@ -80,6 +80,7 @@ export function MobileTasksView() {
   const [collapsedGroups, setCollapsedGroups] = useState<
     Record<string, boolean>
   >({});
+  const [backlogCollapsed, setBacklogCollapsed] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [createGroup, setCreateGroup] = useState<string>('');
@@ -105,6 +106,20 @@ export function MobileTasksView() {
   }, [tasks, tab, searchQuery, today]);
 
   const buckets = useMemo(() => groupTasksByGroup(visibleTasks), [visibleTasks]);
+
+  const activeTabBacklogTasks = useMemo(() => {
+    if (tab !== 'active') return [];
+    return filterAndSortTasks(tasks, {
+      preset: 'backlog',
+      statusFilter: 'all',
+      priorityFilter: 'all',
+      tagFilter: null,
+      categoryFilter: null,
+      searchQuery,
+      sortBy: 'dueDate',
+      today,
+    });
+  }, [tasks, tab, searchQuery, today]);
 
   const tabCounts = useMemo(() => {
     const countFor = (preset: TaskFilterPreset) =>
@@ -412,64 +427,102 @@ export function MobileTasksView() {
       )}
 
       {/* Task List (Grouped or Flat) */}
-      {visibleTasks.length === 0 ? (
+      {visibleTasks.length === 0 && activeTabBacklogTasks.length === 0 ? (
         <div className="rounded-xl border border-[#1E2623] bg-[#111614] px-3.5 py-6 text-center text-xs text-[#7E8B85]">
           {searchQuery.trim()
             ? 'No tasks match your search.'
             : `No tasks in ${MOBILE_TABS.find((t) => t.id === tab)?.label}.`}
         </div>
-      ) : groupMode === 'flat' ? (
-        <div className="space-y-2">{visibleTasks.map(renderTaskRow)}</div>
       ) : (
         <div className="space-y-4">
-          {buckets.map((bucket) => {
-            const key = bucket.groupName ?? '__ungrouped__';
-            const label = bucket.groupName ?? 'Ungrouped';
-            const isCollapsed = !!collapsedGroups[key];
-            return (
-              <div key={key} className="space-y-2">
-                <div className="flex items-center justify-between gap-2 px-1 py-0.5">
-                  <button
-                    type="button"
-                    onClick={() => toggleGroup(key)}
-                    aria-expanded={!isCollapsed}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left"
-                  >
-                    {isCollapsed ? (
-                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#6E7D76]" />
-                    ) : (
-                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#6E7D76]" />
-                    )}
-                    <FolderKanban className="h-3.5 w-3.5 shrink-0 text-[#6E7D76]" />
-                    <span className="truncate text-xs font-semibold uppercase tracking-wider text-[#8AB8A3]">
-                      {label}
-                    </span>
-                    <span className="shrink-0 text-[11px] tabular-nums text-[#7E8B85]">
-                      {bucket.completedCount}/{bucket.totalCount}
-                    </span>
-                  </button>
+          {visibleTasks.length > 0 ? (
+            groupMode === 'flat' ? (
+              <div className="space-y-2">{visibleTasks.map(renderTaskRow)}</div>
+            ) : (
+              <div className="space-y-4">
+                {buckets.map((bucket) => {
+                  const key = bucket.groupName ?? '__ungrouped__';
+                  const label = bucket.groupName ?? 'Ungrouped';
+                  const isCollapsed = !!collapsedGroups[key];
+                  return (
+                    <div key={key} className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 px-1 py-0.5">
+                        <button
+                          type="button"
+                          onClick={() => toggleGroup(key)}
+                          aria-expanded={!isCollapsed}
+                          className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left"
+                        >
+                          {isCollapsed ? (
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#6E7D76]" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#6E7D76]" />
+                          )}
+                          <FolderKanban className="h-3.5 w-3.5 shrink-0 text-[#6E7D76]" />
+                          <span className="truncate text-xs font-semibold uppercase tracking-wider text-[#8AB8A3]">
+                            {label}
+                          </span>
+                          <span className="shrink-0 text-[11px] tabular-nums text-[#7E8B85]">
+                            {bucket.completedCount}/{bucket.totalCount}
+                          </span>
+                        </button>
 
-                  {tab !== 'completed' ? (
-                    <button
-                      type="button"
-                      onClick={() => openCreateSheet(bucket.groupName ?? '')}
-                      aria-label={`Add task to ${label}`}
-                      title={`Add task to ${label}`}
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#1E2623] bg-[#111614] text-[#8AB8A3] active:bg-[#18221E]"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
-                  ) : null}
-                </div>
+                        {tab !== 'completed' ? (
+                          <button
+                            type="button"
+                            onClick={() => openCreateSheet(bucket.groupName ?? '')}
+                            aria-label={`Add task to ${label}`}
+                            title={`Add task to ${label}`}
+                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#1E2623] bg-[#111614] text-[#8AB8A3] active:bg-[#18221E]"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                        ) : null}
+                      </div>
 
-                {!isCollapsed && (
-                  <div className="space-y-2">
-                    {bucket.tasks.map(renderTaskRow)}
-                  </div>
-                )}
+                      {!isCollapsed && (
+                        <div className="space-y-2">
+                          {bucket.tasks.map(renderTaskRow)}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-            );
-          })}
+            )
+          ) : null}
+
+          {activeTabBacklogTasks.length > 0 ? (
+            <div
+              data-testid="mobile-active-backlog-section"
+              className="space-y-2 pt-1"
+            >
+              <button
+                type="button"
+                onClick={() => setBacklogCollapsed((prev) => !prev)}
+                aria-expanded={!backlogCollapsed}
+                className="flex w-full items-center justify-between gap-2 px-1 py-1 text-left"
+              >
+                <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#7E8B85]">
+                  {backlogCollapsed ? (
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span>Backlog</span>
+                  <span className="rounded-full border border-[#1E2623] bg-[#111614] px-2 py-0.5 text-[10px] tabular-nums text-[#9BA8A2]">
+                    {activeTabBacklogTasks.length}
+                  </span>
+                </span>
+              </button>
+
+              {!backlogCollapsed ? (
+                <div className="space-y-2">
+                  {activeTabBacklogTasks.map(renderTaskRow)}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       )}
 

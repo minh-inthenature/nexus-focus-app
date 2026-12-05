@@ -17,7 +17,7 @@ import { useNotesStore } from '@/features/notes/stores/useNotesStore';
 import { useSkillStore } from '@/features/skills/useSkillStore';
 import { useKeyboardShortcut } from '@/hooks/useKeyboardShortcut';
 import type { TaskStatus } from '@/services';
-import { TaskBoardView } from './components/TaskBoardView';
+import { TaskBoardView, type BoardColumnId } from './components/TaskBoardView';
 import { TaskEditorDialog } from './components/TaskEditorDialog';
 import { TaskFiltersBar } from './components/TaskFiltersBar';
 import { TaskListView } from './components/TaskListView';
@@ -32,6 +32,7 @@ import {
   filterAndSortTasks,
   getTodayDateString,
   isTaskInBacklog,
+  parseQuickAddTaskInput,
 } from './utils/taskFilters';
 
 const VALID_TASK_PRESETS: readonly TaskFilterPreset[] = [
@@ -190,17 +191,61 @@ export function TasksPage() {
     ],
   );
 
+  const boardTasks = useMemo(() => {
+    if (preset !== 'active') return visibleTasks;
+    return filterAndSortTasks(tasks, {
+      preset: 'all',
+      statusFilter,
+      priorityFilter,
+      tagFilter,
+      categoryFilter,
+      searchQuery,
+      sortBy,
+    });
+  }, [
+    tasks,
+    preset,
+    visibleTasks,
+    statusFilter,
+    priorityFilter,
+    tagFilter,
+    categoryFilter,
+    searchQuery,
+    sortBy,
+  ]);
+
+  const listBacklogTasks = useMemo(() => {
+    if (preset !== 'active') return [];
+    return filterAndSortTasks(tasks, {
+      preset: 'backlog',
+      statusFilter,
+      priorityFilter,
+      tagFilter,
+      categoryFilter,
+      searchQuery,
+      sortBy,
+    });
+  }, [
+    tasks,
+    preset,
+    statusFilter,
+    priorityFilter,
+    tagFilter,
+    categoryFilter,
+    searchQuery,
+    sortBy,
+  ]);
+
   const activeCount = useMemo(
     () =>
       tasks.filter((t) => t.status !== 'done' && !isTaskInBacklog(t)).length,
     [tasks],
   );
 
-  const handleToggleComplete = useCallback(
-    async (id: string) => {
-      const target = tasks.find((t) => t.id === id);
-      await toggleCompleted(id);
-
+  const maybePromptTopicSync = useCallback(
+    (taskId: string, nextStatus: TaskStatus) => {
+      if (nextStatus !== 'done') return;
+      const target = tasks.find((t) => t.id === taskId);
       if (target && target.status !== 'done' && target.topic_id) {
         const { topics, skills } = useSkillStore.getState();
         const linkedTopic = topics.find(
@@ -223,7 +268,18 @@ export function TasksPage() {
         }
       }
     },
-    [tasks, toggleCompleted],
+    [tasks],
+  );
+
+  const handleToggleComplete = useCallback(
+    async (id: string) => {
+      const target = tasks.find((t) => t.id === id);
+      await toggleCompleted(id);
+      if (target && target.status !== 'done') {
+        maybePromptTopicSync(id, 'done');
+      }
+    },
+    [tasks, toggleCompleted, maybePromptTopicSync],
   );
 
   const handleToggleStarred = useCallback(
@@ -234,8 +290,16 @@ export function TasksPage() {
   );
 
   const handleChangeStatus = useCallback(
-    async (id: string, status: import('@/services').TaskStatus) => {
-      await updateTask(id, { status });
+    async (id: string, status: TaskStatus) => {
+      await updateTask(id, { status, isBacklog: false });
+      maybePromptTopicSync(id, status);
+    },
+    [updateTask, maybePromptTopicSync],
+  );
+
+  const handleMoveToBacklog = useCallback(
+    async (id: string) => {
+      await updateTask(id, { status: 'todo', isBacklog: true });
     },
     [updateTask],
   );
@@ -258,20 +322,53 @@ export function TasksPage() {
   );
 
   const handleAddTaskToGroup = useCallback(
-    (groupName: string) => {
+    (groupName: string, isBacklog?: boolean) => {
       openCreateModal([], {
         group: groupName || null,
-        isBacklog: preset === 'backlog',
+        isBacklog: isBacklog ?? preset === 'backlog',
       });
     },
     [openCreateModal, preset],
   );
 
-  const handleMoveTaskToSubgroup = useCallback(
-    async (taskId: string, status: TaskStatus, group: string | null) => {
-      await updateTask(taskId, { status, group });
+  const handleMoveTaskColumn = useCallback(
+    async (
+      taskId: string,
+      targetColumn: BoardColumnId,
+      group?: string | null,
+    ) => {
+      if (targetColumn === 'backlog') {
+        await updateTask(taskId, {
+          status: 'todo',
+          isBacklog: true,
+          ...(group !== undefined ? { group } : {}),
+        });
+        return;
+      }
+      await updateTask(taskId, {
+        status: targetColumn,
+        isBacklog: false,
+        ...(group !== undefined ? { group } : {}),
+      });
+      maybePromptTopicSync(taskId, targetColumn);
     },
-    [updateTask],
+    [updateTask, maybePromptTopicSync],
+  );
+
+  const handleQuickCreateInColumn = useCallback(
+    async (targetColumn: BoardColumnId, rawInput: string) => {
+      const parsed = parseQuickAddTaskInput(rawInput);
+      if (!parsed.title) return;
+      const isBacklog = targetColumn === 'backlog';
+      await createTask({
+        title: parsed.title,
+        ...(parsed.group ? { group: parsed.group } : {}),
+        status: isBacklog ? 'todo' : targetColumn,
+        isBacklog,
+        priority: 'medium',
+      });
+    },
+    [createTask],
   );
 
   const handleMoveTaskToGroup = useCallback(
@@ -385,7 +482,13 @@ export function TasksPage() {
         onClearFilters={clearFilters}
       />
 
-      {visibleTasks.length === 0 ? (
+      {(
+        viewMode === 'board'
+          ? boardTasks.length === 0
+          : viewMode === 'list'
+            ? visibleTasks.length === 0 && listBacklogTasks.length === 0
+            : visibleTasks.length === 0
+      ) ? (
         <EmptyState
           icon={CheckSquare}
           title={
@@ -424,11 +527,13 @@ export function TasksPage() {
       ) : viewMode === 'list' ? (
         <TaskListView
           tasks={visibleTasks}
+          backlogTasks={listBacklogTasks}
           notesById={notesById}
           groupBy={groupBy}
           onToggleComplete={handleToggleComplete}
           onToggleStarred={handleToggleStarred}
           onChangeStatus={handleChangeStatus}
+          onMoveToBacklog={handleMoveToBacklog}
           onMoveTaskToGroup={handleMoveTaskToGroup}
           onEditTask={openEditModal}
           onMoveToActive={handleMoveToActive}
@@ -437,13 +542,13 @@ export function TasksPage() {
         />
       ) : viewMode === 'board' ? (
         <TaskBoardView
-          tasks={visibleTasks}
+          tasks={boardTasks}
           notesById={notesById}
           groupBy={groupBy}
           onToggleComplete={handleToggleComplete}
           onToggleStarred={handleToggleStarred}
-          onChangeStatus={handleChangeStatus}
-          onMoveTaskToSubgroup={handleMoveTaskToSubgroup}
+          onMoveTaskColumn={handleMoveTaskColumn}
+          onQuickCreateInColumn={handleQuickCreateInColumn}
           onEditTask={openEditModal}
           onMoveToActive={handleMoveToActive}
           onScheduleToday={handleScheduleToday}

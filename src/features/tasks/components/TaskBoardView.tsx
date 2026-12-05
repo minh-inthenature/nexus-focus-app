@@ -1,4 +1,4 @@
-import { memo, useState, type DragEvent } from 'react';
+import { memo, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import {
   ArrowUpRight,
   Calendar,
@@ -6,7 +6,9 @@ import {
   FileText,
   FolderKanban,
   Play,
+  Plus,
   Star,
+  X,
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useFocusStore } from '@/features/focus/stores/useFocusStore';
@@ -27,33 +29,53 @@ import type { NoteRecord, TaskRecord, TaskStatus } from '@/services';
 import { cn } from '@/utils/cn';
 import { TaskGroupHeader } from './TaskGroupHeader';
 
+export type BoardColumnId = 'backlog' | TaskStatus;
+
 export interface TaskBoardViewProps {
   tasks: readonly TaskRecord[];
   notesById: ReadonlyMap<string, NoteRecord>;
   groupBy: TaskGroupByMode;
   onToggleComplete: (taskId: string) => Promise<void>;
   onToggleStarred?: (taskId: string) => Promise<void>;
-  onChangeStatus: (taskId: string, status: TaskStatus) => Promise<void>;
-  onMoveTaskToSubgroup?: (
+  onMoveTaskColumn: (
     taskId: string,
-    status: TaskStatus,
-    group: string | null,
+    targetColumn: BoardColumnId,
+    group?: string | null,
+  ) => Promise<void>;
+  onQuickCreateInColumn: (
+    targetColumn: BoardColumnId,
+    rawInput: string,
   ) => Promise<void>;
   onEditTask: (taskId: string) => void;
   onMoveToActive: (taskId: string) => Promise<void>;
   onScheduleToday: (taskId: string) => Promise<void>;
-  onAddTaskToGroup: (groupName: string) => void;
+  onAddTaskToGroup: (groupName: string, isBacklog?: boolean) => void;
 }
 
-const COLUMNS: readonly { id: TaskStatus; label: string }[] = [
+const COLUMNS: readonly { id: BoardColumnId; label: string }[] = [
+  { id: 'backlog', label: 'Backlog' },
   { id: 'todo', label: 'To do' },
   { id: 'in_progress', label: 'In progress' },
   { id: 'done', label: 'Done' },
 ];
 
+function filterTasksForColumn(
+  tasks: readonly TaskRecord[],
+  colId: BoardColumnId,
+): TaskRecord[] {
+  if (colId === 'backlog') {
+    return tasks.filter((t) => isTaskInBacklog(t));
+  }
+  if (colId === 'done') {
+    return tasks.filter((t) => t.status === 'done');
+  }
+  return tasks.filter((t) => !isTaskInBacklog(t) && t.status === colId);
+}
+
 /**
- * Minimal three-column Kanban board supporting drag-and-drop, collapsible Task
- * Group sections inside columns, Backlog quick actions, and status selectors.
+ * Minimal four-column Kanban board (`BACKLOG`, `TO DO`, `IN PROGRESS`, `DONE`)
+ * supporting full cross-column and subgroup drag-and-drop, column header `+`
+ * inline quick-add (`@Group`), collapsible Task Groups, and accessible status selectors.
  */
 export const TaskBoardView = memo(function TaskBoardView({
   tasks,
@@ -61,8 +83,8 @@ export const TaskBoardView = memo(function TaskBoardView({
   groupBy,
   onToggleComplete,
   onToggleStarred,
-  onChangeStatus,
-  onMoveTaskToSubgroup,
+  onMoveTaskColumn,
+  onQuickCreateInColumn,
   onEditTask,
   onMoveToActive,
   onScheduleToday,
@@ -70,11 +92,19 @@ export const TaskBoardView = memo(function TaskBoardView({
 }: TaskBoardViewProps) {
   const navigate = useNavigate();
   const launchForTask = useFocusStore((s) => s.launchForTask);
-  const [dragOverColumn, setDragOverColumn] = useState<TaskStatus | null>(null);
+  const [dragOverColumn, setDragOverColumn] = useState<BoardColumnId | null>(
+    null,
+  );
   const [dragOverSubgroup, setDragOverSubgroup] = useState<string | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<
     Record<string, boolean>
   >({});
+  const [quickAddColumn, setQuickAddColumn] = useState<BoardColumnId | null>(
+    null,
+  );
+  const [quickAddDraft, setQuickAddDraft] = useState('');
+  const [quickAddSubmitting, setQuickAddSubmitting] = useState(false);
+
   const today = getTodayDateString();
   const hasAnyGroups = tasks.some((t) => Boolean(t.group?.trim()));
   const showGrouped = groupBy === 'group' && hasAnyGroups;
@@ -86,22 +116,22 @@ export const TaskBoardView = memo(function TaskBoardView({
     setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const handleDrop = async (
+  const handleDropOnColumn = async (
     event: DragEvent<HTMLElement>,
-    targetStatus: TaskStatus,
+    targetColumn: BoardColumnId,
   ) => {
     event.preventDefault();
     setDragOverColumn(null);
     setDragOverSubgroup(null);
     const taskId = event.dataTransfer.getData('text/nexus-task-id');
     if (taskId) {
-      await onChangeStatus(taskId, targetStatus);
+      await onMoveTaskColumn(taskId, targetColumn);
     }
   };
 
   const handleDropOnSubgroup = async (
     event: DragEvent<HTMLElement>,
-    targetStatus: TaskStatus,
+    targetColumn: BoardColumnId,
     targetGroup: string | null,
   ) => {
     event.preventDefault();
@@ -110,10 +140,41 @@ export const TaskBoardView = memo(function TaskBoardView({
     setDragOverSubgroup(null);
     const taskId = event.dataTransfer.getData('text/nexus-task-id');
     if (!taskId) return;
-    if (onMoveTaskToSubgroup) {
-      await onMoveTaskToSubgroup(taskId, targetStatus, targetGroup);
-    } else {
-      await onChangeStatus(taskId, targetStatus);
+    await onMoveTaskColumn(taskId, targetColumn, targetGroup);
+  };
+
+  const openColumnQuickAdd = (colId: BoardColumnId) => {
+    if (quickAddColumn === colId) {
+      setQuickAddColumn(null);
+      setQuickAddDraft('');
+      return;
+    }
+    setQuickAddColumn(colId);
+    setQuickAddDraft('');
+  };
+
+  const handleColumnQuickAddSubmit = async (
+    e: FormEvent,
+    colId: BoardColumnId,
+  ) => {
+    e.preventDefault();
+    const trimmed = quickAddDraft.trim();
+    if (!trimmed || quickAddSubmitting) return;
+    setQuickAddSubmitting(true);
+    try {
+      await onQuickCreateInColumn(colId, trimmed);
+      setQuickAddDraft('');
+      setQuickAddColumn(null);
+    } finally {
+      setQuickAddSubmitting(false);
+    }
+  };
+
+  const handleColumnQuickAddKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      setQuickAddColumn(null);
+      setQuickAddDraft('');
     }
   };
 
@@ -130,12 +191,13 @@ export const TaskBoardView = memo(function TaskBoardView({
       <div
         key={task.id}
         draggable
+        data-testid={`board-task-card-${task.id}`}
         onDragStart={(e) => {
           e.dataTransfer.setData('text/nexus-task-id', task.id);
           e.dataTransfer.effectAllowed = 'move';
         }}
         className={cn(
-          'group space-y-2 rounded-xl border border-border bg-card p-3 transition-colors duration-150 hover:border-ring/60',
+          'group space-y-2 rounded-xl border border-border bg-card p-3 transition-colors duration-150 hover:border-ring/60 [.forest_&]:border-[#1E2623] [.forest_&]:bg-[#0D1210]',
           isSettling(task.id) && 'nexus-task-settling',
         )}
       >
@@ -220,7 +282,7 @@ export const TaskBoardView = memo(function TaskBoardView({
               className={cn(
                 'rounded border px-1.5 py-0.5 text-[10px] font-medium capitalize',
                 task.priority === 'high'
-                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-500'
+                  ? 'border-[#D4846A]/40 bg-[#D4846A]/10 text-[#D4846A]'
                   : 'border-border bg-muted/50 text-muted-foreground',
               )}
             >
@@ -275,8 +337,8 @@ export const TaskBoardView = memo(function TaskBoardView({
                 <button
                   type="button"
                   onClick={() => void onMoveToActive(task.id)}
-                  title="Move to Active"
-                  aria-label={`Move "${task.title}" to Active`}
+                  title="Move to To do"
+                  aria-label={`Move "${task.title}" to To do`}
                   className="inline-flex h-6 items-center justify-center rounded border border-border bg-background px-1.5 text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
                 >
                   <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
@@ -284,15 +346,16 @@ export const TaskBoardView = memo(function TaskBoardView({
               </>
             ) : null}
 
-            {/* Accessible status move alternative to drag-and-drop */}
+            {/* Accessible status/column move alternative to drag-and-drop */}
             <select
               aria-label={`Move "${task.title}" column`}
-              value={task.status}
+              value={inBacklog ? 'backlog' : task.status}
               onChange={(e) =>
-                void onChangeStatus(task.id, e.target.value as TaskStatus)
+                void onMoveTaskColumn(task.id, e.target.value as BoardColumnId)
               }
               className="h-6 rounded border border-border bg-background px-1 text-[10px] text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring cursor-pointer"
             >
+              <option value="backlog">Backlog</option>
               <option value="todo">To do</option>
               <option value="in_progress">In progress</option>
               <option value="done">Done</option>
@@ -304,38 +367,99 @@ export const TaskBoardView = memo(function TaskBoardView({
   };
 
   return (
-    <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+    <div
+      data-testid="task-board-grid"
+      className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4"
+    >
       {COLUMNS.map((col) => {
-        const colTasks = tasks.filter((t) => t.status === col.id);
-        const isDragOver = dragOverColumn === col.id;
+        const colTasks = filterTasksForColumn(tasks, col.id);
+        const isDragOver = dragOverColumn === col.id && !dragOverSubgroup;
         const colHasGroups =
           showGrouped && colTasks.some((t) => Boolean(t.group?.trim()));
+        const isQuickAdding = quickAddColumn === col.id;
 
         return (
           <section
             key={col.id}
+            data-testid={`board-column-${col.id}`}
             aria-label={`${col.label} column`}
             onDragOver={(e) => {
               e.preventDefault();
               setDragOverColumn(col.id);
             }}
-            onDragLeave={() => {
-              if (dragOverColumn === col.id) setDragOverColumn(null);
+            onDragLeave={(e) => {
+              if (
+                !e.currentTarget.contains(e.relatedTarget as Node) &&
+                dragOverColumn === col.id
+              ) {
+                setDragOverColumn(null);
+              }
             }}
-            onDrop={(e) => void handleDrop(e, col.id)}
+            onDrop={(e) => void handleDropOnColumn(e, col.id)}
             className={cn(
-              'flex min-h-[260px] flex-col rounded-xl border border-border bg-card/60 p-3 transition-colors duration-150',
-              isDragOver && 'border-ring bg-accent/30',
+              'flex min-h-[280px] flex-col rounded-xl border border-border bg-card/60 p-3 transition-colors duration-150 [.forest_&]:border-[#1E2623] [.forest_&]:bg-[#0D1210]/70',
+              isDragOver && 'border-[#6E9E88]/60 bg-[#6E9E88]/[0.05]',
             )}
           >
-            <header className="mb-3 flex items-center justify-between px-1">
+            <header className="mb-3 flex items-center justify-between gap-2 px-1">
               <h2 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
                 {col.label}
               </h2>
-              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
-                {colTasks.length}
-              </span>
+              <div className="flex items-center gap-1">
+                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
+                  {colTasks.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openColumnQuickAdd(col.id)}
+                  data-testid={`board-col-add-${col.id}`}
+                  aria-label={`Add task to ${col.label}`}
+                  title={`Add task to ${col.label}`}
+                  className={cn(
+                    'flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer',
+                    isQuickAdding && 'bg-accent text-foreground',
+                  )}
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
             </header>
+
+            {isQuickAdding ? (
+              <form
+                onSubmit={(e) => void handleColumnQuickAddSubmit(e, col.id)}
+                className="mb-2.5 rounded-xl border border-[#6E9E88]/50 bg-[#0D1210] p-2.5 shadow-sm"
+              >
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    autoFocus
+                    value={quickAddDraft}
+                    onChange={(e) => setQuickAddDraft(e.target.value)}
+                    onKeyDown={handleColumnQuickAddKeyDown}
+                    disabled={quickAddSubmitting}
+                    data-testid={`board-col-inline-input-${col.id}`}
+                    aria-label={`New ${col.label} task title`}
+                    placeholder={`Add to ${col.label}… (@Group)`}
+                    className="h-7 min-w-0 flex-1 bg-transparent text-xs text-[#E4E8E6] placeholder:text-[#7E8B85] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickAddColumn(null);
+                      setQuickAddDraft('');
+                    }}
+                    aria-label={`Cancel adding to ${col.label}`}
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#7E8B85] hover:bg-white/[0.06] hover:text-[#E4E8E6] cursor-pointer"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+                <p className="mt-1 text-[10px] text-[#7E8B85]">
+                  Enter to create · Esc to cancel
+                </p>
+              </form>
+            ) : null}
 
             <div className="flex-1 space-y-2">
               {colTasks.length === 0 ? (
@@ -374,7 +498,7 @@ export const TaskBoardView = memo(function TaskBoardView({
                         )
                       }
                       className={cn(
-                        'overflow-hidden rounded-lg border border-border/80 bg-background/40 transition-colors duration-150',
+                        'overflow-hidden rounded-lg border border-border/80 bg-background/40 transition-colors duration-150 [.forest_&]:border-[#1E2623]',
                         isSubgroupOver && 'border-[#6E9E88]/60 bg-[#6E9E88]/[0.05]',
                       )}
                     >
@@ -385,10 +509,12 @@ export const TaskBoardView = memo(function TaskBoardView({
                         collapsed={collapsed}
                         compact
                         onToggleCollapse={() => toggleGroupCollapsed(key)}
-                        onAddTaskToGroup={onAddTaskToGroup}
+                        onAddTaskToGroup={(groupName) =>
+                          onAddTaskToGroup(groupName, col.id === 'backlog')
+                        }
                       />
                       {!collapsed ? (
-                        <div className="space-y-2 border-t border-border/60 p-2">
+                        <div className="space-y-2 border-t border-border/60 p-2 [.forest_&]:border-[#1E2623]">
                           {bucket.tasks.map(renderTaskCard)}
                         </div>
                       ) : null}

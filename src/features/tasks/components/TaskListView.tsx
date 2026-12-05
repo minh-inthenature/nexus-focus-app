@@ -2,11 +2,15 @@ import { memo, useState } from 'react';
 import {
   ArrowUpRight,
   Calendar,
+  ChevronDown,
+  ChevronRight,
   Clock,
   FileText,
   FolderKanban,
+  Inbox,
   Pencil,
   Play,
+  Plus,
   Star,
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -35,11 +39,13 @@ import { TaskGroupHeader } from './TaskGroupHeader';
 
 export interface TaskListViewProps {
   tasks: readonly TaskRecord[];
+  backlogTasks?: readonly TaskRecord[];
   notesById: ReadonlyMap<string, NoteRecord>;
   groupBy: TaskGroupByMode;
   onToggleComplete: (taskId: string) => Promise<void>;
   onToggleStarred?: (taskId: string) => Promise<void>;
   onChangeStatus: (taskId: string, status: TaskStatus) => Promise<void>;
+  onMoveToBacklog?: (taskId: string) => Promise<void>;
   onMoveTaskToGroup?: (
     taskId: string,
     group: string | null,
@@ -47,7 +53,7 @@ export interface TaskListViewProps {
   onEditTask: (taskId: string) => void;
   onMoveToActive: (taskId: string) => Promise<void>;
   onScheduleToday: (taskId: string) => Promise<void>;
-  onAddTaskToGroup: (groupName: string) => void;
+  onAddTaskToGroup: (groupName: string, isBacklog?: boolean) => void;
 }
 
 const PRIORITY_LABELS: Record<TaskPriority, string> = {
@@ -62,11 +68,13 @@ const PRIORITY_LABELS: Record<TaskPriority, string> = {
  */
 export const TaskListView = memo(function TaskListView({
   tasks,
+  backlogTasks = [],
   notesById,
   groupBy,
   onToggleComplete,
   onToggleStarred,
   onChangeStatus,
+  onMoveToBacklog,
   onMoveTaskToGroup,
   onEditTask,
   onMoveToActive,
@@ -78,9 +86,12 @@ export const TaskListView = memo(function TaskListView({
   const [collapsedGroups, setCollapsedGroups] = useState<
     Record<string, boolean>
   >({});
+  const [backlogCollapsed, setBacklogCollapsed] = useState(false);
   const [dragOverGroup, setDragOverGroup] = useState<string | null>(null);
   const today = getTodayDateString();
-  const hasAnyGroups = tasks.some((t) => Boolean(t.group?.trim()));
+  const hasAnyGroups =
+    tasks.some((t) => Boolean(t.group?.trim())) ||
+    backlogTasks.some((t) => Boolean(t.group?.trim()));
   const showGrouped = groupBy === 'group' && hasAnyGroups;
 
   const { isSettling, isVisuallyDone, handleToggle } =
@@ -288,12 +299,18 @@ export const TaskListView = memo(function TaskListView({
 
           <select
             aria-label={`Status for ${task.title}`}
-            value={task.status}
-            onChange={(e) =>
-              void onChangeStatus(task.id, e.target.value as TaskStatus)
-            }
+            value={inBacklog ? 'backlog' : task.status}
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              if (nextVal === 'backlog') {
+                void onMoveToBacklog?.(task.id);
+              } else {
+                void onChangeStatus(task.id, nextVal as TaskStatus);
+              }
+            }}
             className="h-6 rounded border border-border bg-background px-1.5 text-[11px] text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring cursor-pointer"
           >
+            <option value="backlog">Backlog</option>
             <option value="todo">To do</option>
             <option value="in_progress">In progress</option>
             <option value="done">Done</option>
@@ -329,12 +346,16 @@ export const TaskListView = memo(function TaskListView({
     );
   };
 
-  if (showGrouped) {
-    const buckets = groupTasksByGroup(tasks);
+  const renderGroupedBuckets = (
+    items: readonly TaskRecord[],
+    keyPrefix: string,
+    isBacklogSection = false,
+  ) => {
+    const buckets = groupTasksByGroup(items);
     return (
-      <div className="space-y-3" data-testid="grouped-task-list">
+      <div className="space-y-3" data-testid={isBacklogSection ? 'grouped-backlog-list' : 'grouped-task-list'}>
         {buckets.map((bucket) => {
-          const key = bucket.groupName ?? '__ungrouped__';
+          const key = `${keyPrefix}:${bucket.groupName ?? '__ungrouped__'}`;
           const collapsed = Boolean(collapsedGroups[key]);
           const isGroupOver = dragOverGroup === key;
           return (
@@ -372,7 +393,9 @@ export const TaskListView = memo(function TaskListView({
                 totalCount={bucket.totalCount}
                 collapsed={collapsed}
                 onToggleCollapse={() => toggleGroupCollapsed(key)}
-                onAddTaskToGroup={onAddTaskToGroup}
+                onAddTaskToGroup={(groupName) =>
+                  onAddTaskToGroup(groupName, isBacklogSection)
+                }
               />
               {!collapsed ? (
                 <div className="divide-y divide-border border-t border-border">
@@ -384,11 +407,67 @@ export const TaskListView = memo(function TaskListView({
         })}
       </div>
     );
-  }
+  };
 
   return (
-    <div className="divide-y divide-border rounded-xl border border-border bg-card">
-      {tasks.map(renderTaskRow)}
+    <div className="space-y-6">
+      {tasks.length > 0 ? (
+        showGrouped ? (
+          renderGroupedBuckets(tasks, 'active', false)
+        ) : (
+          <div className="divide-y divide-border rounded-xl border border-border bg-card">
+            {tasks.map(renderTaskRow)}
+          </div>
+        )
+      ) : null}
+
+      {backlogTasks.length > 0 ? (
+        <section
+          data-testid="list-backlog-section"
+          aria-label="Backlog tasks"
+          className="space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2 px-1">
+            <button
+              type="button"
+              onClick={() => setBacklogCollapsed((prev) => !prev)}
+              aria-expanded={!backlogCollapsed}
+              className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase hover:text-foreground cursor-pointer"
+            >
+              {backlogCollapsed ? (
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <Inbox className="h-3.5 w-3.5 text-[#7E8B85]" aria-hidden="true" />
+              <span>Backlog</span>
+              <span className="ml-1 rounded bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
+                {backlogTasks.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onAddTaskToGroup('', true)}
+              aria-label="Add task to Backlog"
+              title="Add task to Backlog"
+              className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+
+          {!backlogCollapsed ? (
+            showGrouped ? (
+              renderGroupedBuckets(backlogTasks, 'backlog', true)
+            ) : (
+              <div className="divide-y divide-border rounded-xl border border-border bg-card/70">
+                {backlogTasks.map(renderTaskRow)}
+              </div>
+            )
+          ) : null}
+        </section>
+      ) : null}
     </div>
   );
 });
