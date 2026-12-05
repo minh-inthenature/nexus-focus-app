@@ -2,9 +2,12 @@ import { memo, useState, type DragEvent, type FormEvent, type KeyboardEvent } fr
 import {
   ArrowUpRight,
   Calendar,
+  ChevronDown,
+  ChevronRight,
   Clock,
   FileText,
   FolderKanban,
+  GripVertical,
   Play,
   Plus,
   Star,
@@ -30,11 +33,13 @@ import { cn } from '@/utils/cn';
 import { TaskGroupHeader } from './TaskGroupHeader';
 
 export type BoardColumnId = 'backlog' | TaskStatus;
+export type BoardLayoutPreset = 'dock' | 'grid2x2' | 'columns4';
 
 export interface TaskBoardViewProps {
   tasks: readonly TaskRecord[];
   notesById: ReadonlyMap<string, NoteRecord>;
   groupBy: TaskGroupByMode;
+  layout?: BoardLayoutPreset;
   onToggleComplete: (taskId: string) => Promise<void>;
   onToggleStarred?: (taskId: string) => Promise<void>;
   onMoveTaskColumn: (
@@ -52,12 +57,75 @@ export interface TaskBoardViewProps {
   onAddTaskToGroup: (groupName: string, isBacklog?: boolean) => void;
 }
 
-const COLUMNS: readonly { id: BoardColumnId; label: string }[] = [
-  { id: 'backlog', label: 'Backlog' },
-  { id: 'todo', label: 'To do' },
-  { id: 'in_progress', label: 'In progress' },
-  { id: 'done', label: 'Done' },
+const DEFAULT_BLOCK_ORDER: readonly BoardColumnId[] = [
+  'todo',
+  'in_progress',
+  'done',
+  'backlog',
 ];
+
+const COLUMN_META: Record<BoardColumnId, { id: BoardColumnId; label: string }> = {
+  todo: { id: 'todo', label: 'To do' },
+  in_progress: { id: 'in_progress', label: 'In progress' },
+  done: { id: 'done', label: 'Done' },
+  backlog: { id: 'backlog', label: 'Backlog' },
+};
+
+const BLOCK_ORDER_STORAGE_KEY = 'nexus.tasks.boardBlockOrder';
+const COLLAPSED_BLOCKS_STORAGE_KEY = 'nexus.tasks.boardCollapsedBlocks';
+
+function loadBlockOrder(): BoardColumnId[] {
+  try {
+    const raw = window.localStorage.getItem(BLOCK_ORDER_STORAGE_KEY);
+    if (!raw) return [...DEFAULT_BLOCK_ORDER];
+    const parsed = JSON.parse(raw);
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === DEFAULT_BLOCK_ORDER.length &&
+      DEFAULT_BLOCK_ORDER.every((id) => parsed.includes(id))
+    ) {
+      return parsed as BoardColumnId[];
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return [...DEFAULT_BLOCK_ORDER];
+}
+
+function saveBlockOrder(order: readonly BoardColumnId[]): void {
+  try {
+    window.localStorage.setItem(BLOCK_ORDER_STORAGE_KEY, JSON.stringify(order));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadCollapsedBlocks(): Partial<Record<BoardColumnId, boolean>> {
+  try {
+    const raw = window.localStorage.getItem(COLLAPSED_BLOCKS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      return parsed as Partial<Record<BoardColumnId, boolean>>;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {};
+}
+
+function saveCollapsedBlocks(
+  collapsed: Partial<Record<BoardColumnId, boolean>>,
+): void {
+  try {
+    window.localStorage.setItem(
+      COLLAPSED_BLOCKS_STORAGE_KEY,
+      JSON.stringify(collapsed),
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function filterTasksForColumn(
   tasks: readonly TaskRecord[],
@@ -73,14 +141,16 @@ function filterTasksForColumn(
 }
 
 /**
- * Minimal four-column Kanban board (`BACKLOG`, `TO DO`, `IN PROGRESS`, `DONE`)
- * supporting full cross-column and subgroup drag-and-drop, column header `+`
- * inline quick-add (`@Group`), collapsible Task Groups, and accessible status selectors.
+ * Modular, rearrangeable four-block Kanban board (`TO DO`, `IN PROGRESS`, `DONE`,
+ * `BACKLOG`) supporting `3 + 1 Dock`, `2 × 2 Grid`, and `4 Columns` layout presets,
+ * draggable block headers, collapsible blocks, cross-block & subgroup task
+ * drag-and-drop, and column header `+` inline quick-add (`@Group`).
  */
 export const TaskBoardView = memo(function TaskBoardView({
   tasks,
   notesById,
   groupBy,
+  layout = 'dock',
   onToggleComplete,
   onToggleStarred,
   onMoveTaskColumn,
@@ -92,6 +162,16 @@ export const TaskBoardView = memo(function TaskBoardView({
 }: TaskBoardViewProps) {
   const navigate = useNavigate();
   const launchForTask = useFocusStore((s) => s.launchForTask);
+  const [blockOrder, setBlockOrder] = useState<BoardColumnId[]>(loadBlockOrder);
+  const [collapsedBlocks, setCollapsedBlocks] = useState<
+    Partial<Record<BoardColumnId, boolean>>
+  >(loadCollapsedBlocks);
+  const [draggingBlockId, setDraggingBlockId] = useState<BoardColumnId | null>(
+    null,
+  );
+  const [dragOverBlockId, setDragOverBlockId] = useState<BoardColumnId | null>(
+    null,
+  );
   const [dragOverColumn, setDragOverColumn] = useState<BoardColumnId | null>(
     null,
   );
@@ -114,6 +194,32 @@ export const TaskBoardView = memo(function TaskBoardView({
 
   const toggleGroupCollapsed = (key: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const toggleBlockCollapsed = (colId: BoardColumnId) => {
+    setCollapsedBlocks((prev) => {
+      const next = { ...prev, [colId]: !prev[colId] };
+      saveCollapsedBlocks(next);
+      return next;
+    });
+  };
+
+  const reorderBlocks = (
+    sourceId: BoardColumnId,
+    targetId: BoardColumnId,
+  ) => {
+    if (sourceId === targetId) return;
+    setBlockOrder((prev) => {
+      const fromIndex = prev.indexOf(sourceId);
+      const toIndex = prev.indexOf(targetId);
+      if (fromIndex === -1 || toIndex === -1) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(fromIndex, 1);
+      if (!moved) return prev;
+      next.splice(toIndex, 0, moved);
+      saveBlockOrder(next);
+      return next;
+    });
   };
 
   const handleDropOnColumn = async (
@@ -366,14 +472,23 @@ export const TaskBoardView = memo(function TaskBoardView({
     );
   };
 
+  const gridClassName =
+    layout === 'columns4'
+      ? 'grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4'
+      : layout === 'grid2x2'
+        ? 'grid grid-cols-1 gap-4 md:grid-cols-2'
+        : 'grid grid-cols-1 gap-4 lg:grid-cols-3';
+
   return (
-    <div
-      data-testid="task-board-grid"
-      className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4"
-    >
-      {COLUMNS.map((col) => {
+    <div data-testid="task-board-grid" className={gridClassName}>
+      {blockOrder.map((colId, index) => {
+        const col = COLUMN_META[colId];
         const colTasks = filterTasksForColumn(tasks, col.id);
-        const isDragOver = dragOverColumn === col.id && !dragOverSubgroup;
+        const isTaskDragOver =
+          dragOverColumn === col.id && !dragOverSubgroup && !dragOverBlockId;
+        const isBlockDragOver = dragOverBlockId === col.id;
+        const isCollapsed = Boolean(collapsedBlocks[col.id]);
+        const isBottomDock = layout === 'dock' && index === 3;
         const colHasGroups =
           showGrouped && colTasks.some((t) => Boolean(t.group?.trim()));
         const isQuickAdding = quickAddColumn === col.id;
@@ -382,29 +497,93 @@ export const TaskBoardView = memo(function TaskBoardView({
           <section
             key={col.id}
             data-testid={`board-column-${col.id}`}
-            aria-label={`${col.label} column`}
+            aria-label={`${col.label} block`}
             onDragOver={(e) => {
+              if (
+                draggingBlockId !== null ||
+                e.dataTransfer.types.includes('text/nexus-board-block-id')
+              ) {
+                e.preventDefault();
+                if (draggingBlockId !== col.id) {
+                  setDragOverBlockId(col.id);
+                }
+                return;
+              }
               e.preventDefault();
               setDragOverColumn(col.id);
             }}
             onDragLeave={(e) => {
-              if (
-                !e.currentTarget.contains(e.relatedTarget as Node) &&
-                dragOverColumn === col.id
-              ) {
-                setDragOverColumn(null);
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                if (dragOverBlockId === col.id) {
+                  setDragOverBlockId(null);
+                }
+                if (dragOverColumn === col.id) {
+                  setDragOverColumn(null);
+                }
               }
             }}
-            onDrop={(e) => void handleDropOnColumn(e, col.id)}
+            onDrop={(e) => {
+              const draggedBlock = e.dataTransfer.getData(
+                'text/nexus-board-block-id',
+              ) as BoardColumnId | '';
+              if (draggedBlock) {
+                e.preventDefault();
+                setDraggingBlockId(null);
+                setDragOverBlockId(null);
+                if (draggedBlock !== col.id) {
+                  reorderBlocks(draggedBlock, col.id);
+                }
+                return;
+              }
+              void handleDropOnColumn(e, col.id);
+            }}
             className={cn(
-              'flex min-h-[280px] flex-col rounded-xl border border-border bg-card/60 p-3 transition-colors duration-150 [.forest_&]:border-[#1E2623] [.forest_&]:bg-[#0D1210]/70',
-              isDragOver && 'border-[#6E9E88]/60 bg-[#6E9E88]/[0.05]',
+              'flex flex-col rounded-xl border border-border bg-card/60 p-3 transition-colors duration-150 [.forest_&]:border-[#1E2623] [.forest_&]:bg-[#0D1210]/70',
+              isCollapsed
+                ? 'min-h-0'
+                : isBottomDock
+                  ? 'min-h-[160px]'
+                  : 'min-h-[280px]',
+              isBottomDock && 'lg:col-span-3',
+              draggingBlockId === col.id && 'opacity-60',
+              isTaskDragOver && 'border-[#6E9E88]/60 bg-[#6E9E88]/[0.05]',
+              isBlockDragOver && 'border-[#D4846A]/60 ring-1 ring-[#D4846A]/40',
             )}
           >
-            <header className="mb-3 flex items-center justify-between gap-2 px-1">
-              <h2 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                {col.label}
-              </h2>
+            <header
+              className={cn(
+                'flex items-center justify-between gap-2 px-1',
+                !isCollapsed && 'mb-3',
+              )}
+            >
+              <div className="flex min-w-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  draggable
+                  data-testid={`board-block-drag-${col.id}`}
+                  aria-label={`Drag to reorder ${col.label} block`}
+                  title="Drag to reorder block"
+                  onDragStart={(e) => {
+                    e.stopPropagation();
+                    e.dataTransfer.setData(
+                      'text/nexus-board-block-id',
+                      col.id,
+                    );
+                    e.dataTransfer.effectAllowed = 'move';
+                    setDraggingBlockId(col.id);
+                  }}
+                  onDragEnd={() => {
+                    setDraggingBlockId(null);
+                    setDragOverBlockId(null);
+                  }}
+                  className="flex h-5 w-5 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground/70 transition-colors hover:bg-accent hover:text-foreground active:cursor-grabbing"
+                >
+                  <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <h2 className="truncate text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                  {col.label}
+                </h2>
+              </div>
               <div className="flex items-center gap-1">
                 <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
                   {colTasks.length}
@@ -422,10 +601,29 @@ export const TaskBoardView = memo(function TaskBoardView({
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
+                <button
+                  type="button"
+                  onClick={() => toggleBlockCollapsed(col.id)}
+                  data-testid={`board-block-collapse-${col.id}`}
+                  aria-expanded={!isCollapsed}
+                  aria-label={
+                    isCollapsed
+                      ? `Expand ${col.label} block`
+                      : `Collapse ${col.label} block`
+                  }
+                  title={isCollapsed ? `Expand ${col.label}` : `Collapse ${col.label}`}
+                  className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+                >
+                  {isCollapsed ? (
+                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                </button>
               </div>
             </header>
 
-            {isQuickAdding ? (
+            {!isCollapsed && isQuickAdding ? (
               <form
                 onSubmit={(e) => void handleColumnQuickAddSubmit(e, col.id)}
                 className="mb-2.5 rounded-xl border border-[#6E9E88]/50 bg-[#0D1210] p-2.5 shadow-sm"
@@ -461,70 +659,94 @@ export const TaskBoardView = memo(function TaskBoardView({
               </form>
             ) : null}
 
-            <div className="flex-1 space-y-2">
-              {colTasks.length === 0 ? (
-                <p className="py-8 text-center text-xs text-muted-foreground/70">
-                  No tasks
-                </p>
-              ) : colHasGroups ? (
-                groupTasksByGroup(colTasks).map((bucket) => {
-                  const key = `${col.id}:${bucket.groupName ?? '__ungrouped__'}`;
-                  const collapsed = Boolean(collapsedGroups[key]);
-                  const isSubgroupOver = dragOverSubgroup === key;
-                  return (
-                    <div
-                      key={key}
-                      data-testid={`board-subgroup-${col.id}-${bucket.groupName ?? 'ungrouped'}`}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setDragOverColumn(col.id);
-                        setDragOverSubgroup(key);
-                      }}
-                      onDragLeave={(e) => {
-                        e.stopPropagation();
-                        if (
-                          !e.currentTarget.contains(e.relatedTarget as Node) &&
-                          dragOverSubgroup === key
-                        ) {
-                          setDragOverSubgroup(null);
-                        }
-                      }}
-                      onDrop={(e) =>
-                        void handleDropOnSubgroup(
-                          e,
-                          col.id,
-                          bucket.groupName ?? null,
-                        )
-                      }
-                      className={cn(
-                        'overflow-hidden rounded-lg border border-border/80 bg-background/40 transition-colors duration-150 [.forest_&]:border-[#1E2623]',
-                        isSubgroupOver && 'border-[#6E9E88]/60 bg-[#6E9E88]/[0.05]',
-                      )}
-                    >
-                      <TaskGroupHeader
-                        groupName={bucket.groupName}
-                        completedCount={bucket.completedCount}
-                        totalCount={bucket.totalCount}
-                        collapsed={collapsed}
-                        compact
-                        onToggleCollapse={() => toggleGroupCollapsed(key)}
-                        onAddTaskToGroup={(groupName) =>
-                          onAddTaskToGroup(groupName, col.id === 'backlog')
-                        }
-                      />
-                      {!collapsed ? (
-                        <div className="space-y-2 border-t border-border/60 p-2 [.forest_&]:border-[#1E2623]">
-                          {bucket.tasks.map(renderTaskCard)}
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })
-              ) : (
-                colTasks.map(renderTaskCard)
-              )}
-            </div>
+            {!isCollapsed ? (
+              <div
+                className={cn(
+                  'flex-1',
+                  isBottomDock && colTasks.length > 0
+                    ? 'grid grid-cols-1 items-start gap-3 md:grid-cols-2 lg:grid-cols-3'
+                    : 'space-y-2',
+                )}
+              >
+                {colTasks.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-muted-foreground/70">
+                    No tasks
+                  </p>
+                ) : colHasGroups ? (
+                  groupTasksByGroup(colTasks).map((bucket) => {
+                    const key = `${col.id}:${bucket.groupName ?? '__ungrouped__'}`;
+                    const collapsed = Boolean(collapsedGroups[key]);
+                    const isSubgroupOver = dragOverSubgroup === key;
+                    return (
+                      <div
+                        key={key}
+                        data-testid={`board-subgroup-${col.id}-${bucket.groupName ?? 'ungrouped'}`}
+                        onDragOver={(e) => {
+                          if (
+                            draggingBlockId !== null ||
+                            e.dataTransfer.types.includes(
+                              'text/nexus-board-block-id',
+                            )
+                          ) {
+                            return;
+                          }
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setDragOverColumn(col.id);
+                          setDragOverSubgroup(key);
+                        }}
+                        onDragLeave={(e) => {
+                          e.stopPropagation();
+                          if (
+                            !e.currentTarget.contains(e.relatedTarget as Node) &&
+                            dragOverSubgroup === key
+                          ) {
+                            setDragOverSubgroup(null);
+                          }
+                        }}
+                        onDrop={(e) => {
+                          if (
+                            e.dataTransfer.types.includes(
+                              'text/nexus-board-block-id',
+                            )
+                          ) {
+                            return;
+                          }
+                          void handleDropOnSubgroup(
+                            e,
+                            col.id,
+                            bucket.groupName ?? null,
+                          );
+                        }}
+                        className={cn(
+                          'overflow-hidden rounded-lg border border-border/80 bg-background/40 transition-colors duration-150 [.forest_&]:border-[#1E2623]',
+                          isSubgroupOver && 'border-[#6E9E88]/60 bg-[#6E9E88]/[0.05]',
+                        )}
+                      >
+                        <TaskGroupHeader
+                          groupName={bucket.groupName}
+                          completedCount={bucket.completedCount}
+                          totalCount={bucket.totalCount}
+                          collapsed={collapsed}
+                          compact
+                          onToggleCollapse={() => toggleGroupCollapsed(key)}
+                          onAddTaskToGroup={(groupName) =>
+                            onAddTaskToGroup(groupName, col.id === 'backlog')
+                          }
+                        />
+                        {!collapsed ? (
+                          <div className="space-y-2 border-t border-border/60 p-2 [.forest_&]:border-[#1E2623]">
+                            {bucket.tasks.map(renderTaskCard)}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })
+                ) : (
+                  colTasks.map(renderTaskCard)
+                )}
+              </div>
+            ) : null}
           </section>
         );
       })}

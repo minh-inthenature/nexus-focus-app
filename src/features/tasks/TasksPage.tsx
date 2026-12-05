@@ -17,7 +17,11 @@ import { useNotesStore } from '@/features/notes/stores/useNotesStore';
 import { useSkillStore } from '@/features/skills/useSkillStore';
 import { useKeyboardShortcut } from '@/hooks/useKeyboardShortcut';
 import type { TaskStatus } from '@/services';
-import { TaskBoardView, type BoardColumnId } from './components/TaskBoardView';
+import {
+  TaskBoardView,
+  type BoardColumnId,
+  type BoardLayoutPreset,
+} from './components/TaskBoardView';
 import { TaskEditorDialog } from './components/TaskEditorDialog';
 import { TaskFiltersBar } from './components/TaskFiltersBar';
 import { TaskListView } from './components/TaskListView';
@@ -103,6 +107,26 @@ export function TasksPage() {
     skillName: string;
   } | null>(null);
   const topicPromptTimerRef = useRef<number | null>(null);
+  const [boardLayout, setBoardLayout] = useState<BoardLayoutPreset>(() => {
+    try {
+      const saved = window.localStorage.getItem('nexus.tasks.boardLayout');
+      if (saved === 'dock' || saved === 'grid2x2' || saved === 'columns4') {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'dock';
+  });
+
+  const handleChangeBoardLayout = useCallback((nextLayout: BoardLayoutPreset) => {
+    setBoardLayout(nextLayout);
+    try {
+      window.localStorage.setItem('nexus.tasks.boardLayout', nextLayout);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   useEffect(() => {
     void initialize();
@@ -460,6 +484,7 @@ export function TasksPage() {
       <TaskFiltersBar
         tasks={tasks}
         viewMode={viewMode}
+        boardLayout={boardLayout}
         groupBy={groupBy}
         preset={preset}
         statusFilter={statusFilter}
@@ -471,6 +496,7 @@ export function TasksPage() {
         allTags={allTags}
         allCategories={allCategories}
         onChangeViewMode={setViewMode}
+        onChangeBoardLayout={handleChangeBoardLayout}
         onToggleGroupBy={toggleGroupBy}
         onChangePreset={setPreset}
         onChangeStatusFilter={setStatusFilter}
@@ -545,6 +571,7 @@ export function TasksPage() {
           tasks={boardTasks}
           notesById={notesById}
           groupBy={groupBy}
+          layout={boardLayout}
           onToggleComplete={handleToggleComplete}
           onToggleStarred={handleToggleStarred}
           onMoveTaskColumn={handleMoveTaskColumn}

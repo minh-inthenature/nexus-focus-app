@@ -1,11 +1,15 @@
 import {
   CalendarDays,
+  Columns4,
   FolderKanban,
   Kanban,
+  LayoutGrid,
+  LayoutPanelTop,
   List,
   Search,
   X,
 } from 'lucide-react';
+import type { BoardLayoutPreset } from './TaskBoardView';
 import type {
   TaskGroupByMode,
   TaskViewMode,
@@ -25,6 +29,7 @@ import { cn } from '@/utils/cn';
 export interface TaskFiltersBarProps {
   tasks: readonly TaskRecord[];
   viewMode: TaskViewMode;
+  boardLayout?: BoardLayoutPreset;
   groupBy: TaskGroupByMode;
   preset: TaskFilterPreset;
   statusFilter: TaskStatus | 'all';
@@ -36,6 +41,7 @@ export interface TaskFiltersBarProps {
   allTags: readonly string[];
   allCategories: readonly string[];
   onChangeViewMode: (mode: TaskViewMode) => void;
+  onChangeBoardLayout?: (layout: BoardLayoutPreset) => void;
   onToggleGroupBy: () => void;
   onChangePreset: (preset: TaskFilterPreset) => void;
   onChangeStatusFilter: (status: TaskStatus | 'all') => void;
@@ -54,6 +60,7 @@ export interface TaskFiltersBarProps {
 export function TaskFiltersBar({
   tasks,
   viewMode,
+  boardLayout,
   groupBy,
   preset,
   statusFilter,
@@ -65,6 +72,7 @@ export function TaskFiltersBar({
   allTags,
   allCategories,
   onChangeViewMode,
+  onChangeBoardLayout,
   onToggleGroupBy,
   onChangePreset,
   onChangeStatusFilter,
@@ -155,39 +163,79 @@ export function TaskFiltersBar({
           })}
         </div>
 
-        {/* View Mode Switcher */}
-        <div
-          role="group"
-          aria-label="Task view mode"
-          className="inline-flex rounded-md border border-border bg-card p-0.5"
-        >
-          {(
-            [
-              { id: 'list', label: 'List', icon: List },
-              { id: 'board', label: 'Board', icon: Kanban },
-              { id: 'schedule', label: 'Schedule', icon: CalendarDays },
-            ] as const
-          ).map((mode) => {
-            const Icon = mode.icon;
-            const selected = viewMode === mode.id;
-            return (
-              <button
-                key={mode.id}
-                type="button"
-                onClick={() => onChangeViewMode(mode.id)}
-                aria-pressed={selected}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
-                  selected
-                    ? 'bg-accent text-accent-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{mode.label}</span>
-              </button>
-            );
-          })}
+        {/* Board Layout Preset + View Mode Switcher */}
+        <div className="flex flex-wrap items-center gap-2">
+          {viewMode === 'board' && boardLayout && onChangeBoardLayout ? (
+            <div
+              role="group"
+              aria-label="Board layout preset"
+              className="inline-flex rounded-md border border-border bg-card p-0.5 [.forest_&]:border-[#1E2623] [.forest_&]:bg-[#0D1210]"
+            >
+              {(
+                [
+                  { id: 'dock', label: '3 + 1 Dock', icon: LayoutPanelTop },
+                  { id: 'grid2x2', label: '2 × 2 Grid', icon: LayoutGrid },
+                  { id: 'columns4', label: '4 Columns', icon: Columns4 },
+                ] as const
+              ).map((item) => {
+                const Icon = item.icon;
+                const selected = boardLayout === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-testid={`board-layout-${item.id}`}
+                    onClick={() => onChangeBoardLayout(item.id)}
+                    aria-pressed={selected}
+                    title={item.label}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer',
+                      selected
+                        ? 'bg-accent text-accent-foreground [.forest_&]:bg-[#1E2623] [.forest_&]:text-[#E4E8E6]'
+                        : 'text-muted-foreground hover:text-foreground [.forest_&]:text-[#7E8B85] [.forest_&]:hover:text-[#E4E8E6]',
+                    )}
+                  >
+                    <Icon className="h-3 w-3" aria-hidden="true" />
+                    <span className="hidden sm:inline">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+
+          <div
+            role="group"
+            aria-label="Task view mode"
+            className="inline-flex rounded-md border border-border bg-card p-0.5"
+          >
+            {(
+              [
+                { id: 'list', label: 'List', icon: List },
+                { id: 'board', label: 'Board', icon: Kanban },
+                { id: 'schedule', label: 'Schedule', icon: CalendarDays },
+              ] as const
+            ).map((mode) => {
+              const Icon = mode.icon;
+              const selected = viewMode === mode.id;
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => onChangeViewMode(mode.id)}
+                  aria-pressed={selected}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
+                    selected
+                      ? 'bg-accent text-accent-foreground'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{mode.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
