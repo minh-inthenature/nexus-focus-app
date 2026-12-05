@@ -11,6 +11,7 @@ export interface FolderRecord {
   readonly id: EntityId;
   readonly name: string;
   readonly parentId: EntityId | null;
+  readonly skill_id?: EntityId | null;
   readonly revision?: number;
   readonly createdAt: ISODateString;
   readonly updatedAt: ISODateString;
@@ -93,6 +94,8 @@ export interface TaskRecord {
   readonly isBacklog?: boolean;
   readonly isStarred?: boolean;
   readonly linkedNoteIds: readonly EntityId[];
+  readonly skill_id?: EntityId | null;
+  readonly topic_id?: EntityId | null;
   readonly createdAt: ISODateString;
   readonly updatedAt: ISODateString;
   readonly completedAt?: ISODateString;
@@ -216,6 +219,33 @@ export interface FocusSessionRecord {
   readonly completedAt: ISODateString;
 }
 
+export interface SkillRecord {
+  readonly id: EntityId;
+  readonly name: string;
+  readonly description?: string;
+  readonly icon: string;
+  readonly color: string;
+  readonly target_hours?: number;
+  readonly order_index: number;
+  readonly created_at: ISODateString;
+  readonly updated_at: ISODateString;
+  readonly deleted_at?: ISODateString | null;
+}
+
+export interface SkillTopicRecord {
+  readonly id: EntityId;
+  readonly skill_id: EntityId;
+  readonly section_name: string;
+  readonly title: string;
+  readonly progress_note?: string | null;
+  readonly is_completed: boolean;
+  readonly completed_at?: ISODateString | null;
+  readonly order_index: number;
+  readonly created_at: ISODateString;
+  readonly updated_at: ISODateString;
+  readonly deleted_at?: ISODateString | null;
+}
+
 /**
  * Single local-first IndexedDB database for Nexus powered by Dexie.js.
  * Schema upgrades must increment version numbers rather than recreating stores
@@ -239,6 +269,8 @@ export class NexusDatabase extends Dexie {
   habits!: Table<HabitRecord, EntityId>;
   habit_logs!: Table<HabitLogRecord, EntityId>;
   focus_sessions!: Table<FocusSessionRecord, EntityId>;
+  skills!: Table<SkillRecord, EntityId>;
+  skill_topics!: Table<SkillTopicRecord, EntityId>;
 
   constructor() {
     super('nexus_db');
@@ -368,6 +400,28 @@ export class NexusDatabase extends Dexie {
       habits: 'id, userId, isArchived, sortOrder, createdAt',
       habit_logs: 'id, habitId, userId, completedDate, [habitId+completedDate]',
       focus_sessions: 'id, userId, taskId, completedAt',
+    });
+
+    this.version(9).stores({
+      folders: 'id, parentId, name, skill_id, updatedAt, deletedAt',
+      notes: 'id, folderId, title, isFavorite, isDaily, dailyDate, updatedAt, deletedAt',
+      note_links: 'id, sourceNoteId, targetNoteId, targetTitle, [sourceNoteId+targetNoteId]',
+      tags: 'id, &name',
+      note_tags: 'id, noteId, tagId, [noteId+tagId]',
+      attachments: 'id, noteId, fileName, mimeType, createdAt, deletedAt',
+      note_revisions: 'id, noteId, revision, createdAt',
+      offline_operations: 'id, entityType, entityId, queuedAt',
+      drive_note_mappings: 'id, &localNoteId, driveFileId, userId, updatedAt',
+      sync_changes: 'id, entityType, entityId, status, createdAt, [entityType+entityId]',
+      sync_conflicts: 'id, entityType, entityId, createdAt',
+      sync_meta: 'key',
+      tasks: 'id, userId, status, priority, dueDate, startDate, category, skill_id, topic_id, updatedAt, deletedAt',
+      calendar_events: 'id, userId, startAt, endAt, allDay, category, googleEventId, updatedAt, deletedAt',
+      habits: 'id, userId, isArchived, sortOrder, createdAt',
+      habit_logs: 'id, habitId, userId, completedDate, [habitId+completedDate]',
+      focus_sessions: 'id, userId, taskId, completedAt',
+      skills: 'id, name, order_index, updated_at, deleted_at',
+      skill_topics: 'id, skill_id, section_name, is_completed, order_index, updated_at, deleted_at',
     });
   }
 }

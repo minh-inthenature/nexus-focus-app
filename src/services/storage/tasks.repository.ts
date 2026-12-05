@@ -30,6 +30,8 @@ export interface CreateTaskInput {
   readonly isBacklog?: boolean;
   readonly isStarred?: boolean;
   readonly linkedNoteIds?: readonly string[];
+  readonly skill_id?: string | null;
+  readonly topic_id?: string | null;
 }
 
 export interface UpdateTaskPatch {
@@ -47,6 +49,8 @@ export interface UpdateTaskPatch {
   readonly isBacklog?: boolean;
   readonly isStarred?: boolean;
   readonly linkedNoteIds?: readonly string[];
+  readonly skill_id?: string | null;
+  readonly topic_id?: string | null;
 }
 
 function normalizeDurationMinutes(value: number | null | undefined): number | undefined {
@@ -125,6 +129,8 @@ export async function createTask(input: CreateTaskInput): Promise<TaskRecord> {
   const isBacklog =
     input.isBacklog !== undefined ? Boolean(input.isBacklog) : !dueDate;
   const isStarred = Boolean(input.isStarred);
+  const skillId = input.skill_id ?? undefined;
+  const topicId = input.topic_id ?? undefined;
 
   const task: TaskRecord = {
     id: createUuid(),
@@ -143,6 +149,8 @@ export async function createTask(input: CreateTaskInput): Promise<TaskRecord> {
     ...(isBacklog ? { isBacklog: true } : { isBacklog: false }),
     ...(isStarred ? { isStarred: true } : { isStarred: false }),
     linkedNoteIds: dedupeIds(input.linkedNoteIds),
+    ...(skillId ? { skill_id: skillId } : {}),
+    ...(topicId ? { topic_id: topicId } : {}),
     createdAt: now,
     updatedAt: now,
     ...(status === 'done' ? { completedAt: now } : {}),
@@ -255,6 +263,20 @@ export async function updateTask(
           ? Boolean(patch.isStarred)
           : existing.isStarred;
 
+      const nextSkillId =
+        patch.skill_id === null
+          ? undefined
+          : patch.skill_id !== undefined
+            ? patch.skill_id.trim() || undefined
+            : existing.skill_id ?? undefined;
+
+      const nextTopicId =
+        patch.topic_id === null || patch.skill_id === null
+          ? undefined
+          : patch.topic_id !== undefined
+            ? patch.topic_id.trim() || undefined
+            : existing.topic_id ?? undefined;
+
       const next: TaskRecord = {
         ...existing,
         title: nextTitle,
@@ -295,6 +317,8 @@ export async function updateTask(
         ...(nextGroup ? { group: nextGroup } : {}),
         ...(nextIsBacklog !== undefined ? { isBacklog: nextIsBacklog } : {}),
         ...(nextIsStarred !== undefined ? { isStarred: nextIsStarred } : {}),
+        ...(nextSkillId ? { skill_id: nextSkillId } : {}),
+        ...(nextTopicId ? { topic_id: nextTopicId } : {}),
         ...(nextCompletedAt ? { completedAt: nextCompletedAt } : {}),
         ...(existing.lastSyncedRevision !== undefined
           ? { lastSyncedRevision: existing.lastSyncedRevision }

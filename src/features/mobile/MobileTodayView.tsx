@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  GraduationCap,
   Play,
   Repeat,
   Star,
@@ -27,6 +28,14 @@ import {
   getHabitAccentMeta,
   isHabitScheduledOnDate,
 } from '@/features/habits/utils/habitUtils';
+import {
+  getSkillColorMeta,
+  getSkillIcon,
+} from '@/features/skills/skillVisuals';
+import {
+  computeSkillProgress,
+  useSkillStore,
+} from '@/features/skills/useSkillStore';
 import { useTasksStore } from '@/features/tasks/stores/useTasksStore';
 import {
   AnimatedTaskCheckbox,
@@ -76,6 +85,11 @@ export function MobileTodayView() {
   const initializeHabits = useHabitsStore((s) => s.initialize);
   const toggleHabitCompletion = useHabitsStore((s) => s.toggleCompletion);
 
+  const skills = useSkillStore((s) => s.skills);
+  const skillTopics = useSkillStore((s) => s.topics);
+  const skillsInitialized = useSkillStore((s) => s.initialized);
+  const loadSkills = useSkillStore((s) => s.loadSkills);
+
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [habitsExpanded, setHabitsExpanded] = useState(false);
 
@@ -90,6 +104,10 @@ export function MobileTodayView() {
   useEffect(() => {
     if (!habitsInitialized) void initializeHabits();
   }, [habitsInitialized, initializeHabits]);
+
+  useEffect(() => {
+    if (!skillsInitialized) void loadSkills();
+  }, [skillsInitialized, loadSkills]);
 
   const todayKey = getTodayDateKey();
   const todayTaskDate = getTodayDateString();
@@ -244,6 +262,76 @@ export function MobileTodayView() {
               })}
             </div>
           )}
+        </section>
+      )}
+
+      {/* Skills Progress Horizontal Card Strip */}
+      {skills.length > 0 && (
+        <section
+          aria-label="Skills Progress"
+          data-testid="mobile-today-skills-strip"
+          className="space-y-2.5"
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[#7E8B85] flex items-center gap-1.5">
+              <GraduationCap className="h-3.5 w-3.5 text-[#8AB8A3]" />
+              Skills Progress
+            </h2>
+            <button
+              type="button"
+              onClick={() => navigate('/skills')}
+              className="text-xs text-[#8AB8A3] hover:underline"
+            >
+              All ({skills.length})
+            </button>
+          </div>
+
+          <div className="flex gap-2.5 overflow-x-auto pb-1">
+            {skills.map((skill) => {
+              const progress = computeSkillProgress(skillTopics, skill.id);
+              const colorMeta = getSkillColorMeta(skill.color);
+              const Icon = getSkillIcon(skill.icon);
+              return (
+                <button
+                  key={skill.id}
+                  type="button"
+                  onClick={() => navigate(`/skills/${skill.id}`)}
+                  className="w-[152px] shrink-0 rounded-xl border border-[#1E2623] bg-[#111614] p-3 text-left active:bg-[#18221E]"
+                >
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={cn(
+                        'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border',
+                        colorMeta.iconClass,
+                      )}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[#E4E8E6]">
+                      {skill.name}
+                    </span>
+                  </div>
+                  <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[#18201D]">
+                    <div
+                      className={cn(
+                        'h-full rounded-full transition-all duration-300',
+                        colorMeta.barClass,
+                      )}
+                      style={{ width: `${progress.percentage}%` }}
+                    />
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between text-[10px] text-[#7E8B85] tabular-nums">
+                    <span>
+                      {progress.completed}/{progress.total}
+                    </span>
+                    <span className="font-semibold text-[#E4E8E6]">
+                      {progress.percentage}%
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </section>
       )}
 

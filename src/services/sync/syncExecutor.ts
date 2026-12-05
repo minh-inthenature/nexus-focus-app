@@ -54,6 +54,7 @@ import {
 import { buildSyncPlan } from './syncPlanner';
 import { runFocusSessionsSyncPhase } from './focusSync';
 import { runHabitsSyncPhase } from './habitsSync';
+import { runSkillsSyncPhase } from './skillsSync';
 import {
   listActionableChanges,
   markChangeFailed,
@@ -250,6 +251,8 @@ export async function executeSyncCycle(
     linkedNoteIds: Array.isArray(r.linked_note_ids)
       ? r.linked_note_ids.map(String)
       : [],
+    skillId: typeof r.skill_id === 'string' ? r.skill_id : null,
+    topicId: typeof r.topic_id === 'string' ? r.topic_id : null,
     revision: Number(r.revision ?? 1),
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
@@ -268,6 +271,7 @@ export async function executeSyncCycle(
     name: String(r.name),
     parentFolderId:
       typeof r.parent_folder_id === 'string' ? r.parent_folder_id : null,
+    skillId: typeof r.skill_id === 'string' ? r.skill_id : null,
     revision: Number(r.revision ?? 1),
     deletedAt: typeof r.deleted_at === 'string' ? r.deleted_at : null,
     createdAt: String(r.created_at),
@@ -356,19 +360,38 @@ export async function executeSyncCycle(
           }
           const folder = localFolderMap.get(action.folderId);
           if (folder && !folder.deletedAt) {
+            const baseFolderPayload = {
+              user_id: userId,
+              local_folder_id: folder.id,
+              name: folder.name,
+              parent_folder_id: folder.parentId,
+              revision: folder.revision ?? 1,
+              deleted_at: null,
+              created_at: folder.createdAt,
+            };
             const { error } = await client.from('sync_folders').upsert(
               {
-                user_id: userId,
-                local_folder_id: folder.id,
-                name: folder.name,
-                parent_folder_id: folder.parentId,
-                revision: folder.revision ?? 1,
-                deleted_at: null,
-                created_at: folder.createdAt,
+                ...baseFolderPayload,
+                skill_id: folder.skill_id ?? null,
               },
               { onConflict: 'user_id,local_folder_id' },
             );
-            if (error) throw new Error(error.message);
+            if (error) {
+              const missingSkillCol =
+                error.code === '42703' ||
+                error.code === 'PGRST204' ||
+                /skill_id/i.test(error.message);
+              if (missingSkillCol) {
+                const retry = await client
+                  .from('sync_folders')
+                  .upsert(baseFolderPayload, {
+                    onConflict: 'user_id,local_folder_id',
+                  });
+                if (retry.error) throw new Error(retry.error.message);
+              } else {
+                throw new Error(error.message);
+              }
+            }
           }
           if (action.changeId) {
             await markChangeSynced(action.changeId);
@@ -397,6 +420,9 @@ export async function executeSyncCycle(
             id: action.folder.localFolderId,
             name: action.folder.name,
             parentId: action.folder.parentFolderId,
+            ...(action.folder.skillId !== undefined
+              ? { skill_id: action.folder.skillId }
+              : {}),
             revision: action.folder.revision,
             createdAt: action.folder.createdAt,
             updatedAt: action.folder.updatedAt,
@@ -967,7 +993,9 @@ export async function executeSyncCycle(
     if (
       change.entityType === 'habit' ||
       change.entityType === 'habit_log' ||
-      change.entityType === 'focus_session'
+      change.entityType === 'focus_session' ||
+      change.entityType === 'skills' ||
+      change.entityType === 'skill_topics'
     ) {
       continue;
     }
@@ -1004,6 +1032,11 @@ export async function executeSyncCycle(
     if (focusResult.appliedRemoteChanges) appliedRemoteChanges = true;
     syncedCount += focusResult.syncedCount;
     errorCount += focusResult.errorCount;
+
+    const skillsResult = await runSkillsSyncPhase(userId);
+    if (skillsResult.appliedRemoteChanges) appliedRemoteChanges = true;
+    syncedCount += skillsResult.syncedCount;
+    errorCount += skillsResult.errorCount;
   } catch {
     errorCount += 1;
   } finally {

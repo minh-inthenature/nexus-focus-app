@@ -3,11 +3,13 @@ import {
   CalendarClock,
   Clock,
   FolderKanban,
+  GraduationCap,
   Inbox,
   Star,
   Trash2,
   X,
 } from 'lucide-react';
+import { useSkillStore } from '@/features/skills/useSkillStore';
 import { useTasksStore } from '@/features/tasks/stores/useTasksStore';
 import {
   extendTaskDeadline,
@@ -27,6 +29,8 @@ export interface MobileTaskEditSheetProps {
   initialGroup?: string;
   defaultBacklog?: boolean;
   defaultDueDate?: string;
+  defaultSkillId?: string | null;
+  defaultTopicId?: string | null;
   onClose: () => void;
 }
 
@@ -54,12 +58,18 @@ export function MobileTaskEditSheet({
   initialGroup = '',
   defaultBacklog = false,
   defaultDueDate,
+  defaultSkillId = null,
+  defaultTopicId = null,
   onClose,
 }: MobileTaskEditSheetProps) {
   const tasks = useTasksStore((s) => s.tasks);
   const createTask = useTasksStore((s) => s.createTask);
   const updateTask = useTasksStore((s) => s.updateTask);
   const deleteTask = useTasksStore((s) => s.deleteTask);
+  const skills = useSkillStore((s) => s.skills);
+  const topics = useSkillStore((s) => s.topics);
+  const skillsInitialized = useSkillStore((s) => s.initialized);
+  const loadSkills = useSkillStore((s) => s.loadSkills);
 
   const isVisible = open ?? Boolean(task);
 
@@ -69,6 +79,8 @@ export function MobileTaskEditSheet({
   const [priority, setPriority] = useState<TaskPriority>('medium');
   const [group, setGroup] = useState('');
   const [category, setCategory] = useState('');
+  const [skillId, setSkillId] = useState('');
+  const [topicId, setTopicId] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [dueTime, setDueTime] = useState('');
   const [isBacklog, setIsBacklog] = useState(false);
@@ -81,6 +93,12 @@ export function MobileTaskEditSheet({
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    if (isVisible && !skillsInitialized) {
+      void loadSkills();
+    }
+  }, [isVisible, skillsInitialized, loadSkills]);
+
+  useEffect(() => {
     if (!isVisible) return;
     if (task) {
       setTitle(task.title);
@@ -89,6 +107,8 @@ export function MobileTaskEditSheet({
       setPriority(task.priority);
       setGroup(task.group ?? '');
       setCategory(task.category ?? '');
+      setSkillId(task.skill_id ?? '');
+      setTopicId(task.topic_id ?? '');
       setDueDate(task.dueDate ?? '');
       setDueTime(task.dueTime ?? '');
       setIsBacklog(task.status !== 'done' && isTaskInBacklog(task));
@@ -104,6 +124,8 @@ export function MobileTaskEditSheet({
       setPriority('medium');
       setGroup(initialGroup);
       setCategory('');
+      setSkillId(defaultSkillId ?? '');
+      setTopicId(defaultTopicId ?? '');
       setDueDate(defaultBacklog ? '' : defaultDueDate ?? '');
       setDueTime('');
       setIsBacklog(defaultBacklog);
@@ -114,9 +136,29 @@ export function MobileTaskEditSheet({
     setExtendedNotice(null);
     setConfirmDelete(false);
     setErrorMsg(null);
-  }, [isVisible, task, initialGroup, defaultBacklog, defaultDueDate]);
+  }, [
+    isVisible,
+    task,
+    initialGroup,
+    defaultBacklog,
+    defaultDueDate,
+    defaultSkillId,
+    defaultTopicId,
+  ]);
 
   const existingGroups = useMemo(() => extractAllTaskGroups(tasks), [tasks]);
+  const availableTopics = useMemo(
+    () =>
+      skillId
+        ? topics
+            .filter((t) => t.skill_id === skillId && !t.deleted_at)
+            .sort((a, b) => {
+              const sec = a.section_name.localeCompare(b.section_name);
+              return sec !== 0 ? sec : a.order_index - b.order_index;
+            })
+        : [],
+    [topics, skillId],
+  );
 
   if (!isVisible) return null;
 
@@ -173,6 +215,8 @@ export function MobileTaskEditSheet({
           priority,
           group: group.trim() || null,
           category: category.trim() || null,
+          skill_id: skillId || null,
+          topic_id: skillId && topicId ? topicId : null,
           dueDate: isBacklog ? null : dueDate || null,
           dueTime: isBacklog ? null : dueTime || null,
           isBacklog,
@@ -187,6 +231,8 @@ export function MobileTaskEditSheet({
           priority,
           group: group.trim() || undefined,
           category: category.trim() || undefined,
+          skill_id: skillId || undefined,
+          topic_id: skillId && topicId ? topicId : undefined,
           dueDate: isBacklog ? undefined : dueDate || undefined,
           dueTime: isBacklog ? undefined : dueTime || undefined,
           isBacklog,
@@ -477,6 +523,87 @@ export function MobileTaskEditSheet({
                   })}
                 </div>
               )}
+            </div>
+
+            {/* Skill & Topic Linker */}
+            <div className="space-y-2 rounded-xl border border-[#1E2623] bg-[#0A0E0C] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-[#7E8B85]">
+                  <GraduationCap className="h-3.5 w-3.5 text-[#8AB8A3]" />
+                  Skill &amp; Topic
+                </span>
+                {skillId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSkillId('');
+                      setTopicId('');
+                    }}
+                    className="text-[11px] text-[#8AB8A3] hover:underline"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="mobile-edit-skill"
+                    className="text-[10px] font-medium text-[#6E7D76]"
+                  >
+                    Skill
+                  </label>
+                  <select
+                    id="mobile-edit-skill"
+                    aria-label="Link task to skill"
+                    value={skillId}
+                    onChange={(e) => {
+                      const nextSkillId = e.target.value;
+                      setSkillId(nextSkillId);
+                      setTopicId('');
+                    }}
+                    className="h-9 w-full rounded-xl border border-[#1E2623] bg-[#111614] px-2.5 text-xs text-[#E4E8E6] outline-none focus:border-[#8AB8A3]/60"
+                  >
+                    <option value="">None</option>
+                    {skills.map((sk) => (
+                      <option key={sk.id} value={sk.id}>
+                        {sk.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label
+                    htmlFor="mobile-edit-topic"
+                    className="text-[10px] font-medium text-[#6E7D76]"
+                  >
+                    Syllabus Topic
+                  </label>
+                  <select
+                    id="mobile-edit-topic"
+                    aria-label="Link task to syllabus topic"
+                    disabled={!skillId || availableTopics.length === 0}
+                    value={skillId ? topicId : ''}
+                    onChange={(e) => setTopicId(e.target.value)}
+                    className="h-9 w-full rounded-xl border border-[#1E2623] bg-[#111614] px-2.5 text-xs text-[#E4E8E6] outline-none focus:border-[#8AB8A3]/60 disabled:opacity-45"
+                  >
+                    <option value="">
+                      {!skillId
+                        ? 'Select a skill first'
+                        : availableTopics.length === 0
+                          ? 'No topics yet'
+                          : 'None'}
+                    </option>
+                    {availableTopics.map((tp) => (
+                      <option key={tp.id} value={tp.id}>
+                        {tp.section_name} · {tp.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
             </div>
 
             {/* Due Date & Due Time */}

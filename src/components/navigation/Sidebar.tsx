@@ -27,6 +27,11 @@ import {
   type NoteContextMenuState,
 } from '@/features/notes/components/NoteContextMenu';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
+import { getSkillColorMeta } from '@/features/skills/skillVisuals';
+import {
+  computeSkillProgress,
+  useSkillStore,
+} from '@/features/skills/useSkillStore';
 import { isCanvasNote } from '@/features/notes/utils/canvasNote';
 import {
   getCodeLanguageMeta,
@@ -70,6 +75,9 @@ export function Sidebar() {
   const setSelectedFolderFilterId = useNotesStore(
     (state) => state.setSelectedFolderFilterId,
   );
+  const skills = useSkillStore((state) => state.skills);
+  const skillTopics = useSkillStore((state) => state.topics);
+  const loadSkills = useSkillStore((state) => state.loadSkills);
 
   const [contextMenu, setContextMenu] = useState<NoteContextMenuState | null>(
     null,
@@ -85,7 +93,8 @@ export function Sidebar() {
 
   useEffect(() => {
     void initializeNotes();
-  }, [initializeNotes]);
+    void loadSkills();
+  }, [initializeNotes, loadSkills]);
 
   const favoriteNotes = useMemo(
     () =>
@@ -413,6 +422,47 @@ export function Sidebar() {
               </div>
             ) : undefined}
           </SidebarSection>
+
+          {skills.length > 0 ? (
+            <SidebarSection title="Skills" emptyLabel="No skills created yet">
+              <div className="space-y-1">
+                {skills.slice(0, 6).map((skill) => {
+                  const prog = computeSkillProgress(skillTopics, skill.id);
+                  const colorMeta = getSkillColorMeta(skill.color);
+                  return (
+                    <Link
+                      key={skill.id}
+                      to={`/skills/${skill.id}`}
+                      onClick={closeMobile}
+                      className="block rounded-lg px-2 py-1.5 text-xs text-sidebar-foreground/80 transition-colors duration-150 ease-out hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span
+                            className={cn(
+                              'h-2 w-2 shrink-0 rounded-full',
+                              colorMeta.dotClass,
+                            )}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{skill.name}</span>
+                        </span>
+                        <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+                          {prog.percentage}%
+                        </span>
+                      </div>
+                      <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-muted/50 [.forest_&]:bg-[#1A221F]">
+                        <div
+                          className={cn('h-full rounded-full', colorMeta.barClass)}
+                          style={{ width: `${prog.percentage}%` }}
+                        />
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            </SidebarSection>
+          ) : null}
         </div>
       ) : (
         <div className="flex-1" />

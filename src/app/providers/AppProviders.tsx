@@ -4,6 +4,7 @@ import { useCalendarStore } from '@/features/calendar/stores/useCalendarStore';
 import { useFocusStore } from '@/features/focus/stores/useFocusStore';
 import { useHabitsStore } from '@/features/habits/stores/useHabitsStore';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
+import { useSkillStore } from '@/features/skills/useSkillStore';
 import { useTasksStore } from '@/features/tasks/stores/useTasksStore';
 import { syncEngine } from '@/services';
 import {
@@ -71,6 +72,7 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
           useCalendarStore.getState().refreshEvents(),
           useHabitsStore.getState().refreshHabits(),
           useFocusStore.getState().refreshSessions(),
+          useSkillStore.getState().loadSkills(true),
         ]);
       },
     });

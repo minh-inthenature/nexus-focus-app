@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
   CheckSquare,
+  GraduationCap,
   Loader2,
   Plus,
+  X,
 } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { EmptyState } from '@/components/common/EmptyState';
@@ -12,6 +14,7 @@ import { LoadingState } from '@/components/common/LoadingState';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Button } from '@/components/ui/button';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
+import { useSkillStore } from '@/features/skills/useSkillStore';
 import { useKeyboardShortcut } from '@/hooks/useKeyboardShortcut';
 import type { TaskStatus } from '@/services';
 import { TaskBoardView } from './components/TaskBoardView';
@@ -91,11 +94,28 @@ export function TasksPage() {
 
   const notes = useNotesStore((state) => state.notes);
   const initializeNotes = useNotesStore((state) => state.initialize);
+  const loadSkills = useSkillStore((state) => state.loadSkills);
+
+  const [topicSyncPrompt, setTopicSyncPrompt] = useState<{
+    topicId: string;
+    topicTitle: string;
+    skillName: string;
+  } | null>(null);
+  const topicPromptTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     void initialize();
     void initializeNotes();
-  }, [initialize, initializeNotes]);
+    void loadSkills();
+  }, [initialize, initializeNotes, loadSkills]);
+
+  useEffect(() => {
+    return () => {
+      if (topicPromptTimerRef.current !== null) {
+        window.clearTimeout(topicPromptTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const presetParam = searchParams.get('preset');
@@ -178,9 +198,32 @@ export function TasksPage() {
 
   const handleToggleComplete = useCallback(
     async (id: string) => {
+      const target = tasks.find((t) => t.id === id);
       await toggleCompleted(id);
+
+      if (target && target.status !== 'done' && target.topic_id) {
+        const { topics, skills } = useSkillStore.getState();
+        const linkedTopic = topics.find(
+          (tp) => tp.id === target.topic_id && !tp.deleted_at,
+        );
+        if (linkedTopic && !linkedTopic.is_completed) {
+          const parentSkill = skills.find((s) => s.id === linkedTopic.skill_id);
+          setTopicSyncPrompt({
+            topicId: linkedTopic.id,
+            topicTitle: linkedTopic.title,
+            skillName: parentSkill?.name ?? 'Skill',
+          });
+          if (topicPromptTimerRef.current !== null) {
+            window.clearTimeout(topicPromptTimerRef.current);
+          }
+          topicPromptTimerRef.current = window.setTimeout(() => {
+            topicPromptTimerRef.current = null;
+            setTopicSyncPrompt(null);
+          }, 7000);
+        }
+      }
     },
-    [toggleCompleted],
+    [tasks, toggleCompleted],
   );
 
   const handleToggleStarred = useCallback(
@@ -441,6 +484,8 @@ export function TasksPage() {
               isStarred: payload.isStarred,
               tags: payload.tags,
               linkedNoteIds: payload.linkedNoteIds,
+              skill_id: payload.skill_id,
+              topic_id: payload.topic_id,
             });
           } else {
             await createTask({
@@ -460,12 +505,57 @@ export function TasksPage() {
               isStarred: payload.isStarred,
               tags: payload.tags,
               linkedNoteIds: payload.linkedNoteIds,
+              ...(payload.skill_id ? { skill_id: payload.skill_id } : {}),
+              ...(payload.topic_id ? { topic_id: payload.topic_id } : {}),
             });
           }
         }}
         onDelete={deleteTask}
         onClose={closeEditor}
       />
+
+      {topicSyncPrompt ? (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="skill-topic-sync-toast"
+          className="fixed right-5 bottom-5 z-50 flex items-center gap-3 rounded-xl border border-[#1E2623] bg-[#0D1210] px-3.5 py-2.5 text-xs text-[#E4E8E6] shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
+        >
+          <GraduationCap
+            className="h-4 w-4 shrink-0 text-[#6E9E88]"
+            aria-hidden="true"
+          />
+          <div className="min-w-0">
+            <p className="font-medium text-[#E4E8E6]">
+              Complete topic &ldquo;{topicSyncPrompt.topicTitle}&rdquo;?
+            </p>
+            <p className="text-[11px] text-[#7E8B85]">
+              {topicSyncPrompt.skillName}
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              const id = topicSyncPrompt.topicId;
+              setTopicSyncPrompt(null);
+              void useSkillStore.getState().toggleTopic(id);
+            }}
+            className="h-7 border-[#6E9E88]/40 bg-[#6E9E88]/15 px-2.5 text-[11px] text-[#8AB8A3] hover:bg-[#6E9E88]/25"
+          >
+            Mark Topic Done
+          </Button>
+          <button
+            type="button"
+            onClick={() => setTopicSyncPrompt(null)}
+            aria-label="Dismiss topic completion prompt"
+            className="rounded p-1 text-[#7E8B85] hover:bg-white/[0.06] hover:text-[#E4E8E6] cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

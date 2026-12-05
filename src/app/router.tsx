@@ -42,6 +42,16 @@ const HabitsPage = lazy(() =>
     default: m.HabitsPage,
   })),
 );
+const SkillsOverviewPage = lazy(() =>
+  import('@/features/skills/SkillsOverviewPage').then((m) => ({
+    default: m.SkillsOverviewPage,
+  })),
+);
+const SkillDetailPage = lazy(() =>
+  import('@/features/skills/SkillDetailPage').then((m) => ({
+    default: m.SkillDetailPage,
+  })),
+);
 const FocusPage = lazy(() =>
   import('@/features/focus/FocusPage').then((m) => ({
     default: m.FocusPage,
@@ -157,6 +167,22 @@ export const router = createBrowserRouter([
             element: (
               <LazyRoute label="Loading Habits…">
                 <HabitsPage />
+              </LazyRoute>
+            ),
+          },
+          {
+            path: 'skills',
+            element: (
+              <LazyRoute label="Loading Skills…">
+                <SkillsOverviewPage />
+              </LazyRoute>
+            ),
+          },
+          {
+            path: 'skills/:skillId',
+            element: (
+              <LazyRoute label="Loading Skill…">
+                <SkillDetailPage />
               </LazyRoute>
             ),
           },

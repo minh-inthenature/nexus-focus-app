@@ -383,6 +383,41 @@ export async function deleteFolder(
 }
 
 /**
+ * Links or unlinks a Vault folder to a Skill (`skill_id`), writing atomically
+ * with a `'folder'` update entry in `sync_changes`.
+ */
+export async function setFolderSkill(
+  folderId: string,
+  skillId: string | null,
+): Promise<FolderRecord> {
+  const updated = await db.transaction(
+    'rw',
+    [db.folders, db.sync_changes],
+    async () => {
+      const existing = await db.folders.get(folderId);
+      if (!existing || existing.deletedAt) {
+        throw new Error('Folder not found.');
+      }
+
+      const nextRev = (existing.revision ?? 1) + 1;
+      const now = new Date().toISOString();
+      const next: FolderRecord = {
+        ...existing,
+        skill_id: skillId || null,
+        revision: nextRev,
+        updatedAt: now,
+      };
+      await db.folders.put(next);
+      await enqueueSyncChangeInTx('folder', next.id, 'update', nextRev);
+      return next;
+    },
+  );
+
+  notifySyncQueueMutated();
+  return updated;
+}
+
+/**
  * Applies a remote folder upsert into IndexedDB without creating an outbound
  * sync change (preventing echo loops).
  */

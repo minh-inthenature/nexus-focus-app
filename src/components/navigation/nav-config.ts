@@ -2,6 +2,7 @@ import {
   Calendar,
   CheckSquare,
   FileText,
+  GraduationCap,
   Home,
   Repeat,
   Settings,
@@ -39,6 +40,12 @@ export const PRIMARY_NAV_ITEMS: readonly NavItemConfig[] = [
     label: 'Habits',
     to: '/habits',
     icon: Repeat,
+  },
+  {
+    id: 'skills',
+    label: 'Skills',
+    to: '/skills',
+    icon: GraduationCap,
   },
   {
     id: 'focus',

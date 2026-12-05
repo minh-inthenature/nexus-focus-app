@@ -16,6 +16,7 @@ export function WorkspaceContainer({ children }: WorkspaceContainerProps) {
   const isFullBleed = pathname.startsWith('/notes');
   const isHome = pathname === '/';
   const isTasks = pathname.startsWith('/tasks');
+  const isSkills = pathname.startsWith('/skills');
   const isCalendar = pathname.startsWith('/calendar');
   const setMobileSidebarOpen = useAppStore(
     (state) => state.setMobileSidebarOpen,
@@ -59,7 +60,7 @@ export function WorkspaceContainer({ children }: WorkspaceContainerProps) {
             className={
               isCalendar
                 ? 'mx-auto w-full max-w-6xl px-6 py-8 md:px-10 md:py-10'
-                : isTasks || isHome
+                : isTasks || isHome || isSkills
                   ? 'mx-auto w-full max-w-5xl px-6 py-8 md:px-10 md:py-10'
                   : 'mx-auto w-full max-w-4xl px-6 py-8 md:px-10 md:py-10'
             }

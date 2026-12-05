@@ -6,6 +6,7 @@ import {
   CheckSquare,
   FilePlus2,
   FileText,
+  GraduationCap,
   Home,
   Monitor,
   Moon,
@@ -29,6 +30,7 @@ import {
   highlightMatchSegments,
   searchWorkspace,
 } from '@/features/search/utils/globalSearch';
+import { useSkillStore } from '@/features/skills/useSkillStore';
 import { useTasksStore } from '@/features/tasks/stores/useTasksStore';
 import { useTheme } from '@/hooks/useTheme';
 import { useAppStore } from '@/stores/useAppStore';
@@ -41,6 +43,7 @@ interface PaletteOption {
   readonly group:
     | 'Notes'
     | 'Tasks'
+    | 'Skills'
     | 'Calendar'
     | 'Navigation'
     | 'Workspace'
@@ -100,6 +103,10 @@ export function CommandPalette() {
   const events = useCalendarStore((state) => state.events);
   const initializeEvents = useCalendarStore((state) => state.initialize);
 
+  const skills = useSkillStore((state) => state.skills);
+  const skillTopics = useSkillStore((state) => state.topics);
+  const loadSkills = useSkillStore((state) => state.loadSkills);
+
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -112,8 +119,9 @@ export function CommandPalette() {
       void initializeNotes();
       void initializeTasks();
       void initializeEvents();
+      void loadSkills();
     }
-  }, [open, initializeNotes, initializeTasks, initializeEvents]);
+  }, [open, initializeNotes, initializeTasks, initializeEvents, loadSkills]);
 
   useEffect(() => {
     if (!open) return;
@@ -202,6 +210,14 @@ export function CommandPalette() {
         keywords: 'tasks todo checklist',
         icon: CheckSquare,
         run: () => navigate('/tasks'),
+      },
+      {
+        id: 'nav-skills',
+        label: 'Go to Skills',
+        group: 'Navigation',
+        keywords: 'skills learning syllabus topics progress',
+        icon: GraduationCap,
+        run: () => navigate('/skills'),
       },
       {
         id: 'nav-settings',
@@ -304,6 +320,48 @@ export function CommandPalette() {
       run: () => navigate(hit.to),
     }));
 
+    const skillById = new Map(skills.map((s) => [s.id, s]));
+    const skillMatchOptions: PaletteOption[] = [
+      ...skills
+        .filter(
+          (skill) =>
+            !skill.deleted_at &&
+            (skill.name.toLowerCase().includes(normalized) ||
+              (skill.description?.toLowerCase().includes(normalized) ?? false)),
+        )
+        .slice(0, 4)
+        .map((skill) => ({
+          id: `skill-${skill.id}`,
+          label: skill.name,
+          subtitle: skill.description || 'Skill syllabus',
+          group: 'Skills' as const,
+          icon: GraduationCap,
+          run: () => navigate(`/skills/${skill.id}`),
+        })),
+      ...skillTopics
+        .filter((topic) => {
+          if (topic.deleted_at) return false;
+          const parentName = skillById.get(topic.skill_id)?.name.toLowerCase() ?? '';
+          return (
+            topic.title.toLowerCase().includes(normalized) ||
+            topic.section_name.toLowerCase().includes(normalized) ||
+            parentName.includes(normalized)
+          );
+        })
+        .slice(0, 6)
+        .map((topic) => {
+          const parentSkill = skillById.get(topic.skill_id);
+          return {
+            id: `topic-${topic.id}`,
+            label: topic.title,
+            subtitle: `${parentSkill?.name ?? 'Skill'} · ${topic.section_name}`,
+            group: 'Skills' as const,
+            icon: GraduationCap,
+            run: () => navigate(`/skills/${topic.skill_id}`),
+          };
+        }),
+    ].slice(0, 6);
+
     const matchedCommands = baseCommands.filter(
       (cmd) =>
         cmd.label.toLowerCase().includes(normalized) ||
@@ -318,6 +376,12 @@ export function CommandPalette() {
     }
     if (taskOptions.length > 0) {
       sections.push({ heading: `Tasks (${taskOptions.length})`, items: taskOptions });
+    }
+    if (skillMatchOptions.length > 0) {
+      sections.push({
+        heading: `Skills (${skillMatchOptions.length})`,
+        items: skillMatchOptions,
+      });
     }
     if (eventOptions.length > 0) {
       sections.push({
@@ -340,6 +404,8 @@ export function CommandPalette() {
     noteTagsMap,
     tasks,
     events,
+    skills,
+    skillTopics,
     navigate,
   ]);
 

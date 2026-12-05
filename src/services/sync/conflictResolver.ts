@@ -122,6 +122,8 @@ export function mapRemoteTaskToLocal(
     ...(remote.isBacklog !== undefined ? { isBacklog: remote.isBacklog } : {}),
     ...(remote.isStarred !== undefined ? { isStarred: remote.isStarred } : {}),
     linkedNoteIds: [...remote.linkedNoteIds],
+    ...(remote.skillId !== undefined ? { skill_id: remote.skillId } : {}),
+    ...(remote.topicId !== undefined ? { topic_id: remote.topicId } : {}),
     createdAt: remote.createdAt,
     updatedAt: remote.updatedAt,
     ...(remote.completedAt ? { completedAt: remote.completedAt } : {}),
@@ -167,6 +169,8 @@ export async function upsertTaskRowToSupabase(
     is_starred: Boolean(task.isStarred),
     duration_minutes: task.durationMinutes ?? null,
     due_time: task.dueTime ?? null,
+    skill_id: task.skill_id ?? null,
+    topic_id: task.topic_id ?? null,
   };
 
   const { data, error } = await client
@@ -179,7 +183,7 @@ export async function upsertTaskRowToSupabase(
     const missingOptionalColumn =
       error.code === '42703' ||
       error.code === 'PGRST204' ||
-      /group_name|is_backlog|is_starred|duration_minutes|due_time/i.test(
+      /group_name|is_backlog|is_starred|duration_minutes|due_time|skill_id|topic_id/i.test(
         error.message,
       );
     if (missingOptionalColumn) {

@@ -4,6 +4,7 @@ import {
   CalendarDays,
   CheckSquare,
   FileText,
+  GraduationCap,
   Plus,
   RefreshCw,
   Repeat,
@@ -19,6 +20,8 @@ import { FloatingFocusMiniBar } from '@/features/focus/components/FloatingFocusM
 import { FocusPage } from '@/features/focus/FocusPage';
 import { useFocusStore } from '@/features/focus/stores/useFocusStore';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
+import { MobileSkillDetailView } from '@/features/skills/mobile/MobileSkillDetailView';
+import { MobileSkillsView } from '@/features/skills/mobile/MobileSkillsView';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useSyncStore } from '@/stores/useSyncStore';
 import { cn } from '@/utils/cn';
@@ -29,12 +32,13 @@ import { MobileQuickCaptureSheet } from './MobileQuickCaptureSheet';
 import { MobileTasksView } from './MobileTasksView';
 import { MobileTodayView } from './MobileTodayView';
 
-type MobileTab = 'today' | 'notes' | 'tasks' | 'habits';
+type MobileTab = 'today' | 'notes' | 'tasks' | 'habits' | 'skills';
 
 function resolveTabFromPath(pathname: string): MobileTab {
   if (pathname.startsWith('/notes')) return 'notes';
   if (pathname.startsWith('/tasks')) return 'tasks';
   if (pathname.startsWith('/habits')) return 'habits';
+  if (pathname.startsWith('/skills')) return 'skills';
   return 'today';
 }
 
@@ -57,9 +61,14 @@ export function MobileAppShell() {
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [createHabitOpen, setCreateHabitOpen] = useState(false);
+  const [createSkillOpen, setCreateSkillOpen] = useState(false);
 
   const isSettingsRoute = pathname.startsWith('/settings');
   const isFocusRoute = pathname.startsWith('/focus');
+  const skillDetailMatch = pathname.match(/^\/skills\/([^/]+)/);
+  const activeSkillId = skillDetailMatch?.[1]
+    ? decodeURIComponent(skillDetailMatch[1])
+    : null;
   const focusActive = useFocusStore(
     (s) => s.status === 'running' || s.status === 'paused',
   );
@@ -96,14 +105,16 @@ export function MobileAppShell() {
       {/* Safe-Area Mobile Top Header */}
       <header className="shrink-0 border-b border-[#1E2623] bg-[#0A0E0C] pt-[env(safe-area-inset-top)]">
         <div className="flex h-14 items-center justify-between px-4">
-          {isSettingsRoute || isFocusRoute ? (
+          {isSettingsRoute || isFocusRoute || activeSkillId ? (
             <button
               type="button"
-              onClick={() => navigate(-1)}
+              onClick={() =>
+                activeSkillId ? navigate('/skills') : navigate(-1)
+              }
               className="flex items-center gap-1.5 text-sm font-medium text-[#8AB8A3]"
             >
               <ArrowLeft className="h-4 w-4" />
-              <span>Back</span>
+              <span>{activeSkillId ? 'Skills' : 'Back'}</span>
             </button>
           ) : (
             <span className="font-['Plus_Jakarta_Sans',sans-serif] text-lg font-semibold tracking-[-0.035em] leading-none text-[#E4E8E6] lowercase">
@@ -183,6 +194,15 @@ export function MobileAppShell() {
             externalCreateOpen={createHabitOpen}
             onCloseExternalCreate={() => setCreateHabitOpen(false)}
           />
+        ) : activeTab === 'skills' ? (
+          activeSkillId ? (
+            <MobileSkillDetailView skillId={activeSkillId} />
+          ) : (
+            <MobileSkillsView
+              externalCreateOpen={createSkillOpen}
+              onCloseExternalCreate={() => setCreateSkillOpen(false)}
+            />
+          )
         ) : (
           <MobileTodayView />
         )}
@@ -191,17 +211,25 @@ export function MobileAppShell() {
       <FloatingFocusMiniBar variant="mobile" />
 
       {/* Floating Quick-Capture Button (+) */}
-      {!isSettingsRoute && !isFocusRoute && (
+      {!isSettingsRoute && !isFocusRoute && !activeSkillId && (
         <button
           type="button"
           onClick={() => {
             if (activeTab === 'habits') {
               setCreateHabitOpen(true);
+            } else if (activeTab === 'skills') {
+              setCreateSkillOpen(true);
             } else {
               setCaptureOpen(true);
             }
           }}
-          aria-label={activeTab === 'habits' ? 'New habit' : 'Quick capture'}
+          aria-label={
+            activeTab === 'habits'
+              ? 'New habit'
+              : activeTab === 'skills'
+                ? 'New skill'
+                : 'Quick capture'
+          }
           className="fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-30 flex h-12 w-12 items-center justify-center rounded-full bg-[#d97757] text-[#0A0E0C] shadow-lg active:scale-95 transition-transform"
         >
           <Plus className="h-6 w-6 stroke-[2.25]" />
@@ -213,20 +241,20 @@ export function MobileAppShell() {
         aria-label="Mobile navigation"
         className="fixed inset-x-0 bottom-0 z-20 border-t border-[#1E2623] bg-[#0A0E0C]/92 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="grid grid-cols-4 h-14">
+        <div className="grid grid-cols-5 h-14">
           <button
             type="button"
             onClick={() => navigate('/')}
             aria-current={!isSettingsRoute && activeTab === 'today' ? 'page' : undefined}
             className={cn(
-              'flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors',
+              'flex min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium transition-colors',
               !isSettingsRoute && activeTab === 'today'
                 ? 'text-[#d97757]'
                 : 'text-[#7E8B85]',
             )}
           >
-            <CalendarDays className="h-5 w-5" />
-            <span>Today</span>
+            <CalendarDays className="h-[18px] w-[18px] shrink-0" />
+            <span className="truncate">Today</span>
           </button>
 
           <button
@@ -234,14 +262,14 @@ export function MobileAppShell() {
             onClick={() => navigate('/notes')}
             aria-current={!isSettingsRoute && activeTab === 'notes' ? 'page' : undefined}
             className={cn(
-              'flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors',
+              'flex min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium transition-colors',
               !isSettingsRoute && activeTab === 'notes'
                 ? 'text-[#8AB8A3]'
                 : 'text-[#7E8B85]',
             )}
           >
-            <FileText className="h-5 w-5" />
-            <span>Notes</span>
+            <FileText className="h-[18px] w-[18px] shrink-0" />
+            <span className="truncate">Notes</span>
           </button>
 
           <button
@@ -249,14 +277,14 @@ export function MobileAppShell() {
             onClick={() => navigate('/tasks')}
             aria-current={!isSettingsRoute && activeTab === 'tasks' ? 'page' : undefined}
             className={cn(
-              'flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors',
+              'flex min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium transition-colors',
               !isSettingsRoute && activeTab === 'tasks'
                 ? 'text-[#d97757]'
                 : 'text-[#7E8B85]',
             )}
           >
-            <CheckSquare className="h-5 w-5" />
-            <span>Tasks</span>
+            <CheckSquare className="h-[18px] w-[18px] shrink-0" />
+            <span className="truncate">Tasks</span>
           </button>
 
           <button
@@ -264,14 +292,29 @@ export function MobileAppShell() {
             onClick={() => navigate('/habits')}
             aria-current={!isSettingsRoute && activeTab === 'habits' ? 'page' : undefined}
             className={cn(
-              'flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors',
+              'flex min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium transition-colors',
               !isSettingsRoute && activeTab === 'habits'
                 ? 'text-[#8AB8A3]'
                 : 'text-[#7E8B85]',
             )}
           >
-            <Repeat className="h-5 w-5" />
-            <span>Habits</span>
+            <Repeat className="h-[18px] w-[18px] shrink-0" />
+            <span className="truncate">Habits</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate('/skills')}
+            aria-current={!isSettingsRoute && activeTab === 'skills' ? 'page' : undefined}
+            className={cn(
+              'flex min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium transition-colors',
+              !isSettingsRoute && activeTab === 'skills'
+                ? 'text-[#8AB8A3]'
+                : 'text-[#7E8B85]',
+            )}
+          >
+            <GraduationCap className="h-[18px] w-[18px] shrink-0" />
+            <span className="truncate">Skills</span>
           </button>
         </div>
       </nav>

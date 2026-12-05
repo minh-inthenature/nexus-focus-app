@@ -1,7 +1,17 @@
-import { memo, useState, type DragEvent, type KeyboardEvent } from 'react';
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+} from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlignLeft,
   Calendar,
+  Check,
   ChevronDown,
   ChevronRight,
   FileCode2,
@@ -10,6 +20,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  GraduationCap,
   MoreHorizontal,
   Pencil,
   Shapes,
@@ -20,6 +31,8 @@ import {
   NoteContextMenu,
   type NoteContextMenuState,
 } from '@/features/notes/components/NoteContextMenu';
+import { getSkillColorMeta } from '@/features/skills/skillVisuals';
+import { useSkillStore } from '@/features/skills/useSkillStore';
 import { isCanvasNote } from '@/features/notes/utils/canvasNote';
 import {
   getCodeLanguageMeta,
@@ -102,9 +115,66 @@ export const FolderTree = memo(function FolderTree({
   const [contextMenu, setContextMenu] = useState<NoteContextMenuState | null>(
     null,
   );
+  const [folderLinkMenu, setFolderLinkMenu] = useState<{
+    folder: FolderRecord;
+    x: number;
+    y: number;
+  } | null>(null);
+  const folderLinkMenuRef = useRef<HTMLDivElement | null>(null);
+  const [folderLinkCoords, setFolderLinkCoords] = useState<{
+    left: number;
+    top: number;
+  }>({ left: 0, top: 0 });
   const [dragOverFolderId, setDragOverFolderId] = useState<string | 'root' | null>(
     null,
   );
+
+  const skills = useSkillStore((s) => s.skills);
+  const loadSkills = useSkillStore((s) => s.loadSkills);
+  const linkFolderToSkill = useSkillStore((s) => s.linkFolderToSkill);
+
+  useEffect(() => {
+    void loadSkills();
+  }, [loadSkills]);
+
+  useEffect(() => {
+    if (!folderLinkMenu) return;
+    setFolderLinkCoords({ left: folderLinkMenu.x, top: folderLinkMenu.y });
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        folderLinkMenuRef.current &&
+        !folderLinkMenuRef.current.contains(event.target as Node)
+      ) {
+        setFolderLinkMenu(null);
+      }
+    };
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setFolderLinkMenu(null);
+      }
+    };
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [folderLinkMenu]);
+
+  useLayoutEffect(() => {
+    if (!folderLinkMenu || !folderLinkMenuRef.current) return;
+    const rect = folderLinkMenuRef.current.getBoundingClientRect();
+    setFolderLinkCoords({
+      left: Math.min(
+        Math.max(8, folderLinkMenu.x),
+        Math.max(8, window.innerWidth - rect.width - 8),
+      ),
+      top: Math.min(
+        Math.max(8, folderLinkMenu.y),
+        Math.max(8, window.innerHeight - rect.height - 8),
+      ),
+    });
+  }, [folderLinkMenu]);
 
   const commitEditing = async () => {
     if (!editing) return;
@@ -345,6 +415,16 @@ export const FolderTree = memo(function FolderTree({
                   if (dragOverFolderId === folder.id) setDragOverFolderId(null);
                 }}
                 onDrop={(e) => void handleDropOnFolder(e, folder.id)}
+                onContextMenu={(e) => {
+                  if (isRenaming) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setFolderLinkMenu({
+                    folder,
+                    x: e.clientX,
+                    y: e.clientY,
+                  });
+                }}
                 style={{ paddingLeft: `${depth * 14 + 4}px` }}
                 className={cn(
                   'group flex h-7 items-center justify-between gap-1 rounded-md pr-1 text-[13px] text-sidebar-foreground/90 transition-colors hover:bg-accent/60',
@@ -395,9 +475,42 @@ export const FolderTree = memo(function FolderTree({
                         />
                       )}
                       <span className="truncate">{folder.name}</span>
+                      {folder.skill_id ? (() => {
+                        const linkedSkill = skills.find(
+                          (s) => s.id === folder.skill_id,
+                        );
+                        if (!linkedSkill) return null;
+                        const colorMeta = getSkillColorMeta(linkedSkill.color);
+                        return (
+                          <span
+                            title={`Linked to skill: ${linkedSkill.name}`}
+                            className={cn(
+                              'h-1.5 w-1.5 shrink-0 rounded-full',
+                              colorMeta.dotClass,
+                            )}
+                          />
+                        );
+                      })() : null}
                     </button>
 
                     <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          setFolderLinkMenu({
+                            folder,
+                            x: rect.left,
+                            y: rect.bottom + 4,
+                          });
+                        }}
+                        title="Link to Skill"
+                        aria-label={`Link ${folder.name} to Skill`}
+                        className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-background/60 hover:text-[#6E9E88] cursor-pointer"
+                      >
+                        <GraduationCap className="h-3 w-3" aria-hidden="true" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => onCreateNote(folder.id)}
@@ -533,6 +646,82 @@ export const FolderTree = memo(function FolderTree({
           }
         }}
       />
+
+      {folderLinkMenu
+        ? createPortal(
+            <div
+              ref={folderLinkMenuRef}
+              role="menu"
+              aria-label={`Link ${folderLinkMenu.folder.name} to Skill`}
+              data-testid="folder-skill-menu"
+              style={{
+                left: `${folderLinkCoords.left}px`,
+                top: `${folderLinkCoords.top}px`,
+              }}
+              onContextMenu={(e) => e.preventDefault()}
+              className="fixed z-[90] w-56 rounded-lg border border-[#1E2623] bg-[#0D1210] p-1.5 text-[13px] text-[#E4E8E6] shadow-[0_12px_32px_rgba(0,0,0,0.55)] select-none"
+            >
+              <div className="px-2 py-1 text-[11px] font-medium uppercase tracking-wider text-[#7E8B85]">
+                Link &ldquo;{folderLinkMenu.folder.name}&rdquo; to Skill
+              </div>
+              <div className="my-1 h-px bg-[#1E2623]" role="separator" />
+              <div className="max-h-56 space-y-0.5 overflow-y-auto">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const fId = folderLinkMenu.folder.id;
+                    setFolderLinkMenu(null);
+                    void linkFolderToSkill(fId, null);
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] text-[#E4E8E6] transition-colors hover:bg-white/[0.06] cursor-pointer"
+                >
+                  <span className="truncate text-[#8E9B95]">No Skill (Unlink)</span>
+                  {!folderLinkMenu.folder.skill_id ? (
+                    <Check className="h-3.5 w-3.5 shrink-0 text-[#6FA38C]" />
+                  ) : null}
+                </button>
+                {skills.length === 0 ? (
+                  <p className="px-2.5 py-1.5 text-xs text-[#7E8B85]">
+                    No skills created yet.
+                  </p>
+                ) : (
+                  skills.map((skill) => {
+                    const colorMeta = getSkillColorMeta(skill.color);
+                    const linked = folderLinkMenu.folder.skill_id === skill.id;
+                    return (
+                      <button
+                        key={skill.id}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          const fId = folderLinkMenu.folder.id;
+                          setFolderLinkMenu(null);
+                          void linkFolderToSkill(fId, skill.id);
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] text-[#E4E8E6] transition-colors hover:bg-white/[0.06] cursor-pointer"
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span
+                            className={cn(
+                              'h-2 w-2 shrink-0 rounded-full',
+                              colorMeta.dotClass,
+                            )}
+                          />
+                          <span className="truncate">{skill.name}</span>
+                        </span>
+                        {linked ? (
+                          <Check className="h-3.5 w-3.5 shrink-0 text-[#6FA38C]" />
+                        ) : null}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 });

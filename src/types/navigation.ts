@@ -6,6 +6,7 @@ export type NavRouteId =
   | 'calendar'
   | 'tasks'
   | 'habits'
+  | 'skills'
   | 'focus'
   | 'settings';
 

@@ -1,10 +1,11 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   CalendarClock,
   Clock,
   ExternalLink,
   FileText,
   FolderKanban,
+  GraduationCap,
   Inbox,
   Plus,
   Star,
@@ -19,6 +20,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useSkillStore } from '@/features/skills/useSkillStore';
 import {
   extendTaskDeadline,
   formatDurationLabel,
@@ -60,6 +62,8 @@ export interface TaskEditorDialogProps {
     isStarred: boolean;
     tags: string[];
     linkedNoteIds: string[];
+    skill_id: string | null;
+    topic_id: string | null;
   }) => Promise<void>;
   onDelete?: (taskId: string) => Promise<void>;
   onClose: () => void;
@@ -94,6 +98,8 @@ export function TaskEditorDialog({
   const [durationMins, setDurationMins] = useState('0');
   const [category, setCategory] = useState('');
   const [group, setGroup] = useState('');
+  const [skillId, setSkillId] = useState('');
+  const [topicId, setTopicId] = useState('');
   const [isBacklog, setIsBacklog] = useState(false);
   const [isStarred, setIsStarred] = useState(false);
   const [tags, setTags] = useState<string[]>([]);
@@ -104,8 +110,13 @@ export function TaskEditorDialog({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
+  const skills = useSkillStore((s) => s.skills);
+  const allSkillTopics = useSkillStore((s) => s.topics);
+  const loadSkills = useSkillStore((s) => s.loadSkills);
+
   useEffect(() => {
     if (!open) return;
+    void loadSkills();
     setValidationError(null);
     setConfirmDelete(false);
     setTagDraft('');
@@ -124,6 +135,8 @@ export function TaskEditorDialog({
       setDurationMins(String(mins % 60));
       setCategory(task.category ?? '');
       setGroup(task.group ?? '');
+      setSkillId(task.skill_id ?? '');
+      setTopicId(task.topic_id ?? '');
       setIsBacklog(
         task.status !== 'done' &&
           (Boolean(task.isBacklog) || (!task.dueDate && task.isBacklog !== false)),
@@ -143,12 +156,24 @@ export function TaskEditorDialog({
       setDurationMins('0');
       setCategory('');
       setGroup(prefillGroup ?? '');
+      setSkillId('');
+      setTopicId('');
       setIsBacklog(prefillBacklog || !prefillDueDate);
       setIsStarred(false);
       setTags([]);
       setLinkedNoteIds([...prefillLinkedNoteIds]);
     }
-  }, [open, task, prefillLinkedNoteIds, prefillDueDate, prefillGroup, prefillBacklog]);
+  }, [open, task, prefillLinkedNoteIds, prefillDueDate, prefillGroup, prefillBacklog, loadSkills]);
+
+  const topicsForSelectedSkill = useMemo(
+    () =>
+      skillId
+        ? allSkillTopics
+            .filter((t) => t.skill_id === skillId && !t.deleted_at)
+            .sort((a, b) => a.order_index - b.order_index)
+        : [],
+    [allSkillTopics, skillId],
+  );
 
   const todayStr = getTodayDateString();
   const tomorrowStr = getOffsetDateString(1);
@@ -254,6 +279,8 @@ export function TaskEditorDialog({
         isStarred,
         tags: finalTags,
         linkedNoteIds,
+        skill_id: skillId || null,
+        topic_id: skillId ? topicId || null : null,
       });
       onClose();
     } catch (err) {
@@ -671,6 +698,66 @@ export function TaskEditorDialog({
                 })}
               </div>
             ) : null}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label
+                htmlFor="task-skill-select"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
+              >
+                <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Skill (optional)</span>
+              </label>
+              <select
+                id="task-skill-select"
+                aria-label="Link task to skill"
+                value={skillId}
+                onChange={(e) => {
+                  const nextSkillId = e.target.value;
+                  setSkillId(nextSkillId);
+                  setTopicId('');
+                }}
+                className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+              >
+                <option value="">None</option>
+                {skills.map((sk) => (
+                  <option key={sk.id} value={sk.id}>
+                    {sk.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="task-topic-select"
+                className="text-xs font-medium text-muted-foreground"
+              >
+                Syllabus topic
+              </label>
+              <select
+                id="task-topic-select"
+                aria-label="Link task to syllabus topic"
+                disabled={!skillId || topicsForSelectedSkill.length === 0}
+                value={skillId ? topicId : ''}
+                onChange={(e) => setTopicId(e.target.value)}
+                className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring disabled:opacity-50"
+              >
+                <option value="">
+                  {!skillId
+                    ? 'Select a skill first'
+                    : topicsForSelectedSkill.length === 0
+                      ? 'No topics in skill'
+                      : 'None'}
+                </option>
+                {topicsForSelectedSkill.map((tp) => (
+                  <option key={tp.id} value={tp.id}>
+                    {tp.section_name} · {tp.title}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">

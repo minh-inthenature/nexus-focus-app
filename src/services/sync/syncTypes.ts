@@ -15,7 +15,9 @@ export type SyncEntityType =
   | 'calendar_event'
   | 'habit'
   | 'habit_log'
-  | 'focus_session';
+  | 'focus_session'
+  | 'skills'
+  | 'skill_topics';
 export type SyncOperation = 'create' | 'update' | 'delete';
 export type SyncChangeStatus = 'pending' | 'syncing' | 'synced' | 'failed';
 
@@ -48,6 +50,8 @@ export interface RemoteTaskMetadata {
   readonly isBacklog?: boolean;
   readonly isStarred?: boolean;
   readonly linkedNoteIds: readonly EntityId[];
+  readonly skillId?: EntityId | null;
+  readonly topicId?: EntityId | null;
   readonly revision: number;
   readonly createdAt: ISODateString;
   readonly updatedAt: ISODateString;
@@ -134,6 +138,7 @@ export interface RemoteFolderMetadata {
   readonly localFolderId: EntityId;
   readonly name: string;
   readonly parentFolderId: EntityId | null;
+  readonly skillId?: EntityId | null;
   readonly revision: number;
   readonly deletedAt: ISODateString | null;
   readonly createdAt: ISODateString;
