@@ -1,11 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, IndentIncrease, List, SquareCheck } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  IndentIncrease,
+  List,
+  Redo2,
+  SquareCheck,
+  Undo2,
+} from 'lucide-react';
+import { useNoteHistory } from '@/features/notes/hooks/useNoteHistory';
 import {
   applyPlainTextTab,
   countTextMetrics,
   togglePlainTextLinePrefix,
   type TextEditResult,
 } from '@/features/notes/utils/textNote';
+import { cn } from '@/utils/cn';
 import {
   EditorContextMenu,
   type EditorContextMenuState,
@@ -34,10 +44,24 @@ export function TextNoteEditor({
   const selectionSnapshotRef = useRef<{ start: number; end: number } | null>(
     null,
   );
+  const pendingPasteRef = useRef(false);
+  const lastEmittedRef = useRef(value);
   const [copied, setCopied] = useState(false);
   const [contextMenu, setContextMenu] = useState<EditorContextMenuState | null>(
     null,
   );
+
+  const {
+    canUndo,
+    canRedo,
+    recordChange,
+    undo,
+    redo,
+    syncExternal,
+  } = useNoteHistory({
+    noteId,
+    initialContent: value,
+  });
 
   const metrics = useMemo(() => countTextMetrics(value), [value]);
 
@@ -46,9 +70,18 @@ export function TextNoteEditor({
       window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
     }
+    pendingPasteRef.current = false;
+    lastEmittedRef.current = value;
     setCopied(false);
     setContextMenu(null);
-  }, [noteId]);
+  }, [noteId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (value !== lastEmittedRef.current) {
+      lastEmittedRef.current = value;
+      syncExternal(value);
+    }
+  }, [value, syncExternal]);
 
   useEffect(() => {
     return () => {
@@ -76,20 +109,86 @@ export function TextNoteEditor({
     return selectionSnapshotRef.current ?? { start: value.length, end: value.length };
   };
 
+  const restoreTextareaSnapshot = (snap: {
+    content: string;
+    selectionStart: number;
+    selectionEnd: number;
+  }) => {
+    lastEmittedRef.current = snap.content;
+    onChange(snap.content);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      const len = snap.content.length;
+      const start = Math.max(0, Math.min(snap.selectionStart, len));
+      const end = Math.max(0, Math.min(snap.selectionEnd, len));
+      el.setSelectionRange(start, end);
+      selectionSnapshotRef.current = { start, end };
+    });
+  };
+
+  const handleUndo = () => {
+    const snap = undo();
+    if (snap) restoreTextareaSnapshot(snap);
+  };
+
+  const handleRedo = () => {
+    const snap = redo();
+    if (snap) restoreTextareaSnapshot(snap);
+  };
+
   const applyEditResult = (result: TextEditResult) => {
+    const prevSelection = getSelectionRange();
+    recordChange(
+      {
+        content: result.value,
+        selectionStart: result.selectionStart,
+        selectionEnd: result.selectionEnd,
+      },
+      { immediate: true, prevSelection },
+    );
+    lastEmittedRef.current = result.value;
     onChange(result.value);
     window.requestAnimationFrame(() => {
       const el = textareaRef.current;
       if (!el) return;
       el.focus();
       el.setSelectionRange(result.selectionStart, result.selectionEnd);
+      selectionSnapshotRef.current = {
+        start: result.selectionStart,
+        end: result.selectionEnd,
+      };
     });
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const el = e.currentTarget;
+    selectionSnapshotRef.current = {
+      start: el.selectionStart ?? 0,
+      end: el.selectionEnd ?? 0,
+    };
+
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const lower = e.key.toLowerCase();
+      if (lower === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
+        return;
+      }
+      if (lower === 'y' && !e.shiftKey) {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+    }
+
     if (e.key !== 'Tab') return;
     e.preventDefault();
-    const el = e.currentTarget;
     const result = applyPlainTextTab(
       value,
       el.selectionStart ?? 0,
@@ -181,8 +280,43 @@ export function TextNoteEditor({
   return (
     <div className="flex flex-col" data-testid="text-note-editor-container">
       {/* Minimal non-Markdown helper bar */}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5 [.forest_&]:border-[#1E2623]">
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={!canUndo}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={handleUndo}
+            title="Undo (Ctrl+Z)"
+            aria-label="Undo (Ctrl+Z)"
+            data-testid="text-editor-undo-btn"
+            className={cn(
+              'flex h-7 w-7 shrink-0 items-center justify-center rounded transition-colors duration-100 hover:bg-accent hover:text-accent-foreground cursor-pointer',
+              canUndo
+                ? 'text-foreground [.forest_&]:text-[#E4E8E6]'
+                : 'text-muted-foreground opacity-35 pointer-events-none',
+            )}
+          >
+            <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            disabled={!canRedo}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={handleRedo}
+            title="Redo (Ctrl+Y)"
+            aria-label="Redo (Ctrl+Y)"
+            data-testid="text-editor-redo-btn"
+            className={cn(
+              'flex h-7 w-7 shrink-0 items-center justify-center rounded transition-colors duration-100 hover:bg-accent hover:text-accent-foreground cursor-pointer',
+              canRedo
+                ? 'text-foreground [.forest_&]:text-[#E4E8E6]'
+                : 'text-muted-foreground opacity-35 pointer-events-none',
+            )}
+          >
+            <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+          <div className="mx-1 h-4 w-px shrink-0 bg-border [.forest_&]:bg-[#1E2623]" />
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
@@ -253,7 +387,43 @@ export function TextNoteEditor({
         <textarea
           ref={textareaRef}
           value={value}
-          onChange={(e) => onChange(e.target.value)}
+          onPaste={() => {
+            pendingPasteRef.current = true;
+          }}
+          onSelect={(e) => {
+            selectionSnapshotRef.current = {
+              start: e.currentTarget.selectionStart ?? 0,
+              end: e.currentTarget.selectionEnd ?? 0,
+            };
+          }}
+          onMouseUp={(e) => {
+            selectionSnapshotRef.current = {
+              start: e.currentTarget.selectionStart ?? 0,
+              end: e.currentTarget.selectionEnd ?? 0,
+            };
+          }}
+          onChange={(e) => {
+            const el = e.currentTarget;
+            const nextValue = el.value;
+            const nextStart = el.selectionStart ?? nextValue.length;
+            const nextEnd = el.selectionEnd ?? nextValue.length;
+            const wasPaste = pendingPasteRef.current;
+            pendingPasteRef.current = false;
+            recordChange(
+              {
+                content: nextValue,
+                selectionStart: nextStart,
+                selectionEnd: nextEnd,
+              },
+              {
+                immediate: wasPaste,
+                prevSelection: selectionSnapshotRef.current ?? undefined,
+              },
+            );
+            selectionSnapshotRef.current = { start: nextStart, end: nextEnd };
+            lastEmittedRef.current = nextValue;
+            onChange(nextValue);
+          }}
           onKeyDown={handleKeyDown}
           onContextMenu={(e) => {
             e.preventDefault();

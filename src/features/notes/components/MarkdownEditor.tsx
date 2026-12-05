@@ -13,8 +13,6 @@ import {
 } from '@codemirror/autocomplete';
 import {
   defaultKeymap,
-  history,
-  historyKeymap,
   indentWithTab,
 } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
@@ -42,6 +40,7 @@ import {
   placeholder as cmPlaceholder,
 } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
+import { useNoteHistory } from '@/features/notes/hooks/useNoteHistory';
 import {
   createInlineDiagramMarkdown,
   findExcalidrawBlocks,
@@ -82,10 +81,13 @@ export interface MarkdownEditorHandle {
   applyFormat: (action: FormatAction) => void;
   insertText: (text: string) => void;
   replaceRange: (from: number, to: number, text: string) => void;
+  undo: () => void;
+  redo: () => void;
   focus: () => void;
 }
 
 const programmaticSync = Annotation.define<boolean>();
+const immediateHistory = Annotation.define<boolean>();
 
 export interface DiagramEditRequest {
   readonly from: number;
@@ -102,6 +104,7 @@ export interface MarkdownEditorProps {
   onTogglePreview: () => void;
   onEditDiagram?: (request: DiagramEditRequest) => void;
   onCreateTaskFromSelection?: (selectedText: string) => Promise<void> | void;
+  onHistoryChange?: (state: { canUndo: boolean; canRedo: boolean }) => void;
 }
 
 function buildEditorTheme(theme: ResolvedTheme) {
@@ -473,6 +476,7 @@ function wrapSelection(
       anchor: edit.selectionStart,
       head: edit.selectionEnd,
     },
+    annotations: immediateHistory.of(true),
   });
   view.focus();
   return true;
@@ -523,6 +527,7 @@ function applyFormatToView(view: EditorView, action: FormatAction): void {
       view.dispatch({
         changes: { from, to, insert: tableSnippet },
         selection: { anchor: from + tableSnippet.length },
+        annotations: immediateHistory.of(true),
       });
       view.focus();
       break;
@@ -542,6 +547,7 @@ function applyFormatToView(view: EditorView, action: FormatAction): void {
       view.dispatch({
         changes: { from, to, insert: snippet },
         selection: { anchor: from + snippet.length },
+        annotations: immediateHistory.of(true),
       });
       view.focus();
       break;
@@ -560,7 +566,7 @@ function prefixSelectedLines(view: EditorView, prefix: string): boolean {
     changes.push({ from: line.from, to: line.from, insert: prefix });
   }
 
-  view.dispatch({ changes });
+  view.dispatch({ changes, annotations: immediateHistory.of(true) });
   view.focus();
   return true;
 }
@@ -582,6 +588,7 @@ export const MarkdownEditor = forwardRef<
     onTogglePreview,
     onEditDiagram,
     onCreateTaskFromSelection,
+    onHistoryChange,
   },
   ref,
 ) {
@@ -598,6 +605,7 @@ export const MarkdownEditor = forwardRef<
   const onChangeRef = useRef(onChange);
   const onTogglePreviewRef = useRef(onTogglePreview);
   const onEditDiagramRef = useRef(onEditDiagram);
+  const onHistoryChangeRef = useRef(onHistoryChange);
   const notesRef = useRef(notes);
   const foldersRef = useRef(folders);
   const lastEmittedRef = useRef(value);
@@ -606,8 +614,60 @@ export const MarkdownEditor = forwardRef<
   onChangeRef.current = onChange;
   onTogglePreviewRef.current = onTogglePreview;
   onEditDiagramRef.current = onEditDiagram;
+  onHistoryChangeRef.current = onHistoryChange;
   notesRef.current = notes;
   foldersRef.current = folders;
+
+  const {
+    canUndo,
+    canRedo,
+    recordChange,
+    undo,
+    redo,
+    syncExternal,
+  } = useNoteHistory({
+    noteId,
+    initialContent: value,
+  });
+
+  const historyApiRef = useRef({ recordChange, undo, redo, syncExternal });
+  historyApiRef.current = { recordChange, undo, redo, syncExternal };
+
+  useEffect(() => {
+    onHistoryChangeRef.current?.({ canUndo, canRedo });
+  }, [canUndo, canRedo, noteId]);
+
+  const applySnapshotToView = (
+    snap: { content: string; selectionStart: number; selectionEnd: number } | null,
+  ): boolean => {
+    if (!snap) return false;
+    const view = viewRef.current;
+    if (!view) return false;
+    const docLen = snap.content.length;
+    const selFrom = Math.max(0, Math.min(snap.selectionStart, docLen));
+    const selTo = Math.max(0, Math.min(snap.selectionEnd, docLen));
+    lastEmittedRef.current = snap.content;
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: snap.content },
+      selection: EditorSelection.range(selFrom, selTo),
+      scrollIntoView: true,
+      annotations: programmaticSync.of(true),
+    });
+    onChangeRef.current(snap.content);
+    view.focus();
+    return true;
+  };
+
+  const performUndoRef = useRef<() => boolean>(() => true);
+  const performRedoRef = useRef<() => boolean>(() => true);
+  performUndoRef.current = () => {
+    applySnapshotToView(historyApiRef.current.undo());
+    return true;
+  };
+  performRedoRef.current = () => {
+    applySnapshotToView(historyApiRef.current.redo());
+    return true;
+  };
 
   const invokeEditDiagram = useRef((request: DiagramEditRequest) => {
     onEditDiagramRef.current?.(request);
@@ -690,7 +750,6 @@ export const MarkdownEditor = forwardRef<
     const startState = EditorState.create({
       doc: value,
       extensions: [
-        history(),
         EditorView.lineWrapping,
         cmPlaceholder('Start writing in Markdown… Type [[ to link a note or #tag to organize.'),
         markdown({
@@ -734,6 +793,21 @@ export const MarkdownEditor = forwardRef<
         }),
         keymap.of([
           {
+            key: 'Mod-z',
+            run: () => performUndoRef.current(),
+            preventDefault: true,
+          },
+          {
+            key: 'Mod-y',
+            run: () => performRedoRef.current(),
+            preventDefault: true,
+          },
+          {
+            key: 'Mod-Shift-z',
+            run: () => performRedoRef.current(),
+            preventDefault: true,
+          },
+          {
             key: 'Backspace',
             run: (view) => {
               if (view.state.selection.ranges.length !== 1) return false;
@@ -770,7 +844,6 @@ export const MarkdownEditor = forwardRef<
           },
           indentWithTab,
           ...defaultKeymap,
-          ...historyKeymap,
         ]),
         EditorView.updateListener.of((update) => {
           if (
@@ -778,6 +851,25 @@ export const MarkdownEditor = forwardRef<
             !update.transactions.some((tr) => tr.annotation(programmaticSync))
           ) {
             const nextDoc = update.state.doc.toString();
+            const prevMain = update.startState.selection.main;
+            const nextMain = update.state.selection.main;
+            const isImmediate = update.transactions.some(
+              (tr) =>
+                Boolean(tr.annotation(immediateHistory)) ||
+                tr.isUserEvent('input.paste') ||
+                tr.isUserEvent('delete.cut'),
+            );
+            historyApiRef.current.recordChange(
+              {
+                content: nextDoc,
+                selectionStart: nextMain.from,
+                selectionEnd: nextMain.to,
+              },
+              {
+                immediate: isImmediate,
+                prevSelection: { start: prevMain.from, end: prevMain.to },
+              },
+            );
             lastEmittedRef.current = nextDoc;
             onChangeRef.current(nextDoc);
           }
@@ -829,6 +921,9 @@ export const MarkdownEditor = forwardRef<
 
     const currentDoc = view.state.doc.toString();
     if (noteChanged || (value !== lastEmittedRef.current && value !== currentDoc)) {
+      if (!noteChanged) {
+        historyApiRef.current.syncExternal(value);
+      }
       lastEmittedRef.current = value;
       view.dispatch({
         changes: { from: 0, to: currentDoc.length, insert: value },
@@ -853,6 +948,7 @@ export const MarkdownEditor = forwardRef<
         view.dispatch({
           changes: { from, to, insert: text },
           selection: { anchor: from + text.length },
+          annotations: immediateHistory.of(true),
         });
         view.focus();
       },
@@ -864,7 +960,14 @@ export const MarkdownEditor = forwardRef<
         const safeTo = Math.max(safeFrom, Math.min(to, docLen));
         view.dispatch({
           changes: { from: safeFrom, to: safeTo, insert: text },
+          annotations: immediateHistory.of(true),
         });
+      },
+      undo: () => {
+        performUndoRef.current();
+      },
+      redo: () => {
+        performRedoRef.current();
       },
       focus: () => {
         viewRef.current?.focus();
@@ -887,6 +990,7 @@ export const MarkdownEditor = forwardRef<
     view.dispatch({
       changes: { from, to, insert: '' },
       selection: { anchor: from },
+      annotations: immediateHistory.of(true),
     });
   };
 
@@ -911,6 +1015,7 @@ export const MarkdownEditor = forwardRef<
       view.dispatch({
         changes: { from, to, insert: clip },
         selection: { anchor: from + clip.length },
+        annotations: immediateHistory.of(true),
       });
     } catch {
       // Clipboard read may be unavailable in restricted contexts.

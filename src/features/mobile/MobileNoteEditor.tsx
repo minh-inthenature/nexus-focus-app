@@ -14,10 +14,13 @@ import {
   Italic,
   List,
   Pencil,
+  Redo2,
   Sigma,
   Star,
+  Undo2,
 } from 'lucide-react';
 import { MarkdownPreview } from '@/features/notes/components/MarkdownPreview';
+import { useNoteHistory } from '@/features/notes/hooks/useNoteHistory';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
 import { isCanvasNote } from '@/features/notes/utils/canvasNote';
 import {
@@ -81,6 +84,16 @@ export function MobileNoteEditor({
   const lastSavedContentRef = useRef(note.content);
   const latestContentRef = useRef(note.content);
   const noteIdRef = useRef(note.id);
+  const selectionSnapshotRef = useRef<{ start: number; end: number }>({
+    start: 0,
+    end: 0,
+  });
+  const pendingPasteRef = useRef(false);
+
+  const { canUndo, canRedo, recordChange, undo, redo } = useNoteHistory({
+    noteId: note.id,
+    initialContent: note.content,
+  });
 
   // Keep local draft synced when opening a different note
   useEffect(() => {
@@ -89,6 +102,8 @@ export function MobileNoteEditor({
     setContentDraft(note.content);
     lastSavedContentRef.current = note.content;
     latestContentRef.current = note.content;
+    selectionSnapshotRef.current = { start: 0, end: 0 };
+    pendingPasteRef.current = false;
     setMode(isCanvasNote(note) ? 'preview' : 'edit');
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
@@ -161,11 +176,38 @@ export function MobileNoteEditor({
     onBack();
   };
 
+  const restoreMobileSnapshot = (snap: {
+    content: string;
+    selectionStart: number;
+    selectionEnd: number;
+  }) => {
+    handleContentChange(snap.content);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      const len = snap.content.length;
+      const start = Math.max(0, Math.min(snap.selectionStart, len));
+      const end = Math.max(0, Math.min(snap.selectionEnd, len));
+      el.setSelectionRange(start, end);
+      selectionSnapshotRef.current = { start, end };
+    });
+  };
+
+  const handleUndo = () => {
+    const snap = undo();
+    if (snap) restoreMobileSnapshot(snap);
+  };
+
+  const handleRedo = () => {
+    const snap = redo();
+    if (snap) restoreMobileSnapshot(snap);
+  };
+
   const insertSnippet = (before: string, after = '', placeholder = '') => {
     const el = textareaRef.current;
-    if (!el) return;
-    const start = el.selectionStart ?? contentDraft.length;
-    const end = el.selectionEnd ?? contentDraft.length;
+    const start = el?.selectionStart ?? selectionSnapshotRef.current.start ?? contentDraft.length;
+    const end = el?.selectionEnd ?? selectionSnapshotRef.current.end ?? contentDraft.length;
     const selected = contentDraft.slice(start, end) || placeholder;
     const next =
       contentDraft.slice(0, start) +
@@ -173,14 +215,26 @@ export function MobileNoteEditor({
       selected +
       after +
       contentDraft.slice(end);
+    const cursorPos = start + before.length + selected.length;
+    const nextSelStart = start + before.length;
+    const nextSelEnd =
+      selected === placeholder ? cursorPos : cursorPos + after.length;
+
+    recordChange(
+      {
+        content: next,
+        selectionStart: nextSelStart,
+        selectionEnd: nextSelEnd,
+      },
+      { immediate: true, prevSelection: { start, end } },
+    );
     handleContentChange(next);
     window.requestAnimationFrame(() => {
-      el.focus();
-      const cursorPos = start + before.length + selected.length;
-      el.setSelectionRange(
-        start + before.length,
-        selected === placeholder ? cursorPos : cursorPos + after.length,
-      );
+      const activeEl = textareaRef.current;
+      if (!activeEl) return;
+      activeEl.focus();
+      activeEl.setSelectionRange(nextSelStart, nextSelEnd);
+      selectionSnapshotRef.current = { start: nextSelStart, end: nextSelEnd };
     });
   };
 
@@ -193,12 +247,29 @@ export function MobileNoteEditor({
     selectionStart: number;
     selectionEnd: number;
   }) => {
+    const el = textareaRef.current;
+    const prevSelection = {
+      start: el?.selectionStart ?? selectionSnapshotRef.current.start,
+      end: el?.selectionEnd ?? selectionSnapshotRef.current.end,
+    };
+    recordChange(
+      {
+        content: result.value,
+        selectionStart: result.selectionStart,
+        selectionEnd: result.selectionEnd,
+      },
+      { immediate: true, prevSelection },
+    );
     handleContentChange(result.value);
     window.requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (!el) return;
-      el.focus();
-      el.setSelectionRange(result.selectionStart, result.selectionEnd);
+      const activeEl = textareaRef.current;
+      if (!activeEl) return;
+      activeEl.focus();
+      activeEl.setSelectionRange(result.selectionStart, result.selectionEnd);
+      selectionSnapshotRef.current = {
+        start: result.selectionStart,
+        end: result.selectionEnd,
+      };
     });
   };
 
@@ -331,11 +402,59 @@ export function MobileNoteEditor({
           <textarea
             ref={textareaRef}
             value={contentDraft}
-            onChange={(e) => handleContentChange(e.target.value)}
+            onPaste={() => {
+              pendingPasteRef.current = true;
+            }}
+            onSelect={(e) => {
+              selectionSnapshotRef.current = {
+                start: e.currentTarget.selectionStart ?? 0,
+                end: e.currentTarget.selectionEnd ?? 0,
+              };
+            }}
+            onChange={(e) => {
+              const el = e.currentTarget;
+              const nextValue = el.value;
+              const nextStart = el.selectionStart ?? nextValue.length;
+              const nextEnd = el.selectionEnd ?? nextValue.length;
+              const wasPaste = pendingPasteRef.current;
+              pendingPasteRef.current = false;
+              recordChange(
+                {
+                  content: nextValue,
+                  selectionStart: nextStart,
+                  selectionEnd: nextEnd,
+                },
+                {
+                  immediate: wasPaste,
+                  prevSelection: selectionSnapshotRef.current,
+                },
+              );
+              selectionSnapshotRef.current = { start: nextStart, end: nextEnd };
+              handleContentChange(nextValue);
+            }}
             onKeyDown={(e) => {
               const el = e.currentTarget;
               const start = el.selectionStart ?? 0;
               const end = el.selectionEnd ?? 0;
+              selectionSnapshotRef.current = { start, end };
+
+              if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+                const lower = e.key.toLowerCase();
+                if (lower === 'z') {
+                  e.preventDefault();
+                  if (e.shiftKey) {
+                    handleRedo();
+                  } else {
+                    handleUndo();
+                  }
+                  return;
+                }
+                if (lower === 'y' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleRedo();
+                  return;
+                }
+              }
 
               if (textOnly) {
                 if (e.key !== 'Tab') return;
@@ -390,6 +509,39 @@ export function MobileNoteEditor({
           {textOnly ? (
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                <button
+                  type="button"
+                  disabled={!canUndo}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleUndo}
+                  aria-label="Undo"
+                  data-testid="mobile-editor-undo-btn"
+                  className={cn(
+                    'flex h-9 min-w-[38px] items-center justify-center rounded-lg px-2 text-xs font-medium transition-opacity active:bg-[#18221E]',
+                    canUndo
+                      ? 'text-[#E4E8E6]'
+                      : 'text-[#A3B0AA] opacity-35 pointer-events-none',
+                  )}
+                >
+                  <Undo2 className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!canRedo}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleRedo}
+                  aria-label="Redo"
+                  data-testid="mobile-editor-redo-btn"
+                  className={cn(
+                    'flex h-9 min-w-[38px] items-center justify-center rounded-lg px-2 text-xs font-medium transition-opacity active:bg-[#18221E]',
+                    canRedo
+                      ? 'text-[#E4E8E6]'
+                      : 'text-[#A3B0AA] opacity-35 pointer-events-none',
+                  )}
+                >
+                  <Redo2 className="h-4 w-4" />
+                </button>
+                <div className="mx-0.5 h-5 w-px shrink-0 bg-[#1E2623]" />
                 <button
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
@@ -486,6 +638,39 @@ export function MobileNoteEditor({
             </div>
           ) : (
             <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+            <button
+              type="button"
+              disabled={!canUndo}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleUndo}
+              aria-label="Undo"
+              data-testid="mobile-editor-undo-btn"
+              className={cn(
+                'flex h-9 min-w-[38px] items-center justify-center rounded-lg px-2 text-xs font-medium transition-opacity active:bg-[#18221E]',
+                canUndo
+                  ? 'text-[#E4E8E6]'
+                  : 'text-[#A3B0AA] opacity-35 pointer-events-none',
+              )}
+            >
+              <Undo2 className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              disabled={!canRedo}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleRedo}
+              aria-label="Redo"
+              data-testid="mobile-editor-redo-btn"
+              className={cn(
+                'flex h-9 min-w-[38px] items-center justify-center rounded-lg px-2 text-xs font-medium transition-opacity active:bg-[#18221E]',
+                canRedo
+                  ? 'text-[#E4E8E6]'
+                  : 'text-[#A3B0AA] opacity-35 pointer-events-none',
+              )}
+            >
+              <Redo2 className="h-4 w-4" />
+            </button>
+            <div className="mx-0.5 h-5 w-px shrink-0 bg-[#1E2623]" />
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}

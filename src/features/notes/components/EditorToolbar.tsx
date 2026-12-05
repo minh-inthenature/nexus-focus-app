@@ -11,17 +11,24 @@ import {
   ListOrdered,
   Paperclip,
   Quote,
+  Redo2,
   Shapes,
   Sigma,
   Table2,
+  Undo2,
   type LucideIcon,
 } from 'lucide-react';
 import { Separator } from '@/components/ui/separator';
+import { cn } from '@/utils/cn';
 import type { FormatAction } from './MarkdownEditor';
 
 export interface EditorToolbarProps {
   onFormat: (action: FormatAction) => void;
   onAttachFiles: (files: FileList) => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
 }
 
 interface ToolbarAction {
@@ -56,18 +63,33 @@ function ToolbarButton({
   label,
   icon: Icon,
   onClick,
+  disabled = false,
+  activeTone = false,
+  testId,
 }: {
   label: string;
   icon: LucideIcon;
   onClick: () => void;
+  disabled?: boolean;
+  activeTone?: boolean;
+  testId?: string;
 }) {
   return (
     <button
       type="button"
+      disabled={disabled}
+      onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
       title={label}
       aria-label={label}
-      className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors duration-100 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring cursor-pointer"
+      data-testid={testId}
+      className={cn(
+        'flex h-7 w-7 shrink-0 items-center justify-center rounded transition-colors duration-100 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring cursor-pointer',
+        activeTone
+          ? 'text-foreground [.forest_&]:text-[#E4E8E6]'
+          : 'text-muted-foreground',
+        disabled && 'opacity-35 pointer-events-none',
+      )}
     >
       <Icon className="h-3.5 w-3.5" aria-hidden="true" />
     </button>
@@ -81,6 +103,10 @@ function ToolbarButton({
 export function EditorToolbar({
   onFormat,
   onAttachFiles,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
 }: EditorToolbarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -97,6 +123,28 @@ export function EditorToolbar({
       aria-label="Markdown formatting"
       className="flex flex-nowrap items-center gap-0.5 overflow-x-auto no-scrollbar border-b border-border bg-background px-2.5 py-1.5 md:flex-wrap md:overflow-visible md:px-4 [.forest_&]:border-[#1E2623] [.forest_&]:bg-[#0D1210]"
     >
+      <ToolbarButton
+        label="Undo (Ctrl+Z)"
+        icon={Undo2}
+        disabled={!canUndo}
+        activeTone={canUndo}
+        testId="editor-undo-btn"
+        onClick={() => onUndo?.()}
+      />
+      <ToolbarButton
+        label="Redo (Ctrl+Y)"
+        icon={Redo2}
+        disabled={!canRedo}
+        activeTone={canRedo}
+        testId="editor-redo-btn"
+        onClick={() => onRedo?.()}
+      />
+
+      <Separator
+        orientation="vertical"
+        className="mx-1.5 h-4 shrink-0 [.forest_&]:bg-[#1E2623]"
+      />
+
       {TEXT_ACTIONS.map((item) => (
         <ToolbarButton
           key={item.action}

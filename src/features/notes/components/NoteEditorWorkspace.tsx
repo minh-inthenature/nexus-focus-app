@@ -148,6 +148,10 @@ export function NoteEditorWorkspace({
     targetTitle: string;
     candidates: readonly NoteRecord[];
   } | null>(null);
+  const [markdownHistoryState, setMarkdownHistoryState] = useState<{
+    canUndo: boolean;
+    canRedo: boolean;
+  }>({ canUndo: false, canRedo: false });
 
   const authSession = useAuthStore((state) => state.session);
   const createTask = useTasksStore((state) => state.createTask);
@@ -248,6 +252,7 @@ export function NoteEditorWorkspace({
         dirty: false,
       };
       setDraftContent(note.content);
+      setMarkdownHistoryState({ canUndo: false, canRedo: false });
       setSaveStatus('saved', null);
     } else if (!draftRef.current.dirty && note.content !== draftRef.current.content) {
       // Sync external rewrites (e.g., incoming link rewrite on rename)
@@ -490,6 +495,10 @@ export function NoteEditorWorkspace({
         <EditorToolbar
           onFormat={(action) => editorRef.current?.applyFormat(action)}
           onAttachFiles={(files) => void handleAttachFiles(files)}
+          canUndo={markdownHistoryState.canUndo}
+          canRedo={markdownHistoryState.canRedo}
+          onUndo={() => editorRef.current?.undo()}
+          onRedo={() => editorRef.current?.redo()}
         />
       ) : null}
 
@@ -579,6 +588,7 @@ export function NoteEditorWorkspace({
                 notes={notes}
                 folders={folders}
                 onChange={handleEditorChange}
+                onHistoryChange={setMarkdownHistoryState}
                 onTogglePreview={() => {
                   void flushPendingSave();
                   toggleEditorMode();
