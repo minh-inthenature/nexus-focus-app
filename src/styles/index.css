@@ -410,6 +410,23 @@
   gap: 2px;
 }
 
+.nexus-excalidraw-mini .excalidraw .App-menu_bottom,
+.nexus-excalidraw-mini .excalidraw .App-menu_top > *:first-child,
+.nexus-excalidraw-mini .excalidraw .App-menu_top > *:last-child,
+.nexus-excalidraw-mini .excalidraw .layer-ui__wrapper__footer,
+.nexus-excalidraw-mini .excalidraw .HelpDialog-btn {
+  display: none !important;
+}
+
+.nexus-excalidraw-mini .excalidraw .App-menu_top {
+  justify-content: center;
+}
+
+.nexus-excalidraw-mini .excalidraw .App-toolbar-container {
+  transform: scale(0.84);
+  transform-origin: top center;
+}
+
 /* Hide horizontal scrollbars for compact mobile toolbars while preserving touch scroll */
 .no-scrollbar {
   -ms-overflow-style: none;

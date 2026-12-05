@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -25,7 +33,14 @@ import { useNotesStore } from '@/features/notes/stores/useNotesStore';
 import { useTasksStore } from '@/features/tasks/stores/useTasksStore';
 import { buildFolderPathMap, type SkillTopicRecord } from '@/services';
 import { cn } from '@/utils/cn';
+import { DeleteSkillGroupDialog } from './components/DeleteSkillGroupDialog';
 import { SkillEditorDialog } from './components/SkillEditorDialog';
+
+const LazySkillMindmapWidget = lazy(() =>
+  import('./components/SkillMindmapWidget').then((m) => ({
+    default: m.SkillMindmapWidget,
+  })),
+);
 import {
   formatFocusHours,
   getSkillColorMeta,
@@ -57,12 +72,15 @@ export function SkillDetailPage() {
   const loading = useSkillStore((s) => s.loading);
   const loadSkills = useSkillStore((s) => s.loadSkills);
   const updateSkill = useSkillStore((s) => s.updateSkill);
+  const updateSkillMindmap = useSkillStore((s) => s.updateSkillMindmap);
   const deleteSkill = useSkillStore((s) => s.deleteSkill);
   const addTopic = useSkillStore((s) => s.addTopic);
   const updateTopic = useSkillStore((s) => s.updateTopic);
   const updateTopicNote = useSkillStore((s) => s.updateTopicNote);
   const toggleTopic = useSkillStore((s) => s.toggleTopic);
   const deleteTopic = useSkillStore((s) => s.deleteTopic);
+  const renameTopicSection = useSkillStore((s) => s.renameTopicSection);
+  const deleteTopicSection = useSkillStore((s) => s.deleteTopicSection);
   const reorderTopics = useSkillStore((s) => s.reorderTopics);
   const linkFolderToSkill = useSkillStore((s) => s.linkFolderToSkill);
 
@@ -91,6 +109,14 @@ export function SkillDetailPage() {
   const [editingTopic, setEditingTopic] = useState<{
     id: string;
     value: string;
+  } | null>(null);
+  const [editingSection, setEditingSection] = useState<{
+    oldName: string;
+    value: string;
+  } | null>(null);
+  const [deletingSection, setDeletingSection] = useState<{
+    sectionName: string;
+    topicCount: number;
   } | null>(null);
   const [openNoteTopicId, setOpenNoteTopicId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
@@ -246,6 +272,30 @@ export function SkillDetailPage() {
     } else if (event.key === 'Escape') {
       event.preventDefault();
       setEditingTopic(null);
+    }
+  };
+
+  const commitSectionRename = async () => {
+    if (!editingSection) return;
+    const current = editingSection;
+    setEditingSection(null);
+    const trimmed = current.value.trim();
+    if (!trimmed || trimmed === current.oldName) return;
+    await renameTopicSection(skill.id, current.oldName, trimmed);
+    if (sectionDraft === current.oldName) {
+      setSectionDraft(trimmed);
+    }
+  };
+
+  const handleSectionRenameKeyDown = (
+    event: KeyboardEvent<HTMLInputElement>,
+  ) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void commitSectionRename();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      setEditingSection(null);
     }
   };
 
@@ -443,31 +493,57 @@ export function SkillDetailPage() {
                 return (
                   <section
                     key={group.sectionName}
+                    data-testid={`skill-section-card-${group.sectionName}`}
                     className="overflow-hidden rounded-xl border border-border bg-card [.forest_&]:border-[#1E2623] [.forest_&]:bg-[#0D1210]"
                   >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setCollapsedSections((prev) => ({
-                          ...prev,
-                          [group.sectionName]: !prev[group.sectionName],
-                        }))
-                      }
-                      aria-expanded={!isCollapsed}
-                      className="flex w-full items-center justify-between gap-2 bg-muted/20 px-4 py-2.5 text-left transition-colors hover:bg-muted/35 cursor-pointer"
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        {isCollapsed ? (
-                          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-                        ) : (
-                          <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
-                        )}
-                        <span className="truncate text-xs font-semibold tracking-wide text-foreground uppercase">
-                          {group.sectionName}
-                        </span>
-                      </span>
+                    <div className="group/sec flex w-full items-center justify-between gap-2 bg-muted/20 px-4 py-2.5 transition-colors hover:bg-muted/35 [.forest_&]:hover:bg-white/[0.025]">
+                      {editingSection?.oldName === group.sectionName ? (
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                          {isCollapsed ? (
+                            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+                          ) : (
+                            <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
+                          )}
+                          <input
+                            type="text"
+                            autoFocus
+                            value={editingSection.value}
+                            onChange={(e) =>
+                              setEditingSection((prev) =>
+                                prev ? { ...prev, value: e.target.value } : null,
+                              )
+                            }
+                            onKeyDown={handleSectionRenameKeyDown}
+                            onBlur={() => void commitSectionRename()}
+                            data-testid="skill-section-rename-input"
+                            aria-label={`Rename group ${group.sectionName}`}
+                            className="h-7 min-w-0 flex-1 rounded border border-[#6E9E88]/60 bg-background px-2 text-xs font-semibold tracking-wide text-foreground uppercase focus:outline-none [.forest_&]:bg-[#0A0E0C] [.forest_&]:text-[#E4E8E6]"
+                          />
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCollapsedSections((prev) => ({
+                              ...prev,
+                              [group.sectionName]: !prev[group.sectionName],
+                            }))
+                          }
+                          aria-expanded={!isCollapsed}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
+                        >
+                          {isCollapsed ? (
+                            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+                          ) : (
+                            <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
+                          )}
+                          <span className="truncate text-xs font-semibold tracking-wide text-foreground uppercase [.forest_&]:text-[#E4E8E6]">
+                            {group.sectionName}
+                          </span>
+                        </button>
+                      )}
 
-                      <span className="flex shrink-0 items-center gap-2 text-[11px] tabular-nums text-muted-foreground">
+                      <div className="flex shrink-0 items-center gap-2 text-[11px] tabular-nums text-muted-foreground">
                         <span>
                           {group.completedCount}/{group.topics.length}
                         </span>
@@ -477,8 +553,41 @@ export function SkillDetailPage() {
                             style={{ width: `${pct}%` }}
                           />
                         </span>
-                      </span>
-                    </button>
+                        <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/sec:opacity-100 focus-within:opacity-100">
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() =>
+                              setEditingSection({
+                                oldName: group.sectionName,
+                                value: group.sectionName,
+                              })
+                            }
+                            data-testid={`skill-group-rename-${group.sectionName}`}
+                            aria-label={`Rename group ${group.sectionName}`}
+                            title="Rename group"
+                            className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeletingSection({
+                                sectionName: group.sectionName,
+                                topicCount: group.topics.length,
+                              })
+                            }
+                            data-testid={`skill-group-delete-${group.sectionName}`}
+                            aria-label={`Delete group ${group.sectionName}`}
+                            title="Delete group"
+                            className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-[#D46A6A]/15 hover:text-[#D46A6A] cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
 
                     {!isCollapsed ? (
                       <div className="divide-y divide-border/70 border-t border-border/70 [.forest_&]:divide-[#1E2623] [.forest_&]:border-[#1E2623]">
@@ -624,6 +733,20 @@ export function SkillDetailPage() {
                                   </button>
 
                                   <div className="hidden items-center gap-0.5 group-hover:flex">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEditingTopic({
+                                          id: topic.id,
+                                          value: topic.title,
+                                        })
+                                      }
+                                      aria-label={`Edit ${topic.title}`}
+                                      title="Edit topic"
+                                      className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+                                    >
+                                      <Pencil className="h-3 w-3" />
+                                    </button>
                                     <button
                                       type="button"
                                       disabled={globalIdx <= 0}
@@ -898,8 +1021,44 @@ export function SkillDetailPage() {
               </div>
             )}
           </section>
+
+          {/* Mindmap & Architecture Diagram */}
+          <Suspense
+            fallback={
+              <section className="rounded-xl border border-border bg-card p-4 [.forest_&]:border-[#1E2623] [.forest_&]:bg-[#0D1210]">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Mindmap &amp; Architecture
+                </h2>
+                <div className="mt-3 flex h-56 items-center justify-center rounded-lg border border-[#1E2623] bg-[#111614] text-xs text-[#7E8B85]">
+                  Loading canvas…
+                </div>
+              </section>
+            }
+          >
+            <LazySkillMindmapWidget
+              skillId={skill.id}
+              skillName={skill.name}
+              mindmapData={skill.mindmap_data}
+              onSaveMindmap={async (nextData) => {
+                await updateSkillMindmap(skill.id, nextData);
+              }}
+            />
+          </Suspense>
         </aside>
       </div>
+
+      <DeleteSkillGroupDialog
+        open={Boolean(deletingSection)}
+        sectionName={deletingSection?.sectionName ?? null}
+        topicCount={deletingSection?.topicCount ?? 0}
+        onMoveToGeneral={async (secName) => {
+          await deleteTopicSection(skill.id, secName, 'move_to_general');
+        }}
+        onDeleteAll={async (secName) => {
+          await deleteTopicSection(skill.id, secName, 'delete_all');
+        }}
+        onClose={() => setDeletingSection(null)}
+      />
 
       <SkillEditorDialog
         open={editorOpen}

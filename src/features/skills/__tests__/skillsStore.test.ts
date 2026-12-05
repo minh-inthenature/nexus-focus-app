@@ -9,7 +9,10 @@ import {
   upsertTaskRowToSupabase,
 } from '@/services/sync/conflictResolver';
 import * as supabaseClientModule from '@/services/auth/supabase.client';
-import { pushSkillTopicToSupabase } from '@/services/storage/skills.repository';
+import {
+  pushSkillToSupabase,
+  pushSkillTopicToSupabase,
+} from '@/services/storage/skills.repository';
 import {
   computeSkillFocusMinutes,
   computeSkillProgress,
@@ -210,6 +213,53 @@ describe('skills store selectors and sync mapping', () => {
         user_id: 'user-1',
         progress_note: 'Done slide 1-20, need to practice ROC exercises',
       });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('pushes mindmap_data and falls back cleanly when remote column is missing', async () => {
+    const upsertCalls: Record<string, unknown>[] = [];
+    const mockClient = {
+      from: vi.fn().mockImplementation(() => ({
+        upsert: async (payload: Record<string, unknown>) => {
+          upsertCalls.push(payload);
+          if ('mindmap_data' in payload) {
+            return {
+              error: {
+                code: '42703',
+                message: 'column "mindmap_data" of relation "skills" does not exist',
+              },
+            };
+          }
+          return { error: null };
+        },
+      })),
+    };
+
+    const spy = vi
+      .spyOn(supabaseClientModule, 'getSupabaseClient')
+      .mockReturnValue(mockClient as never);
+
+    try {
+      await pushSkillToSupabase(
+        {
+          id: 'skill-db',
+          name: 'Database System',
+          icon: 'layers',
+          color: 'sage',
+          mindmap_data: { elements: [{ id: 'n1', type: 'rectangle' }], appState: {} },
+          order_index: 0,
+          created_at: '2026-12-05T08:00:00.000Z',
+          updated_at: '2026-12-05T08:00:00.000Z',
+          deleted_at: null,
+        },
+        'user-1',
+      );
+
+      expect(upsertCalls).toHaveLength(2);
+      expect(upsertCalls[0]).toHaveProperty('mindmap_data');
+      expect(upsertCalls[1]).not.toHaveProperty('mindmap_data');
     } finally {
       spy.mockRestore();
     }

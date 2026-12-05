@@ -226,6 +226,7 @@ export interface SkillRecord {
   readonly icon: string;
   readonly color: string;
   readonly target_hours?: number;
+  readonly mindmap_data?: Record<string, unknown> | null;
   readonly order_index: number;
   readonly created_at: ISODateString;
   readonly updated_at: ISODateString;

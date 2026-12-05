@@ -7,12 +7,15 @@ import {
   createSkill as repoCreateSkill,
   deleteSkill as repoDeleteSkill,
   deleteTopic as repoDeleteTopic,
+  deleteTopicSection as repoDeleteTopicSection,
   listSkills,
   listSkillTopics,
+  renameTopicSection as repoRenameTopicSection,
   reorderTopics as repoReorderTopics,
   setFolderSkill,
   toggleTopic as repoToggleTopic,
   updateSkill as repoUpdateSkill,
+  updateSkillMindmap as repoUpdateSkillMindmap,
   updateTopic as repoUpdateTopic,
   updateTopicNote as repoUpdateTopicNote,
   type CreateSkillInput,
@@ -41,6 +44,10 @@ interface SkillsStoreState {
   loadSkills: (force?: boolean) => Promise<void>;
   createSkill: (input: CreateSkillInput) => Promise<SkillRecord>;
   updateSkill: (skillId: string, patch: UpdateSkillPatch) => Promise<SkillRecord>;
+  updateSkillMindmap: (
+    skillId: string,
+    mindmapData: Record<string, unknown> | null,
+  ) => Promise<SkillRecord>;
   deleteSkill: (skillId: string) => Promise<void>;
 
   addTopic: (input: CreateSkillTopicInput) => Promise<SkillTopicRecord>;
@@ -54,6 +61,16 @@ interface SkillsStoreState {
   ) => Promise<SkillTopicRecord>;
   toggleTopic: (topicId: string) => Promise<SkillTopicRecord>;
   deleteTopic: (topicId: string) => Promise<void>;
+  renameTopicSection: (
+    skillId: string,
+    oldSectionName: string,
+    newSectionName: string,
+  ) => Promise<SkillTopicRecord[]>;
+  deleteTopicSection: (
+    skillId: string,
+    sectionName: string,
+    mode: 'move_to_general' | 'delete_all',
+  ) => Promise<void>;
   reorderTopics: (
     skillId: string,
     orderedTopicIds: readonly string[],
@@ -175,6 +192,13 @@ export const useSkillStore = create<SkillsStoreState>((set, get) => ({
     return updated;
   },
 
+  updateSkillMindmap: async (skillId, mindmapData) => {
+    const updated = await repoUpdateSkillMindmap(skillId, mindmapData);
+    const skills = await listSkills();
+    set({ skills, error: null });
+    return updated;
+  },
+
   deleteSkill: async (skillId) => {
     await repoDeleteSkill(skillId);
     const [skills, topics] = await Promise.all([listSkills(), listSkillTopics()]);
@@ -211,6 +235,23 @@ export const useSkillStore = create<SkillsStoreState>((set, get) => ({
 
   deleteTopic: async (topicId) => {
     await repoDeleteTopic(topicId);
+    const topics = await listSkillTopics();
+    set({ topics, error: null });
+  },
+
+  renameTopicSection: async (skillId, oldSectionName, newSectionName) => {
+    const updated = await repoRenameTopicSection(
+      skillId,
+      oldSectionName,
+      newSectionName,
+    );
+    const topics = await listSkillTopics();
+    set({ topics, error: null });
+    return updated;
+  },
+
+  deleteTopicSection: async (skillId, sectionName, mode) => {
+    await repoDeleteTopicSection(skillId, sectionName, mode);
     const topics = await listSkillTopics();
     set({ topics, error: null });
   },

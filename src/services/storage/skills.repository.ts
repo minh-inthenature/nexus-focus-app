@@ -16,6 +16,7 @@ export interface CreateSkillInput {
   readonly icon?: string;
   readonly color?: string;
   readonly target_hours?: number | null;
+  readonly mindmap_data?: Record<string, unknown> | null;
   readonly order_index?: number;
 }
 
@@ -25,6 +26,7 @@ export interface UpdateSkillPatch {
   readonly icon?: string;
   readonly color?: string;
   readonly target_hours?: number | null;
+  readonly mindmap_data?: Record<string, unknown> | null;
   readonly order_index?: number;
 }
 
@@ -61,10 +63,11 @@ function normalizeTargetHours(value: number | null | undefined): number | undefi
 }
 
 function isMissingSkillsTableError(error: { code?: string; message?: string }): boolean {
-  return (
-    error.code === '42P01' ||
-    error.code === 'PGRST205' ||
-    /does not exist|schema cache/i.test(error.message ?? '')
+  if (error.code === '42P01' || error.code === 'PGRST205') return true;
+  if (error.code === '42703' || error.code === 'PGRST204') return false;
+  const msg = error.message ?? '';
+  return /relation .* does not exist|table .* does not exist|could not find the table/i.test(
+    msg,
   );
 }
 
@@ -129,6 +132,7 @@ export async function createSkill(input: CreateSkillInput): Promise<SkillRecord>
         icon: input.icon?.trim() || 'book-open',
         color: input.color?.trim() || 'sage',
         ...(targetHours !== undefined ? { target_hours: targetHours } : {}),
+        ...(input.mindmap_data ? { mindmap_data: input.mindmap_data } : {}),
         order_index: nextOrderIndex,
         created_at: now,
         updated_at: now,
@@ -175,6 +179,12 @@ export async function updateSkill(
           : patch.target_hours !== undefined
             ? normalizeTargetHours(patch.target_hours)
             : existing.target_hours;
+      const nextMindmapData =
+        patch.mindmap_data === null
+          ? undefined
+          : patch.mindmap_data !== undefined
+            ? patch.mindmap_data
+            : existing.mindmap_data;
 
       const next: SkillRecord = {
         id: existing.id,
@@ -184,6 +194,7 @@ export async function updateSkill(
         color:
           patch.color !== undefined ? patch.color.trim() || existing.color : existing.color,
         ...(nextTargetHours !== undefined ? { target_hours: nextTargetHours } : {}),
+        ...(nextMindmapData ? { mindmap_data: nextMindmapData } : {}),
         order_index:
           patch.order_index !== undefined ? patch.order_index : existing.order_index,
         created_at: existing.created_at,
@@ -199,6 +210,16 @@ export async function updateSkill(
 
   notifySyncQueueMutated();
   return updated;
+}
+
+/**
+ * Updates only the mindmap / architecture scene JSON on a Skill.
+ */
+export async function updateSkillMindmap(
+  skillId: string,
+  mindmapData: Record<string, unknown> | null,
+): Promise<SkillRecord> {
+  return updateSkill(skillId, { mindmap_data: mindmapData });
 }
 
 /**
@@ -463,6 +484,103 @@ export async function reorderTopics(
 }
 
 /**
+ * Renames a syllabus section/group across all active topics belonging to a Skill
+ * inside one atomic Dexie transaction and queues `'skill_topics'` sync changes.
+ */
+export async function renameTopicSection(
+  skillId: string,
+  oldSectionName: string,
+  newSectionName: string,
+): Promise<SkillTopicRecord[]> {
+  const nextSection = newSectionName.trim();
+  if (!nextSection || nextSection === oldSectionName) {
+    return listSkillTopics(skillId);
+  }
+
+  const updatedTopics = await db.transaction(
+    'rw',
+    [db.skill_topics, db.sync_changes],
+    async () => {
+      const siblings = await db.skill_topics
+        .where('skill_id')
+        .equals(skillId)
+        .filter((t) => !t.deleted_at)
+        .toArray();
+      const now = new Date().toISOString();
+      const results: SkillTopicRecord[] = [];
+
+      for (const topic of siblings) {
+        if ((topic.section_name.trim() || 'General') === oldSectionName) {
+          const next: SkillTopicRecord = {
+            ...topic,
+            section_name: nextSection,
+            updated_at: now,
+          };
+          await db.skill_topics.put(next);
+          await enqueueSyncChangeInTx('skill_topics', next.id, 'update', 1);
+          results.push(next);
+        } else {
+          results.push(topic);
+        }
+      }
+
+      return results;
+    },
+  );
+
+  notifySyncQueueMutated();
+  return updatedTopics;
+}
+
+/**
+ * Deletes a syllabus group by either moving its topics to `'General'` or
+ * soft-deleting all topics inside that group atomically with outbox tracking.
+ */
+export async function deleteTopicSection(
+  skillId: string,
+  sectionName: string,
+  mode: 'move_to_general' | 'delete_all',
+): Promise<void> {
+  await db.transaction(
+    'rw',
+    [db.skill_topics, db.sync_changes],
+    async () => {
+      const siblings = await db.skill_topics
+        .where('skill_id')
+        .equals(skillId)
+        .filter((t) => !t.deleted_at)
+        .toArray();
+      const now = new Date().toISOString();
+
+      for (const topic of siblings) {
+        const normalized = topic.section_name.trim() || 'General';
+        if (normalized !== sectionName) continue;
+
+        if (mode === 'move_to_general') {
+          if (normalized === 'General') continue;
+          const moved: SkillTopicRecord = {
+            ...topic,
+            section_name: 'General',
+            updated_at: now,
+          };
+          await db.skill_topics.put(moved);
+          await enqueueSyncChangeInTx('skill_topics', moved.id, 'update', 1);
+        } else {
+          await db.skill_topics.put({
+            ...topic,
+            updated_at: now,
+            deleted_at: now,
+          });
+          await enqueueSyncChangeInTx('skill_topics', topic.id, 'delete', 1);
+        }
+      }
+    },
+  );
+
+  notifySyncQueueMutated();
+}
+
+/**
  * Pushes a Skill record (including soft-delete tombstone) to Supabase `skills`.
  */
 export async function pushSkillToSupabase(
@@ -472,25 +590,44 @@ export async function pushSkillToSupabase(
   const client = getSupabaseClient();
   if (!client) throw new Error('Supabase is not configured.');
 
+  const basePayload = {
+    id: skill.id,
+    user_id: userId,
+    name: skill.name,
+    description: skill.description ?? null,
+    icon: skill.icon,
+    color: skill.color,
+    target_hours: skill.target_hours ?? null,
+    order_index: skill.order_index,
+    created_at: skill.created_at,
+    updated_at: skill.updated_at,
+    deleted_at: skill.deleted_at ?? null,
+  };
+
   const { error } = await client.from('skills').upsert(
     {
-      id: skill.id,
-      user_id: userId,
-      name: skill.name,
-      description: skill.description ?? null,
-      icon: skill.icon,
-      color: skill.color,
-      target_hours: skill.target_hours ?? null,
-      order_index: skill.order_index,
-      created_at: skill.created_at,
-      updated_at: skill.updated_at,
-      deleted_at: skill.deleted_at ?? null,
+      ...basePayload,
+      mindmap_data: skill.mindmap_data ?? {},
     },
     { onConflict: 'id' },
   );
 
   if (error) {
     if (isMissingSkillsTableError(error)) return;
+    const missingMindmapCol =
+      error.code === '42703' ||
+      error.code === 'PGRST204' ||
+      /mindmap_data/i.test(error.message);
+    if (missingMindmapCol) {
+      const retry = await client
+        .from('skills')
+        .upsert(basePayload, { onConflict: 'id' });
+      if (retry.error) {
+        if (isMissingSkillsTableError(retry.error)) return;
+        throw new Error(retry.error.message);
+      }
+      return;
+    }
     throw new Error(error.message);
   }
 }
@@ -620,6 +757,11 @@ export async function syncSkillsWithSupabase(userId: string): Promise<boolean> {
         color: typeof row.color === 'string' && row.color ? row.color : 'sage',
         ...(typeof row.target_hours === 'number' && Number.isFinite(row.target_hours)
           ? { target_hours: row.target_hours }
+          : {}),
+        ...(row.mindmap_data &&
+        typeof row.mindmap_data === 'object' &&
+        !Array.isArray(row.mindmap_data)
+          ? { mindmap_data: row.mindmap_data as Record<string, unknown> }
           : {}),
         order_index: Number(row.order_index ?? 0),
         created_at: String(row.created_at),

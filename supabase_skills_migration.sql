@@ -29,11 +29,15 @@ CREATE TABLE IF NOT EXISTS public.skills (
   icon text NOT NULL DEFAULT 'book-open',
   color text NOT NULL DEFAULT 'sage',
   target_hours double precision,
+  mindmap_data jsonb DEFAULT '{}'::jsonb,
   order_index integer NOT NULL DEFAULT 0,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   deleted_at timestamptz
 );
+
+ALTER TABLE public.skills
+  ADD COLUMN IF NOT EXISTS mindmap_data jsonb DEFAULT '{}'::jsonb;
 
 CREATE INDEX IF NOT EXISTS idx_skills_user_order
   ON public.skills (user_id, order_index);
