@@ -141,8 +141,8 @@
     'Inter', 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI',
     Roboto, sans-serif;
   --font-editorial:
-    'Newsreader', 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua',
-    Georgia, serif;
+    'Newsreader', 'Noto Serif JP', 'Noto Serif', 'Iowan Old Style',
+    'Palatino Linotype', 'Book Antiqua', Georgia, serif;
   --font-mono:
     'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
     monospace;

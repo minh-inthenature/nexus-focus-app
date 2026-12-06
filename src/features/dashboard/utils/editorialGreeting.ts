@@ -1,14 +1,14 @@
 /**
  * Pure, framework-free helpers behind the editorial Home greeting.
  *
- * The greeting cycles English → German → French once after mount and then
- * settles on a lightly randomized resting phrase, so the sequence can be unit
- * tested without mounting React or touching timers.
+ * The greeting picks 3 shuffled translations from the 6-language time-of-day pool
+ * (EN, DE, FR, ES, JA, RU) once after mount and then settles on a lightly
+ * randomized resting phrase, so the sequence can be unit tested cleanly.
  */
 
 export type GreetingPeriod = 'morning' | 'afternoon' | 'evening';
 
-export type GreetingLanguage = 'en' | 'de' | 'fr';
+export type GreetingLanguage = 'en' | 'de' | 'fr' | 'es' | 'ja' | 'ru';
 
 export interface GreetingPhrase {
   readonly text: string;
@@ -30,13 +30,36 @@ export const GREETING_EXIT_DURATION_MS = 260;
 
 export const DEFAULT_GREETING_NAME = 'Minh';
 
-const GREETING_PHRASES: Record<
-  GreetingPeriod,
-  readonly [english: string, german: string, french: string]
-> = {
-  morning: ['Good morning', 'Guten Morgen', 'Bonjour'],
-  afternoon: ['Good afternoon', 'Guten Tag', 'Bon après-midi'],
-  evening: ['Good evening', 'Guten Abend', 'Bonsoir'],
+interface GreetingPoolEntry {
+  readonly text: string;
+  readonly language: GreetingLanguage;
+}
+
+const GREETING_PHRASES: Record<GreetingPeriod, readonly GreetingPoolEntry[]> = {
+  morning: [
+    { text: 'Good morning', language: 'en' },
+    { text: 'Guten Morgen', language: 'de' },
+    { text: 'Bonjour', language: 'fr' },
+    { text: 'Buenos días', language: 'es' },
+    { text: 'おはようございます', language: 'ja' },
+    { text: 'Доброе утро', language: 'ru' },
+  ],
+  afternoon: [
+    { text: 'Good afternoon', language: 'en' },
+    { text: 'Guten Tag', language: 'de' },
+    { text: 'Bon après-midi', language: 'fr' },
+    { text: 'Buenas tardes', language: 'es' },
+    { text: 'こんにちは', language: 'ja' },
+    { text: 'Добрый день', language: 'ru' },
+  ],
+  evening: [
+    { text: 'Good evening', language: 'en' },
+    { text: 'Guten Abend', language: 'de' },
+    { text: 'Bonsoir', language: 'fr' },
+    { text: 'Buenas noches', language: 'es' },
+    { text: 'こんばんは', language: 'ja' },
+    { text: 'Добрый вечер', language: 'ru' },
+  ],
 };
 
 const TIME_OF_DAY_GREETINGS: Record<GreetingPeriod, string> = {
@@ -44,6 +67,12 @@ const TIME_OF_DAY_GREETINGS: Record<GreetingPeriod, string> = {
   afternoon: 'Good afternoon',
   evening: 'Good evening',
 };
+
+function capitalizeName(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return DEFAULT_GREETING_NAME;
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+}
 
 /**
  * Resolves the ritual period boundaries used by the greeting copy.
@@ -56,26 +85,24 @@ export function getGreetingPeriod(date: Date = new Date()): GreetingPeriod {
 }
 
 /**
- * Returns the English / German / French triad for a period.
+ * Returns all 6 translated greeting strings for a period.
  */
-export function getGreetingPhrases(
-  period: GreetingPeriod,
-): readonly [string, string, string] {
-  return GREETING_PHRASES[period];
+export function getGreetingPhrases(period: GreetingPeriod): readonly string[] {
+  return GREETING_PHRASES[period].map((entry) => entry.text);
 }
 
 /**
- * Extracts a friendly first name from a profile display name, falling back to
- * the local workspace owner.
+ * Extracts a capitalized friendly first name from a profile display name,
+ * falling back to the local workspace owner (`Minh`).
  */
 export function getGreetingName(
   displayName?: string | null,
   fallback: string = DEFAULT_GREETING_NAME,
 ): string {
   const trimmed = displayName?.trim();
-  if (!trimmed) return fallback;
+  if (!trimmed) return capitalizeName(fallback);
   const [first] = trimmed.split(/\s+/);
-  return first || fallback;
+  return first ? capitalizeName(first) : capitalizeName(fallback);
 }
 
 /**
@@ -87,23 +114,39 @@ export function getRestingGreeting(
   name: string = DEFAULT_GREETING_NAME,
   random: () => number = Math.random,
 ): string {
+  const formattedName = capitalizeName(name);
   const timeGreeting = TIME_OF_DAY_GREETINGS[period];
-  return random() < 0.5 ? `Hi ${name}` : `${timeGreeting}, ${name}`;
+  return random() < 0.5
+    ? `Hi ${formattedName}`
+    : `${timeGreeting}, ${formattedName}`;
 }
 
 /**
- * Builds the four-state EN → DE → FR → resting sequence.
+ * Builds a four-state greeting sequence: 3 shuffled phrases from the
+ * time-of-day pool (EN, DE, FR, ES, JA, RU) followed by the resting phrase.
  */
 export function buildGreetingSequence(
   period: GreetingPeriod,
   name: string = DEFAULT_GREETING_NAME,
   random: () => number = Math.random,
 ): GreetingPhrase[] {
-  const [english, german, french] = GREETING_PHRASES[period];
+  const pool = [...GREETING_PHRASES[period]];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    const current = pool[i];
+    const swap = pool[j];
+    if (current && swap) {
+      pool[i] = swap;
+      pool[j] = current;
+    }
+  }
+
   return [
-    { text: english, language: 'en', isResting: false },
-    { text: german, language: 'de', isResting: false },
-    { text: french, language: 'fr', isResting: false },
+    ...pool.slice(0, 3).map((entry) => ({
+      text: entry.text,
+      language: entry.language,
+      isResting: false,
+    })),
     {
       text: getRestingGreeting(period, name, random),
       language: 'en',

@@ -85,7 +85,7 @@ export function DashboardHeader({
           now={now}
           name={name}
           summary={summary}
-          className="max-w-2xl"
+          className="flex-1 min-w-0"
         />
 
         <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:justify-end lg:pt-1.5">

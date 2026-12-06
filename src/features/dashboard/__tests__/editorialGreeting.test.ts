@@ -5,6 +5,7 @@ import {
   buildStatusSummary,
   getGreetingName,
   getGreetingPeriod,
+  getGreetingPhrases,
   getRestingGreeting,
   GREETING_PHRASE_DURATION_MS,
   GREETING_TOTAL_DURATION_MS,
@@ -44,56 +45,69 @@ describe('Editorial greeting sequence', () => {
     expect(getGreetingPeriod(new Date(2026, 11, 6, 18, 0))).toBe('evening');
   });
 
-  it('cycles English → German → French and settles in ~10 seconds of phrases', () => {
-    const sequence = buildGreetingSequence('morning', 'Minh', () => 0.1);
-
-    expect(sequence.map((phrase) => phrase.text)).toEqual([
+  it('includes all 6 translations (EN, DE, FR, ES, JA, RU) per period', () => {
+    expect(getGreetingPhrases('morning')).toEqual([
       'Good morning',
       'Guten Morgen',
       'Bonjour',
-      'Hi Minh',
+      'Buenos días',
+      'おはようございます',
+      'Доброе утро',
     ]);
-    expect(sequence.map((phrase) => phrase.language)).toEqual([
-      'en',
-      'de',
-      'fr',
-      'en',
+    expect(getGreetingPhrases('afternoon')).toEqual([
+      'Good afternoon',
+      'Guten Tag',
+      'Bon après-midi',
+      'Buenas tardes',
+      'こんにちは',
+      'Добрый день',
     ]);
-    expect(sequence.map((phrase) => phrase.isResting)).toEqual([
-      false,
-      false,
-      false,
-      true,
+    expect(getGreetingPhrases('evening')).toEqual([
+      'Good evening',
+      'Guten Abend',
+      'Bonsoir',
+      'Buenas noches',
+      'こんばんは',
+      'Добрый вечер',
     ]);
+  });
+
+  it('picks 3 unique shuffled phrases and settles in ~10 seconds', () => {
+    const sequence = buildGreetingSequence('morning', 'minh', () => 0.1);
+    const morningPool = getGreetingPhrases('morning');
 
     expect(GREETING_PHRASE_DURATION_MS).toBe(2500);
     expect(GREETING_TOTAL_DURATION_MS).toBe(10_000);
     expect(sequence).toHaveLength(GREETING_TOTAL_DURATION_MS / GREETING_PHRASE_DURATION_MS);
+
+    const intro = sequence.slice(0, 3);
+    expect(intro.every((p) => !p.isResting)).toBe(true);
+    expect(intro.every((p) => morningPool.includes(p.text))).toBe(true);
+    expect(new Set(intro.map((p) => p.text)).size).toBe(3);
+
+    const resting = sequence[3];
+    expect(resting).toEqual({
+      text: 'Hi Minh',
+      language: 'en',
+      isResting: true,
+    });
   });
 
-  it('uses the matching afternoon and evening translations', () => {
-    expect(
-      buildGreetingSequence('afternoon', 'Minh', () => 0.9).map((p) => p.text),
-    ).toEqual([
-      'Good afternoon',
-      'Guten Tag',
-      'Bon après-midi',
-      'Good afternoon, Minh',
-    ]);
-
-    expect(
-      buildGreetingSequence('evening', 'Minh', () => 0.2).map((p) => p.text),
-    ).toEqual(['Good evening', 'Guten Abend', 'Bonsoir', 'Hi Minh']);
-  });
-
-  it('randomizes the resting phrase between the friendly and time-based forms', () => {
-    expect(getRestingGreeting('morning', 'Minh', () => 0)).toBe('Hi Minh');
-    expect(getRestingGreeting('morning', 'Minh', () => 0.99)).toBe(
+  it('randomizes the resting phrase and always capitalizes the name', () => {
+    expect(getRestingGreeting('morning', 'minh', () => 0)).toBe('Hi Minh');
+    expect(getRestingGreeting('morning', 'minh', () => 0.99)).toBe(
       'Good morning, Minh',
+    );
+    expect(getRestingGreeting('afternoon', 'minh', () => 0.99)).toBe(
+      'Good afternoon, Minh',
+    );
+    expect(getRestingGreeting('evening', 'minh', () => 0.99)).toBe(
+      'Good evening, Minh',
     );
   });
 
-  it('derives a friendly first name with a Minh fallback', () => {
+  it('derives and capitalizes a friendly first name with a Minh fallback', () => {
+    expect(getGreetingName('minh nguyen')).toBe('Minh');
     expect(getGreetingName('Minh Nguyen')).toBe('Minh');
     expect(getGreetingName(null)).toBe('Minh');
     expect(getGreetingName('   ')).toBe('Minh');

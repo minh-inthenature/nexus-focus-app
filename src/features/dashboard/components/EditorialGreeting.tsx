@@ -124,17 +124,6 @@ export function EditorialGreeting({
     isResting: true,
   };
 
-  // Reserve the tallest possible layout (the longest phrase in the sequence)
-  // so EN → DE → FR → resting never nudges the sections below.
-  const sizerText = useMemo(
-    () =>
-      sequence.reduce(
-        (longest, item) => (item.text.length > longest.length ? item.text : longest),
-        '',
-      ),
-    [sequence],
-  );
-
   // Split the quiet summary on its separators so it wraps between statements
   // instead of splitting a count from its unit on narrow screens.
   const summarySegments = useMemo(
@@ -202,19 +191,11 @@ export function EditorialGreeting({
         aria-label={phrase.text}
         data-testid="editorial-greeting"
         className={cn(
-          'font-editorial text-4xl font-normal tracking-tight leading-tight text-foreground [.forest_&]:text-[#F0F4F2] md:text-5xl',
+          'font-editorial text-3xl font-normal tracking-tight leading-[1.15] text-foreground [.forest_&]:text-[#F0F4F2] sm:text-4xl lg:text-[42px]',
           headingClassName,
         )}
       >
-        <span className="relative block min-h-[2.875rem] md:min-h-[3.75rem]">
-          {/* Invisible sizer: permanently reserves the final layout height. */}
-          <span
-            aria-hidden="true"
-            className="invisible block select-none pointer-events-none"
-          >
-            {sizerText}
-          </span>
-
+        <span className="relative block min-h-[3.5rem] h-auto">
           {outgoing ? (
             <span
               aria-hidden="true"
@@ -224,11 +205,7 @@ export function EditorialGreeting({
             </span>
           ) : null}
 
-          <span
-            key={step}
-            aria-hidden="true"
-            className="absolute inset-x-0 top-0 block"
-          >
+          <span key={step} aria-hidden="true" className="relative block">
             <WaveText
               text={phrase.text}
               animate={!reducedMotion}
