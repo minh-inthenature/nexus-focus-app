@@ -10,12 +10,15 @@ import {
 import {
   AlignLeft,
   Archive,
+  ArrowLeft,
   CalendarPlus,
+  ChevronRight,
   Clock,
   FileCode2,
   FileText,
   FolderOpen,
   FolderPlus,
+  FolderSearch,
   Hash,
   MoreHorizontal,
   Search,
@@ -49,6 +52,28 @@ import { FolderTree } from './FolderTree';
 import { NewNoteMenu } from './NewNoteMenu';
 
 type ExplorerTab = 'files' | 'tags' | 'recent' | 'favorites';
+
+const ISOLATED_FOLDER_STORAGE_KEY = 'nexus_vault_isolated_folder_id';
+
+function loadIsolatedFolderId(): string | null {
+  try {
+    return window.sessionStorage.getItem(ISOLATED_FOLDER_STORAGE_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function saveIsolatedFolderId(folderId: string | null): void {
+  try {
+    if (folderId) {
+      window.sessionStorage.setItem(ISOLATED_FOLDER_STORAGE_KEY, folderId);
+    } else {
+      window.sessionStorage.removeItem(ISOLATED_FOLDER_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export interface NotesExplorerProps {
   onBeforeSelectNote: () => Promise<void>;
@@ -116,6 +141,9 @@ export function NotesExplorer({
   } = useNotesStore();
 
   const [activeTab, setActiveTab] = useState<ExplorerTab>('files');
+  const [isolatedFolderId, setIsolatedFolderIdState] = useState<string | null>(
+    loadIsolatedFolderId,
+  );
   const [creatingRootFolder, setCreatingRootFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [folderToDelete, setFolderToDelete] = useState<FolderRecord | null>(
@@ -142,7 +170,44 @@ export function NotesExplorer({
     };
   }, []);
 
+  const setIsolatedFolder = useCallback((folderId: string | null) => {
+    setIsolatedFolderIdState(folderId);
+    saveIsolatedFolderId(folderId);
+    if (folderId) {
+      setActiveTab('files');
+    }
+  }, []);
+
   const folderPathMap = useMemo(() => buildFolderPathMap(folders), [folders]);
+
+  const isolatedFolder = useMemo(
+    () =>
+      isolatedFolderId
+        ? folders.find((f) => f.id === isolatedFolderId) ?? null
+        : null,
+    [folders, isolatedFolderId],
+  );
+
+  const isolatedBreadcrumbs = useMemo(() => {
+    if (!isolatedFolder) return [];
+    const byId = new Map(folders.map((f) => [f.id, f]));
+    const chain: FolderRecord[] = [];
+    const seen = new Set<string>();
+    let cursor: FolderRecord | undefined = isolatedFolder;
+    while (cursor && !seen.has(cursor.id)) {
+      seen.add(cursor.id);
+      chain.push(cursor);
+      cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined;
+    }
+    return chain.reverse();
+  }, [folders, isolatedFolder]);
+
+  useEffect(() => {
+    if (isolatedFolderId && folders.length > 0 && !isolatedFolder) {
+      setIsolatedFolderIdState(null);
+      saveIsolatedFolderId(null);
+    }
+  }, [isolatedFolderId, folders.length, isolatedFolder]);
 
   const isFiltering =
     searchQuery.trim().length > 0 ||
@@ -157,7 +222,7 @@ export function NotesExplorer({
       noteTagsMap,
       query: searchQuery,
       tagFilter: selectedTag,
-      folderFilterId: selectedFolderFilterId,
+      folderFilterId: selectedFolderFilterId ?? isolatedFolder?.id ?? null,
     });
   }, [
     isFiltering,
@@ -167,6 +232,7 @@ export function NotesExplorer({
     searchQuery,
     selectedTag,
     selectedFolderFilterId,
+    isolatedFolder,
   ]);
 
   const recentNotes = useMemo(
@@ -207,14 +273,22 @@ export function NotesExplorer({
     async (inputOrFolderId: CreateNoteInput | string | null = null) => {
       await onBeforeSelectNote();
       if (typeof inputOrFolderId === 'string' || inputOrFolderId === null) {
-        await createNote({ folderId: inputOrFolderId });
+        await createNote({
+          folderId: inputOrFolderId ?? isolatedFolder?.id ?? null,
+        });
         onCloseMobile?.();
         return;
       }
-      await createNote(inputOrFolderId);
+      await createNote({
+        ...inputOrFolderId,
+        folderId:
+          inputOrFolderId.folderId !== undefined
+            ? inputOrFolderId.folderId
+            : (isolatedFolder?.id ?? null),
+      });
       onCloseMobile?.();
     },
-    [onBeforeSelectNote, createNote, onCloseMobile],
+    [onBeforeSelectNote, createNote, onCloseMobile, isolatedFolder],
   );
 
   const handleTreeCreateNote = useCallback(
@@ -305,7 +379,7 @@ export function NotesExplorer({
     setCreatingRootFolder(false);
     setNewFolderName('');
     if (trimmed) {
-      await createFolder(trimmed, null);
+      await createFolder(trimmed, isolatedFolder?.id ?? null);
       setActiveTab('files');
     }
   };
@@ -454,7 +528,11 @@ export function NotesExplorer({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search notes, #tags…"
+            placeholder={
+              isolatedFolder
+                ? `Search in ${isolatedFolder.name}…`
+                : 'Search notes, #tags…'
+            }
             aria-label="Search notes"
             className="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
@@ -506,6 +584,66 @@ export function NotesExplorer({
           <p className="text-[11px] text-muted-foreground">{importStatus}</p>
         ) : null}
       </div>
+
+      {/* Folder Isolation Header Banner */}
+      {isolatedFolder ? (
+        <div
+          data-testid="folder-isolation-banner"
+          className="border-b border-[#1E2623] bg-[#111614]/80 px-2.5 py-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              data-testid="exit-folder-isolation"
+              onClick={() => setIsolatedFolder(null)}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[#6E9E88] transition-colors hover:bg-white/[0.06] hover:text-[#E4E8E6] cursor-pointer"
+            >
+              <ArrowLeft className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>All folders</span>
+            </button>
+            <span className="rounded border border-[#1E2623] bg-[#0D1210] px-1.5 py-0.5 text-[10px] font-medium text-[#7E8B85]">
+              Isolated
+            </span>
+          </div>
+          <div className="mt-1.5 flex items-start gap-1.5 px-1 text-xs">
+            <FolderSearch
+              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6E9E88]"
+              aria-hidden="true"
+            />
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+              {isolatedBreadcrumbs.map((crumb, idx) => {
+                const isLast = idx === isolatedBreadcrumbs.length - 1;
+                return (
+                  <span
+                    key={crumb.id}
+                    className="inline-flex min-w-0 items-center gap-1"
+                  >
+                    {idx > 0 ? (
+                      <ChevronRight
+                        className="h-3 w-3 shrink-0 text-[#7E8B85]"
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                    {isLast ? (
+                      <span className="font-semibold text-[#E4E8E6] whitespace-normal break-words leading-snug">
+                        {crumb.name}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setIsolatedFolder(crumb.id)}
+                        className="text-[#7E8B85] transition-colors hover:text-[#E4E8E6] whitespace-normal break-words leading-snug cursor-pointer"
+                      >
+                        {crumb.name}
+                      </button>
+                    )}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {/* Mode Tabs when not actively searching */}
       {!isFiltering ? (
@@ -583,44 +721,44 @@ export function NotesExplorer({
                         : 'hover:bg-accent/60 [.forest_&]:hover:bg-white/[0.05]',
                     )}
                   >
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                    <div className="flex items-start gap-1.5 text-xs font-medium text-foreground">
                       {isCanvas ? (
                         <Shapes
-                          className="h-3.5 w-3.5 shrink-0 text-primary/85"
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary/85"
                           aria-hidden="true"
                         />
                       ) : codeMeta ? (
                         <FileCode2
-                          className="h-3.5 w-3.5 shrink-0 text-primary/85"
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary/85"
                           aria-hidden="true"
                         />
                       ) : isText ? (
                         <AlignLeft
-                          className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground"
                           aria-hidden="true"
                         />
                       ) : (
                         <FileText
-                          className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground"
                           aria-hidden="true"
                         />
                       )}
-                      <span className="min-w-0 flex-1 truncate">
+                      <span className="min-w-0 flex-1 whitespace-normal break-words leading-snug">
                         <HighlightMatch
                           text={result.note.title}
                           query={searchQuery}
                         />
                       </span>
                       {isCanvas ? (
-                        <span className="shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
+                        <span className="mt-0.5 shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
                           CANVAS
                         </span>
                       ) : codeMeta ? (
-                        <span className="shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
+                        <span className="mt-0.5 shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
                           {codeMeta.badge}
                         </span>
                       ) : isText ? (
-                        <span className="shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
+                        <span className="mt-0.5 shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
                           TXT
                         </span>
                       ) : null}
@@ -659,7 +797,9 @@ export function NotesExplorer({
               notes={notes}
               activeNoteId={activeNoteId}
               expandedFolderIds={expandedFolderIds}
+              isolatedFolderId={isolatedFolder?.id ?? null}
               onToggleFolder={toggleFolderExpanded}
+              onIsolateFolder={setIsolatedFolder}
               onSelectNote={handleTreeSelectNote}
               onCreateNote={handleTreeCreateNote}
               onCreateSubfolder={handleTreeCreateSubfolder}
@@ -743,7 +883,7 @@ export function NotesExplorer({
                       setContextMenu({ note, x: e.clientX, y: e.clientY });
                     }}
                     className={cn(
-                      'group flex w-full items-center justify-between gap-1.5 rounded-md px-2 py-1.5 text-left text-xs transition-colors',
+                      'group flex w-full items-start justify-between gap-1.5 rounded-md px-2 py-1.5 text-left text-xs transition-colors',
                       note.id === activeNoteId
                         ? 'bg-accent text-accent-foreground [.forest_&]:bg-[#18221E] [.forest_&]:text-[#8AB8A3] [.forest_&]:shadow-[inset_2px_0_0_#8AB8A3]'
                         : 'text-sidebar-foreground/85 hover:bg-accent/60 [.forest_&]:hover:bg-white/[0.05]',
@@ -752,45 +892,47 @@ export function NotesExplorer({
                     <button
                       type="button"
                       onClick={() => void handleSelectNote(note.id)}
-                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+                      className="flex min-w-0 flex-1 items-start gap-1.5 text-left cursor-pointer"
                     >
                       {isCanvas ? (
                         <Shapes
-                          className="h-3 w-3 shrink-0 text-primary/85"
+                          className="mt-0.5 h-3 w-3 shrink-0 text-primary/85"
                           aria-hidden="true"
                         />
                       ) : codeMeta ? (
                         <FileCode2
-                          className="h-3 w-3 shrink-0 text-primary/85"
+                          className="mt-0.5 h-3 w-3 shrink-0 text-primary/85"
                           aria-hidden="true"
                         />
                       ) : isText ? (
                         <AlignLeft
-                          className="h-3 w-3 shrink-0 text-muted-foreground"
+                          className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground"
                           aria-hidden="true"
                         />
                       ) : (
                         <Clock
-                          className="h-3 w-3 shrink-0 text-muted-foreground"
+                          className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground"
                           aria-hidden="true"
                         />
                       )}
-                      <span className="min-w-0 flex-1 truncate">{note.title}</span>
+                      <span className="min-w-0 flex-1 whitespace-normal break-words leading-snug">
+                        {note.title}
+                      </span>
                       {isCanvas ? (
-                        <span className="shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
+                        <span className="mt-0.5 shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
                           CANVAS
                         </span>
                       ) : codeMeta ? (
-                        <span className="shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
+                        <span className="mt-0.5 shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
                           {codeMeta.badge}
                         </span>
                       ) : isText ? (
-                        <span className="shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
+                        <span className="mt-0.5 shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
                           TXT
                         </span>
                       ) : null}
                     </button>
-                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground group-hover:hidden">
+                    <span className="mt-0.5 shrink-0 font-mono text-[10px] text-muted-foreground group-hover:hidden">
                       {note.updatedAt.slice(5, 10)}
                     </span>
                     <button
@@ -805,7 +947,7 @@ export function NotesExplorer({
                         });
                       }}
                       aria-label={`More actions for ${note.title}`}
-                      className="hidden h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground group-hover:flex hover:bg-background/60 hover:text-foreground cursor-pointer"
+                      className="mt-0.5 hidden h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground group-hover:flex hover:bg-background/60 hover:text-foreground cursor-pointer"
                     >
                       <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -857,7 +999,7 @@ export function NotesExplorer({
                       setContextMenu({ note, x: e.clientX, y: e.clientY });
                     }}
                     className={cn(
-                      'group flex w-full items-center justify-between gap-1.5 rounded-md px-2 py-1.5 text-left text-xs transition-colors',
+                      'group flex w-full items-start justify-between gap-1.5 rounded-md px-2 py-1.5 text-left text-xs transition-colors',
                       note.id === activeNoteId
                         ? 'bg-accent text-accent-foreground [.forest_&]:bg-[#18221E] [.forest_&]:text-[#8AB8A3] [.forest_&]:shadow-[inset_2px_0_0_#8AB8A3]'
                         : 'text-sidebar-foreground/85 hover:bg-accent/60 [.forest_&]:hover:bg-white/[0.05]',
@@ -866,23 +1008,25 @@ export function NotesExplorer({
                     <button
                       type="button"
                       onClick={() => void handleSelectNote(note.id)}
-                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+                      className="flex min-w-0 flex-1 items-start gap-1.5 text-left cursor-pointer"
                     >
                       <Star
-                        className="h-3 w-3 shrink-0 fill-current text-amber-500"
+                        className="mt-0.5 h-3 w-3 shrink-0 fill-current text-amber-500"
                         aria-hidden="true"
                       />
-                      <span className="min-w-0 flex-1 truncate">{note.title}</span>
+                      <span className="min-w-0 flex-1 whitespace-normal break-words leading-snug">
+                        {note.title}
+                      </span>
                       {isCanvas ? (
-                        <span className="shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
+                        <span className="mt-0.5 shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
                           CANVAS
                         </span>
                       ) : codeMeta ? (
-                        <span className="shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
+                        <span className="mt-0.5 shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
                           {codeMeta.badge}
                         </span>
                       ) : isText ? (
-                        <span className="shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
+                        <span className="mt-0.5 shrink-0 rounded border border-border/80 bg-background/70 px-1 font-mono text-[9px] text-muted-foreground">
                           TXT
                         </span>
                       ) : null}
@@ -899,7 +1043,7 @@ export function NotesExplorer({
                         });
                       }}
                       aria-label={`More actions for ${note.title}`}
-                      className="hidden h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground group-hover:flex hover:bg-background/60 hover:text-foreground cursor-pointer"
+                      className="mt-0.5 hidden h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground group-hover:flex hover:bg-background/60 hover:text-foreground cursor-pointer"
                     >
                       <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -929,6 +1073,9 @@ export function NotesExplorer({
         onConfirm={async (folderId, mode) => {
           await onBeforeSelectNote();
           await deleteFolder(folderId, mode);
+          if (isolatedBreadcrumbs.some((f) => f.id === folderId)) {
+            setIsolatedFolder(null);
+          }
         }}
         onClose={() => setFolderToDelete(null)}
       />

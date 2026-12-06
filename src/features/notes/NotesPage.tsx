@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import {
   CalendarPlus,
   FileText,
@@ -15,9 +21,40 @@ import { NoteEditorWorkspace } from './components/NoteEditorWorkspace';
 import { NotesExplorer } from './components/NotesExplorer';
 import { useNotesStore } from './stores/useNotesStore';
 
+const DEFAULT_VAULT_WIDTH = 260;
+const MIN_VAULT_WIDTH = 200;
+const MAX_VAULT_WIDTH = 480;
+const VAULT_WIDTH_STORAGE_KEY = 'nexus_vault_width';
+
+function clampVaultWidth(width: number): number {
+  return Math.min(MAX_VAULT_WIDTH, Math.max(MIN_VAULT_WIDTH, Math.round(width)));
+}
+
+function loadVaultWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(VAULT_WIDTH_STORAGE_KEY);
+    if (!raw) return DEFAULT_VAULT_WIDTH;
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) {
+      return clampVaultWidth(parsed);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_VAULT_WIDTH;
+}
+
+function saveVaultWidth(width: number): void {
+  try {
+    window.localStorage.setItem(VAULT_WIDTH_STORAGE_KEY, String(width));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 /**
  * Obsidian-inspired Notes & Markdown Knowledge Management workspace.
- * Integrates a collapsible file/tag/search explorer with a CodeMirror 6
+ * Integrates a collapsible, resizable Vault explorer with a CodeMirror 6
  * editor and live Markdown preview backed by IndexedDB.
  */
 export function NotesPage() {
@@ -41,10 +78,64 @@ export function NotesPage() {
     openDailyNote,
   } = useNotesStore();
 
+  const [vaultWidth, setVaultWidth] = useState<number>(loadVaultWidth);
+  const [isResizingVault, setIsResizingVault] = useState(false);
+
   const flushSignalRef = useRef<(() => Promise<void>) | null>(null);
   const prevRouteNoteIdRef = useRef<string | undefined>(routeNoteId);
   const prevActiveNoteIdRef = useRef<string | null>(activeNoteId);
   const didInitialSyncRef = useRef(false);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.();
+    };
+  }, []);
+
+  const handleVaultResizeMouseDown = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      const startX = event.clientX;
+      const startWidth = vaultWidth;
+      let latestWidth = startWidth;
+
+      const prevUserSelect = document.body.style.userSelect;
+      const prevCursor = document.body.style.cursor;
+      document.body.style.userSelect = 'none';
+      document.body.style.cursor = 'col-resize';
+      setIsResizingVault(true);
+
+      const handleMouseMove = (moveEvent: MouseEvent) => {
+        latestWidth = clampVaultWidth(startWidth + (moveEvent.clientX - startX));
+        setVaultWidth(latestWidth);
+      };
+
+      const cleanup = () => {
+        window.removeEventListener('mousemove', handleMouseMove);
+        window.removeEventListener('mouseup', handleMouseUp);
+        document.body.style.userSelect = prevUserSelect;
+        document.body.style.cursor = prevCursor;
+        setIsResizingVault(false);
+        resizeCleanupRef.current = null;
+      };
+
+      const handleMouseUp = () => {
+        cleanup();
+        saveVaultWidth(latestWidth);
+      };
+
+      resizeCleanupRef.current = cleanup;
+      window.addEventListener('mousemove', handleMouseMove);
+      window.addEventListener('mouseup', handleMouseUp);
+    },
+    [vaultWidth],
+  );
+
+  const handleVaultResizeDoubleClick = useCallback(() => {
+    setVaultWidth(DEFAULT_VAULT_WIDTH);
+    saveVaultWidth(DEFAULT_VAULT_WIDTH);
+  }, []);
 
   const flushActiveSave = useCallback(async () => {
     if (flushSignalRef.current) {
@@ -150,11 +241,35 @@ export function NotesPage() {
         isFullscreen && 'fixed inset-0 z-50',
       )}
     >
-      {/* Desktop persistent collapsible Vault sidebar */}
+      {/* Desktop persistent collapsible & resizable Vault sidebar */}
       {!explorerCollapsed && !isFullscreen ? (
-        <div className="hidden h-full md:flex">
-          <NotesExplorer onBeforeSelectNote={flushActiveSave} />
-        </div>
+        <>
+          <div
+            className="hidden h-full shrink-0 md:flex"
+            style={{ width: `${vaultWidth}px` }}
+          >
+            <NotesExplorer
+              onBeforeSelectNote={flushActiveSave}
+              className="w-full border-r-0"
+            />
+          </div>
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize vault sidebar"
+            aria-valuemin={MIN_VAULT_WIDTH}
+            aria-valuemax={MAX_VAULT_WIDTH}
+            aria-valuenow={vaultWidth}
+            data-testid="vault-resize-handle"
+            title="Drag to resize · Double-click to reset"
+            onMouseDown={handleVaultResizeMouseDown}
+            onDoubleClick={handleVaultResizeDoubleClick}
+            className={cn(
+              'hidden h-full w-1 shrink-0 cursor-col-resize border-r border-border transition-colors hover:bg-[#6E9E88]/50 md:block [.forest_&]:border-[#1E2623]',
+              isResizingVault && 'bg-[#6E9E88]/50',
+            )}
+          />
+        </>
       ) : null}
 
       {/* Mobile slide-over Vault sidebar drawer (< 768px) */}
