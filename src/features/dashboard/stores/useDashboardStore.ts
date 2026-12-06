@@ -1,27 +1,18 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-export type DashboardSectionId =
-  | 'overview'
-  | 'schedule'
-  | 'upcoming'
-  | 'tasks'
-  | 'activity';
+export type DashboardSectionId = 'tasks' | 'schedule' | 'notes';
 
 export const DASHBOARD_SECTION_LABELS: Record<DashboardSectionId, string> = {
-  overview: "Today's Overview",
+  tasks: "Today's Focus",
   schedule: "Today's Schedule",
-  upcoming: 'Upcoming Events',
-  tasks: 'Task Overview',
-  activity: 'Recent Activity',
+  notes: 'Pick up where you left off',
 };
 
 export const DEFAULT_DASHBOARD_SECTION_ORDER: readonly DashboardSectionId[] = [
-  'overview',
-  'schedule',
-  'upcoming',
   'tasks',
-  'activity',
+  'schedule',
+  'notes',
 ];
 
 const VALID_SECTION_SET = new Set<string>(DEFAULT_DASHBOARD_SECTION_ORDER);

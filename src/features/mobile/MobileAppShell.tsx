@@ -204,7 +204,12 @@ export function MobileAppShell() {
             />
           )
         ) : (
-          <MobileTodayView />
+          <MobileTodayView
+            onOpenNote={(noteId) => {
+              navigate('/notes');
+              setEditingNoteId(noteId);
+            }}
+          />
         )}
       </main>
 

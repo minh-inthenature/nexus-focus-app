@@ -9,11 +9,13 @@ import {
 import { expandRecurringEventsForWindow } from '@/features/calendar/utils/recurrence';
 import {
   isTaskDueToday,
+  isTaskInBacklog,
   isTaskOverdue,
 } from '@/features/tasks/utils/taskFilters';
 import type {
   CalendarEventRecord,
   NoteRecord,
+  TaskPriority,
   TaskRecord,
 } from '@/services/storage/db';
 
@@ -219,6 +221,125 @@ export function selectRecentNotes(
     .slice(0, limit);
 }
 
+export type EditorialTaskGroupKey =
+  | 'overdue'
+  | 'dueToday'
+  | 'inProgress'
+  | 'active';
+
+export type EditorialTaskTone = 'overdue' | 'sage' | 'muted';
+
+export interface EditorialTaskGroup {
+  readonly key: EditorialTaskGroupKey;
+  readonly label: string;
+  readonly tone: EditorialTaskTone;
+  readonly tasks: readonly TaskRecord[];
+}
+
+export interface TodayFocusGroups {
+  /** Capped, non-empty groups in editorial priority order. */
+  readonly groups: readonly EditorialTaskGroup[];
+  /** Total matching tasks before the display cap (used by the subtitle). */
+  readonly totalCount: number;
+}
+
+const EDITORIAL_PRIORITY_WEIGHT: Record<TaskPriority, number> = {
+  high: 0,
+  medium: 1,
+  low: 2,
+};
+
+function sortEditorialTasks(tasks: TaskRecord[]): TaskRecord[] {
+  return tasks.sort((a, b) => {
+    const starDiff = (b.isStarred ? 1 : 0) - (a.isStarred ? 1 : 0);
+    if (starDiff !== 0) return starDiff;
+
+    const priorityDiff =
+      EDITORIAL_PRIORITY_WEIGHT[a.priority] - EDITORIAL_PRIORITY_WEIGHT[b.priority];
+    if (priorityDiff !== 0) return priorityDiff;
+
+    const dueA = a.dueDate ?? a.startDate ?? '9999-12-31';
+    const dueB = b.dueDate ?? b.startDate ?? '9999-12-31';
+    if (dueA !== dueB) return dueA.localeCompare(dueB);
+
+    return b.updatedAt.localeCompare(a.updatedAt);
+  });
+}
+
+export interface SelectTodayFocusOptions {
+  /** Maximum rows surfaced per group (default 4). */
+  readonly perGroupLimit?: number;
+  /** Maximum rows surfaced across all groups (default 8). */
+  readonly maxItems?: number;
+}
+
+/**
+ * Buckets today's active work for the editorial `Today's Focus` card into
+ * Overdue → Due today → In progress → Active, with starred and high-priority
+ * tasks floating to the top of each group.
+ */
+export function selectTodayFocusGroups(
+  tasks: readonly TaskRecord[],
+  todayKey: string,
+  options: SelectTodayFocusOptions = {},
+): TodayFocusGroups {
+  const perGroupLimit = Math.max(0, options.perGroupLimit ?? 4);
+  const maxItems = Math.max(0, options.maxItems ?? 8);
+
+  const overdue: TaskRecord[] = [];
+  const dueToday: TaskRecord[] = [];
+  const inProgress: TaskRecord[] = [];
+  const active: TaskRecord[] = [];
+
+  for (const task of tasks) {
+    if (task.status === 'done' || isTaskInBacklog(task)) continue;
+
+    if (isTaskOverdue(task, todayKey)) {
+      overdue.push(task);
+    } else if (isTaskDueToday(task, todayKey)) {
+      dueToday.push(task);
+    } else if (task.status === 'in_progress') {
+      inProgress.push(task);
+    } else {
+      active.push(task);
+    }
+  }
+
+  const totalCount =
+    overdue.length + dueToday.length + inProgress.length + active.length;
+
+  const candidates: Array<{
+    key: EditorialTaskGroupKey;
+    label: string;
+    tone: EditorialTaskTone;
+    items: TaskRecord[];
+  }> = [
+    { key: 'overdue', label: 'Overdue', tone: 'overdue', items: overdue },
+    { key: 'dueToday', label: 'Due today', tone: 'sage', items: dueToday },
+    { key: 'inProgress', label: 'In progress', tone: 'sage', items: inProgress },
+    { key: 'active', label: 'Active', tone: 'muted', items: active },
+  ];
+
+  const groups: EditorialTaskGroup[] = [];
+  let remaining = maxItems;
+
+  for (const candidate of candidates) {
+    if (remaining <= 0) break;
+    const sorted = sortEditorialTasks(candidate.items);
+    const visible = sorted.slice(0, Math.min(perGroupLimit, remaining));
+    if (visible.length === 0) continue;
+    remaining -= visible.length;
+    groups.push({
+      key: candidate.key,
+      label: candidate.label,
+      tone: candidate.tone,
+      tasks: visible,
+    });
+  }
+
+  return { groups, totalCount };
+}
+
 /**
  * Derives a lightweight unified activity stream from existing record timestamps
  * and revisions without introducing an extra event-sourcing table.
@@ -291,7 +412,8 @@ export function selectRecentActivity(
 }
 
 /**
- * Formats an ISO timestamp into a concise local time or relative date string.
+ * Formats an ISO timestamp into a calm relative label: `Just now`, `5m ago`,
+ * a same-day clock time, `Yesterday`, `3d ago`, then a short calendar date.
  */
 export function formatRelativeTimestamp(
   iso: string,
@@ -315,5 +437,26 @@ export function formatRelativeTimestamp(
     });
   }
 
-  return targetKey;
+  const nowMidnight = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  ).getTime();
+  const targetMidnight = new Date(
+    target.getFullYear(),
+    target.getMonth(),
+    target.getDate(),
+  ).getTime();
+  const dayDiff = Math.round((nowMidnight - targetMidnight) / 86_400_000);
+
+  if (dayDiff === 1) return 'Yesterday';
+  if (dayDiff > 1 && dayDiff < 7) return `${dayDiff}d ago`;
+  if (dayDiff < 0 && dayDiff > -7) return `${Math.abs(dayDiff)}d from now`;
+
+  const sameYear = target.getFullYear() === now.getFullYear();
+  return target.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  });
 }

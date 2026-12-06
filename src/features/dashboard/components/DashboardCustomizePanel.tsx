@@ -28,15 +28,15 @@ export function DashboardCustomizePanel({
   return (
     <section
       aria-label="Customize dashboard layout"
-      className="rounded-xl border border-border bg-card p-4"
+      className="rounded-2xl border border-border bg-card p-5"
     >
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-xs font-semibold tracking-wider text-foreground uppercase">
-            Dashboard Sections
+            Home sections
           </h2>
-          <p className="text-xs text-muted-foreground">
-            Show, hide, or reorder panels. Saved automatically on this device.
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Show, hide, or reorder your three sections. Saved on this device.
           </p>
         </div>
 

@@ -3,34 +3,41 @@ import { AlertCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { LoadingState } from '@/components/common/LoadingState';
 import { useCalendarStore } from '@/features/calendar/stores/useCalendarStore';
+import { useFocusStore } from '@/features/focus/stores/useFocusStore';
+import { formatFocusedToday } from '@/features/focus/utils/focusUtils';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
 import { useTasksStore } from '@/features/tasks/stores/useTasksStore';
 import { getTodayDateString } from '@/features/tasks/utils/taskFilters';
-import { formatFullDate, getTimeOfDayGreeting } from '@/utils/date';
+import { buildFolderPathMap } from '@/services';
+import { useAuthStore } from '@/stores/useAuthStore';
+import { formatEditorialDate } from '@/utils/date';
 import { DashboardCustomizePanel } from './components/DashboardCustomizePanel';
 import { DashboardHeader } from './components/DashboardHeader';
-import { RecentActivityWidget } from './components/RecentActivityWidget';
-import { TaskOverviewWidget } from './components/TaskOverviewWidget';
-import { TodayOverviewStrip } from './components/TodayOverviewStrip';
-import { TodayScheduleWidget } from './components/TodayScheduleWidget';
-import { UpcomingEventsWidget } from './components/UpcomingEventsWidget';
+import { RecentNotesGrid } from './components/RecentNotesGrid';
+import { TodayFocusCard } from './components/TodayFocusCard';
+import { TodayScheduleTimeline } from './components/TodayScheduleTimeline';
 import { useDashboardStore } from './stores/useDashboardStore';
 import {
-  computeDashboardMetrics,
-  selectDashboardTaskBuckets,
-  selectRecentActivity,
+  selectRecentNotes,
+  selectTodayFocusGroups,
   selectTodaysEvents,
   selectUpcomingEvents,
 } from './utils/dashboardSelectors';
+import {
+  buildStatusSummary,
+  getGreetingName,
+} from './utils/editorialGreeting';
 
 /**
- * Minimalist, Linear/Notion-inspired unified Home dashboard deriving live metrics,
- * schedule, tasks, and activity directly from existing IndexedDB stores.
+ * Editorial Home: a serif EN/DE/FR greeting over a quiet status line, followed
+ * by Today's Focus, Today's Schedule, and the most recently edited notes.
+ * Every panel derives live data from the local-first IndexedDB stores.
  */
 export function HomePage() {
   const navigate = useNavigate();
 
   const notes = useNotesStore((state) => state.notes);
+  const folders = useNotesStore((state) => state.folders);
   const notesInitialized = useNotesStore((state) => state.initialized);
   const notesLoading = useNotesStore((state) => state.loading);
   const notesError = useNotesStore((state) => state.saveError);
@@ -44,6 +51,7 @@ export function HomePage() {
   const tasksError = useTasksStore((state) => state.error);
   const initializeTasks = useTasksStore((state) => state.initialize);
   const toggleTaskCompleted = useTasksStore((state) => state.toggleCompleted);
+  const createTask = useTasksStore((state) => state.createTask);
   const openCreateTaskModal = useTasksStore((state) => state.openCreateModal);
 
   const events = useCalendarStore((state) => state.events);
@@ -53,6 +61,13 @@ export function HomePage() {
   const initializeEvents = useCalendarStore((state) => state.initialize);
   const openCreateEventModal = useCalendarStore(
     (state) => state.openCreateModal,
+  );
+
+  const focusSessions = useFocusStore((state) => state.sessions);
+  const initializeFocus = useFocusStore((state) => state.initialize);
+
+  const displayName = useAuthStore(
+    (state) => state.session?.user.displayName ?? null,
   );
 
   const {
@@ -69,42 +84,38 @@ export function HomePage() {
     void initializeNotes();
     void initializeTasks();
     void initializeEvents();
-  }, [initializeNotes, initializeTasks, initializeEvents]);
+    void initializeFocus();
+  }, [initializeNotes, initializeTasks, initializeEvents, initializeFocus]);
 
   const now = new Date();
   const todayKey = getTodayDateString(now);
-  const greeting = getTimeOfDayGreeting(now);
-  const formattedDate = formatFullDate(now);
+  const greetingName = useMemo(() => getGreetingName(displayName), [displayName]);
 
-  const notesById = useMemo(
-    () => new Map(notes.map((n) => [n.id, n])),
-    [notes],
-  );
-  const tasksById = useMemo(
-    () => new Map(tasks.map((t) => [t.id, t])),
-    [tasks],
-  );
-
-  const metrics = useMemo(
-    () => computeDashboardMetrics(tasks, events, todayKey),
-    [tasks, events, todayKey],
+  const focusGroups = useMemo(
+    () => selectTodayFocusGroups(tasks, todayKey),
+    [tasks, todayKey],
   );
   const todaysEvents = useMemo(
     () => selectTodaysEvents(events, todayKey),
     [events, todayKey],
   );
-  const upcomingEvents = useMemo(
-    () => selectUpcomingEvents(events, todayKey, 7, 5),
+  const nextEvents = useMemo(
+    () => selectUpcomingEvents(events, todayKey, 7, 2),
     [events, todayKey],
   );
-  const taskBuckets = useMemo(
-    () => selectDashboardTaskBuckets(tasks, todayKey),
-    [tasks, todayKey],
+  const recentNotes = useMemo(() => selectRecentNotes(notes, 6), [notes]);
+  const folderPaths = useMemo(() => buildFolderPathMap(folders), [folders]);
+  const focusedToday = useMemo(
+    () => formatFocusedToday(focusSessions, todayKey),
+    [focusSessions, todayKey],
   );
-  const recentActivity = useMemo(
-    () => selectRecentActivity(notes, tasks, events, 8),
-    [notes, tasks, events],
-  );
+
+  const statusSummary = buildStatusSummary({
+    dateLabel: formatEditorialDate(now),
+    activeTaskCount: focusGroups.totalCount,
+    todayEventCount: todaysEvents.length,
+    focusedLabel: focusedToday,
+  });
 
   const combinedError = notesError || tasksError || eventsError;
   const coldLoading =
@@ -139,55 +150,24 @@ export function HomePage() {
     void openDailyNote().then((daily) => navigate(`/notes/${daily.id}`));
   };
 
+  const handleQuickAddTask = async (title: string) => {
+    await createTask({
+      title,
+      dueDate: todayKey,
+      isBacklog: false,
+    });
+  };
+
   const visibleOrder = sectionOrder.filter(
     (id) => !hiddenSections.includes(id),
   );
-  const showOverview = visibleOrder.includes('overview');
-  const showSchedule = visibleOrder.includes('schedule');
-  const showUpcoming = visibleOrder.includes('upcoming');
-  const showTasks = visibleOrder.includes('tasks');
-  const showActivity = visibleOrder.includes('activity');
-
-  // Preserve custom vertical ordering between Today's Schedule & Upcoming Events in left column
-  const leftColumnOrder = visibleOrder.filter(
-    (id) => id === 'schedule' || id === 'upcoming',
-  );
-  const hasTwoColContent = leftColumnOrder.length > 0 || showTasks;
-
-  // Determine high-level ordering of overview vs 2-col main area vs activity
-  const showOverviewAfterMain =
-    showOverview &&
-    visibleOrder.indexOf('overview') >
-      Math.max(
-        visibleOrder.indexOf('schedule'),
-        visibleOrder.indexOf('upcoming'),
-        visibleOrder.indexOf('tasks'),
-      );
-  const showActivityBeforeMain =
-    showActivity &&
-    visibleOrder.indexOf('activity') <
-      Math.min(
-        ...[
-          visibleOrder.indexOf('schedule'),
-          visibleOrder.indexOf('upcoming'),
-          visibleOrder.indexOf('tasks'),
-        ].filter((i) => i !== -1),
-      );
-
-  const overviewBlock = showOverview ? (
-    <TodayOverviewStrip metrics={metrics} todayKey={todayKey} />
-  ) : null;
-
-  const activityBlock = showActivity ? (
-    <RecentActivityWidget items={recentActivity} />
-  ) : null;
 
   return (
-    <div className="space-y-8">
+    <div className="mx-auto w-full max-w-4xl space-y-8">
       <DashboardHeader
-        greeting={greeting}
-        formattedDate={formattedDate}
-        metrics={metrics}
+        now={now}
+        name={greetingName}
+        summary={statusSummary}
         customizeOpen={customizeOpen}
         onToggleCustomize={() => setCustomizeOpen(!customizeOpen)}
         onNewNote={handleNewNote}
@@ -199,10 +179,10 @@ export function HomePage() {
       {combinedError ? (
         <div
           role="alert"
-          className="flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-foreground"
+          className="flex items-center gap-2 rounded-xl border border-[#D4846A]/35 bg-[#D4846A]/10 px-3.5 py-2.5 text-xs text-foreground"
         >
           <AlertCircle
-            className="h-3.5 w-3.5 shrink-0 text-destructive"
+            className="h-3.5 w-3.5 shrink-0 text-[#D4846A]"
             aria-hidden="true"
           />
           <span>{combinedError}</span>
@@ -220,61 +200,51 @@ export function HomePage() {
       ) : null}
 
       {visibleOrder.length === 0 ? (
-        <div className="rounded-lg border border-border/70 px-6 py-8 text-center">
+        <div className="rounded-2xl border border-border bg-card px-6 py-10 text-center">
           <p className="text-sm font-medium text-foreground">
-            All dashboard sections are currently hidden
+            Everything is tucked away
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Open Customize above to show panels or restore the default layout.
+            Open Customize above to bring a section back into your day.
           </p>
         </div>
       ) : (
         <div className="space-y-8">
-          {!showOverviewAfterMain ? overviewBlock : null}
-          {showActivityBeforeMain ? activityBlock : null}
+          {visibleOrder.map((sectionId) => {
+            if (sectionId === 'tasks') {
+              return (
+                <TodayFocusCard
+                  key="tasks"
+                  data={focusGroups}
+                  hasAnyTasks={tasks.length > 0}
+                  onToggleComplete={toggleTaskCompleted}
+                  onOpenTask={(task) => navigate(`/tasks?taskId=${task.id}`)}
+                  onCreateTask={handleQuickAddTask}
+                />
+              );
+            }
 
-          {hasTwoColContent ? (
-            <div className="grid grid-cols-1 gap-8 lg:grid-cols-2 lg:items-start">
-              {leftColumnOrder.length > 0 ? (
-                <div className="space-y-8">
-                  {leftColumnOrder.map((id) =>
-                    id === 'schedule' && showSchedule ? (
-                      <TodayScheduleWidget
-                        key="schedule"
-                        todayKey={todayKey}
-                        events={todaysEvents}
-                        notesById={notesById}
-                        tasksById={tasksById}
-                        onCreateEvent={handleNewEvent}
-                      />
-                    ) : id === 'upcoming' && showUpcoming ? (
-                      <UpcomingEventsWidget
-                        key="upcoming"
-                        events={upcomingEvents}
-                        onCreateEvent={handleNewEvent}
-                      />
-                    ) : null,
-                  )}
-                </div>
-              ) : null}
+            if (sectionId === 'schedule') {
+              return (
+                <TodayScheduleTimeline
+                  key="schedule"
+                  todayKey={todayKey}
+                  todayEvents={todaysEvents}
+                  nextEvents={nextEvents}
+                  onCreateEvent={handleNewEvent}
+                />
+              );
+            }
 
-              {showTasks ? (
-                <div className={leftColumnOrder.length === 0 ? 'lg:col-span-2' : ''}>
-                  <TaskOverviewWidget
-                    buckets={taskBuckets}
-                    hasAnyTasks={tasks.length > 0}
-                    onToggleComplete={async (taskId) => {
-                      await toggleTaskCompleted(taskId);
-                    }}
-                    onCreateTask={handleNewTask}
-                  />
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-
-          {showOverviewAfterMain ? overviewBlock : null}
-          {!showActivityBeforeMain ? activityBlock : null}
+            return (
+              <RecentNotesGrid
+                key="notes"
+                notes={recentNotes}
+                folderPaths={folderPaths}
+                onCreateNote={handleNewNote}
+              />
+            );
+          })}
         </div>
       )}
     </div>
