@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 import type {
   TaskFilterPreset,
   TaskSortBy,
+  TaskStatusFilter,
 } from '@/features/tasks/utils/taskFilters';
 import {
   createTask as repoCreateTask,
@@ -14,13 +15,12 @@ import {
   type CreateTaskInput,
   type TaskPriority,
   type TaskRecord,
-  type TaskStatus,
   type UpdateTaskPatch,
 } from '@/services';
 import { useAuthStore } from '@/stores/useAuthStore';
 
 export type TaskViewMode = 'list' | 'board' | 'schedule';
-export type TaskGroupByMode = 'group' | 'none';
+export type TaskGroupByMode = 'group' | 'none' | 'priority';
 export type TaskSaveStatus = 'saved' | 'saving' | 'error';
 
 interface TasksStoreState {
@@ -33,7 +33,7 @@ interface TasksStoreState {
   viewMode: TaskViewMode;
   groupBy: TaskGroupByMode;
   preset: TaskFilterPreset;
-  statusFilter: TaskStatus | 'all';
+  statusFilter: TaskStatusFilter;
   priorityFilter: TaskPriority | 'all';
   tagFilter: string | null;
   categoryFilter: string | null;
@@ -52,7 +52,7 @@ interface TasksStoreState {
   setGroupBy: (mode: TaskGroupByMode) => void;
   toggleGroupBy: () => void;
   setPreset: (preset: TaskFilterPreset) => void;
-  setStatusFilter: (status: TaskStatus | 'all') => void;
+  setStatusFilter: (status: TaskStatusFilter) => void;
   setPriorityFilter: (priority: TaskPriority | 'all') => void;
   setTagFilter: (tag: string | null) => void;
   setCategoryFilter: (category: string | null) => void;

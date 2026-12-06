@@ -231,6 +231,15 @@ export const FolderTree = memo(function FolderTree({
     const codeMeta = isCodeNote(note)
       ? getCodeLanguageMeta(getNoteLanguage(note))
       : null;
+    const NoteIcon = note.isDaily
+      ? Calendar
+      : isCanvas
+        ? Shapes
+        : codeMeta
+          ? FileCode2
+          : isText
+            ? AlignLeft
+            : FileText;
 
     return (
       <div
@@ -248,10 +257,10 @@ export const FolderTree = memo(function FolderTree({
         }}
         style={{ paddingLeft: `${depth * 14 + 8}px` }}
         className={cn(
-          'group flex items-start justify-between gap-1 rounded-md py-1.5 pr-1.5 text-[13px] transition-colors',
+          'group flex items-start justify-between gap-1 rounded-md py-1.5 pr-1.5 text-[12.5px] font-normal transition-colors',
           isActive
-            ? 'bg-accent text-accent-foreground [.forest_&]:bg-[#18221E] [.forest_&]:text-[#8AB8A3] [.forest_&]:shadow-[inset_2px_0_0_#8AB8A3]'
-            : 'text-sidebar-foreground/85 hover:bg-accent/60 hover:text-accent-foreground [.forest_&]:text-[#E4E8E6]/85 [.forest_&]:hover:bg-white/[0.05] [.forest_&]:hover:text-[#E4E8E6]',
+            ? 'bg-accent text-accent-foreground [.forest_&]:bg-[#18221E] [.forest_&]:text-[#6E9E88] [.forest_&]:shadow-[inset_2px_0_0_#6E9E88]'
+            : 'text-sidebar-foreground/85 hover:bg-accent/60 hover:text-accent-foreground [.forest_&]:text-[#96A39C] [.forest_&]:hover:bg-white/[0.05] [.forest_&]:hover:text-[#E4E8E6]',
         )}
       >
         {isRenaming ? (
@@ -274,57 +283,18 @@ export const FolderTree = memo(function FolderTree({
               onClick={() => onSelectNote(note.id)}
               className="flex min-w-0 flex-1 items-start gap-1.5 text-left cursor-pointer"
             >
-              {note.isDaily ? (
-                <Calendar
-                  className={cn(
-                    'mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground',
-                    isActive
-                      ? '[.forest_&]:text-[#8AB8A3]'
-                      : '[.forest_&]:text-[#6E7D76]',
-                  )}
-                  aria-hidden="true"
-                />
-              ) : isCanvas ? (
-                <Shapes
-                  className={cn(
-                    'mt-0.5 h-3.5 w-3.5 shrink-0 text-primary/85',
-                    isActive
-                      ? '[.forest_&]:text-[#8AB8A3]'
-                      : '[.forest_&]:text-[#6E7D76]',
-                  )}
-                  aria-hidden="true"
-                />
-              ) : codeMeta ? (
-                <FileCode2
-                  className={cn(
-                    'mt-0.5 h-3.5 w-3.5 shrink-0 text-primary/85',
-                    isActive
-                      ? '[.forest_&]:text-[#8AB8A3]'
-                      : '[.forest_&]:text-[#6E7D76]',
-                  )}
-                  aria-hidden="true"
-                />
-              ) : isText ? (
-                <AlignLeft
-                  className={cn(
-                    'mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground',
-                    isActive
-                      ? '[.forest_&]:text-[#8AB8A3]'
-                      : '[.forest_&]:text-[#6E7D76]',
-                  )}
-                  aria-hidden="true"
-                />
-              ) : (
-                <FileText
-                  className={cn(
-                    'mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground',
-                    isActive
-                      ? '[.forest_&]:text-[#8AB8A3]'
-                      : '[.forest_&]:text-[#6E7D76]',
-                  )}
-                  aria-hidden="true"
-                />
-              )}
+              <NoteIcon
+                className={cn(
+                  'mt-0.5 h-[13.5px] w-[13.5px] shrink-0',
+                  isCanvas || codeMeta
+                    ? 'text-primary/85'
+                    : 'text-muted-foreground',
+                  isActive
+                    ? '[.forest_&]:text-[#6E9E88]'
+                    : '[.forest_&]:text-[#65726C] [.forest_&]:group-hover:text-[#9AA8A1]',
+                )}
+                aria-hidden="true"
+              />
               <span className="min-w-0 flex-1 whitespace-normal break-words leading-snug">
                 {note.title}
               </span>
@@ -404,7 +374,7 @@ export const FolderTree = memo(function FolderTree({
 
     return (
       <>
-        {childFolders.map((folder) => {
+        {childFolders.map((folder, index) => {
           const isExpanded = expandedFolderIds.includes(folder.id);
           const isRenaming =
             editing?.kind === 'rename-folder' && editing.id === folder.id;
@@ -414,7 +384,12 @@ export const FolderTree = memo(function FolderTree({
           const isDragTarget = dragOverFolderId === folder.id;
 
           return (
-            <div key={folder.id}>
+            <div
+              key={folder.id}
+              style={
+                depth === 0 && index > 0 ? { marginTop: '0.5rem' } : undefined
+              }
+            >
               <div
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -437,7 +412,7 @@ export const FolderTree = memo(function FolderTree({
                 }}
                 style={{ paddingLeft: `${depth * 14 + 4}px` }}
                 className={cn(
-                  'group flex items-start justify-between gap-1 rounded-md py-1.5 pr-1 text-[13px] text-sidebar-foreground/90 transition-colors hover:bg-accent/60',
+                  'group flex items-start justify-between gap-1 rounded-md py-1.5 pr-1 transition-colors hover:bg-accent/60',
                   isDragTarget && 'bg-accent ring-1 ring-ring',
                 )}
               >
@@ -460,7 +435,7 @@ export const FolderTree = memo(function FolderTree({
                       type="button"
                       onClick={() => onToggleFolder(folder.id)}
                       aria-expanded={isExpanded}
-                      className="flex min-w-0 flex-1 items-start gap-1.5 text-left font-medium cursor-pointer"
+                      className="flex min-w-0 flex-1 items-start gap-1.5 text-left cursor-pointer"
                     >
                       {isExpanded ? (
                         <ChevronDown
@@ -475,16 +450,23 @@ export const FolderTree = memo(function FolderTree({
                       )}
                       {isExpanded ? (
                         <FolderOpen
-                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground [.forest_&]:text-[#6E7D76]"
+                          className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground [.forest_&]:text-[#6E9E88]"
                           aria-hidden="true"
                         />
                       ) : (
                         <Folder
-                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground [.forest_&]:text-[#6E7D76]"
+                          className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground [.forest_&]:text-[#6E9E88]/85"
                           aria-hidden="true"
                         />
                       )}
-                      <span className="min-w-0 flex-1 whitespace-normal break-words leading-snug">
+                      <span
+                        className={cn(
+                          'min-w-0 flex-1 whitespace-normal break-words leading-snug',
+                          depth === 0
+                            ? 'text-[14px] font-semibold tracking-[-0.01em] text-foreground [.forest_&]:text-[#F0F4F2]'
+                            : 'text-[13.5px] font-medium text-sidebar-foreground/90 [.forest_&]:text-[#D5DDD9]',
+                        )}
+                      >
                         {folder.name}
                       </span>
                       {folder.skill_id ? (() => {
@@ -579,7 +561,12 @@ export const FolderTree = memo(function FolderTree({
               </div>
 
               {isExpanded ? (
-                <div>
+                <div className="relative">
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 border-l border-border [.forest_&]:border-[#1E2623]"
+                    style={{ left: `${depth * 14 + 18}px` }}
+                  />
                   {isAddingSubfolder ? (
                     <div
                       style={{ paddingLeft: `${(depth + 1) * 14 + 8}px` }}

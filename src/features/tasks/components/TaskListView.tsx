@@ -25,6 +25,7 @@ import {
   formatDurationLabel,
   getTodayDateString,
   groupTasksByGroup,
+  groupTasksByPriority,
   isTaskInBacklog,
   isTaskOverdue,
 } from '@/features/tasks/utils/taskFilters';
@@ -92,7 +93,7 @@ export const TaskListView = memo(function TaskListView({
   const hasAnyGroups =
     tasks.some((t) => Boolean(t.group?.trim())) ||
     backlogTasks.some((t) => Boolean(t.group?.trim()));
-  const showGrouped = groupBy === 'group' && hasAnyGroups;
+  const showGrouped = groupBy === 'priority' || (groupBy === 'group' && hasAnyGroups);
 
   const { isSettling, isVisuallyDone, handleToggle } =
     useDelayedTaskCompletion(onToggleComplete);
@@ -351,20 +352,23 @@ export const TaskListView = memo(function TaskListView({
     keyPrefix: string,
     isBacklogSection = false,
   ) => {
-    const buckets = groupTasksByGroup(items);
+    const byPriority = groupBy === 'priority';
+    const buckets = byPriority
+      ? groupTasksByPriority(items)
+      : groupTasksByGroup(items);
     return (
       <div className="space-y-3" data-testid={isBacklogSection ? 'grouped-backlog-list' : 'grouped-task-list'}>
         {buckets.map((bucket) => {
-          const key = `${keyPrefix}:${bucket.groupName ?? '__ungrouped__'}`;
+          const key = `${keyPrefix}:${bucket.label ?? bucket.groupName ?? '__ungrouped__'}`;
           const collapsed = Boolean(collapsedGroups[key]);
           const isGroupOver = dragOverGroup === key;
           return (
             <section
               key={key}
-              aria-label={bucket.groupName ?? 'Ungrouped tasks'}
+              aria-label={bucket.label ?? bucket.groupName ?? 'Ungrouped tasks'}
               onDragOver={(e) => {
                 e.preventDefault();
-                setDragOverGroup(key);
+                if (!byPriority) setDragOverGroup(key);
               }}
               onDragLeave={(e) => {
                 if (
@@ -378,7 +382,7 @@ export const TaskListView = memo(function TaskListView({
                 e.preventDefault();
                 setDragOverGroup(null);
                 const taskId = e.dataTransfer.getData('text/nexus-task-id');
-                if (taskId && onMoveTaskToGroup) {
+                if (!byPriority && taskId && onMoveTaskToGroup) {
                   void onMoveTaskToGroup(taskId, bucket.groupName ?? null);
                 }
               }}
@@ -388,13 +392,17 @@ export const TaskListView = memo(function TaskListView({
               )}
             >
               <TaskGroupHeader
-                groupName={bucket.groupName}
+                groupName={byPriority ? null : bucket.groupName}
+                label={bucket.label}
                 completedCount={bucket.completedCount}
                 totalCount={bucket.totalCount}
                 collapsed={collapsed}
                 onToggleCollapse={() => toggleGroupCollapsed(key)}
-                onAddTaskToGroup={(groupName) =>
-                  onAddTaskToGroup(groupName, isBacklogSection)
+                onAddTaskToGroup={
+                  byPriority
+                    ? undefined
+                    : (groupName) =>
+                        onAddTaskToGroup(groupName, isBacklogSection)
                 }
               />
               {!collapsed ? (

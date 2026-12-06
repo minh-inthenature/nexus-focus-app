@@ -78,7 +78,7 @@ export function TasksPage() {
     prefillBacklog,
     initialize,
     setViewMode,
-    toggleGroupBy,
+    setGroupBy,
     setPreset,
     setStatusFilter,
     setPriorityFilter,
@@ -497,7 +497,7 @@ export function TasksPage() {
         allCategories={allCategories}
         onChangeViewMode={setViewMode}
         onChangeBoardLayout={handleChangeBoardLayout}
-        onToggleGroupBy={toggleGroupBy}
+        onChangeGroupBy={setGroupBy}
         onChangePreset={setPreset}
         onChangeStatusFilter={setStatusFilter}
         onChangePriorityFilter={setPriorityFilter}

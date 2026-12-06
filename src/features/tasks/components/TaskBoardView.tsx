@@ -25,6 +25,7 @@ import {
   formatDurationLabel,
   getTodayDateString,
   groupTasksByGroup,
+  groupTasksByPriority,
   isTaskInBacklog,
   isTaskOverdue,
 } from '@/features/tasks/utils/taskFilters';
@@ -187,7 +188,7 @@ export const TaskBoardView = memo(function TaskBoardView({
 
   const today = getTodayDateString();
   const hasAnyGroups = tasks.some((t) => Boolean(t.group?.trim()));
-  const showGrouped = groupBy === 'group' && hasAnyGroups;
+  const showGrouped = groupBy === 'priority' || (groupBy === 'group' && hasAnyGroups);
 
   const { isSettling, isVisuallyDone, handleToggle } =
     useDelayedTaskCompletion(onToggleComplete);
@@ -489,8 +490,10 @@ export const TaskBoardView = memo(function TaskBoardView({
         const isBlockDragOver = dragOverBlockId === col.id;
         const isCollapsed = Boolean(collapsedBlocks[col.id]);
         const isBottomDock = layout === 'dock' && index === 3;
-        const colHasGroups =
-          showGrouped && colTasks.some((t) => Boolean(t.group?.trim()));
+        const byPriority = groupBy === 'priority';
+        const colHasGroups = byPriority
+          ? colTasks.length > 0
+          : showGrouped && colTasks.some((t) => Boolean(t.group?.trim()));
         const isQuickAdding = quickAddColumn === col.id;
 
         return (
@@ -673,15 +676,23 @@ export const TaskBoardView = memo(function TaskBoardView({
                     No tasks
                   </p>
                 ) : colHasGroups ? (
-                  groupTasksByGroup(colTasks).map((bucket) => {
-                    const key = `${col.id}:${bucket.groupName ?? '__ungrouped__'}`;
+                  (byPriority
+                    ? groupTasksByPriority(colTasks)
+                    : groupTasksByGroup(colTasks)
+                  ).map((bucket) => {
+                    const key = `${col.id}:${bucket.label ?? bucket.groupName ?? '__ungrouped__'}`;
                     const collapsed = Boolean(collapsedGroups[key]);
                     const isSubgroupOver = dragOverSubgroup === key;
                     return (
                       <div
                         key={key}
-                        data-testid={`board-subgroup-${col.id}-${bucket.groupName ?? 'ungrouped'}`}
+                        data-testid={`board-subgroup-${col.id}-${
+                          bucket.label
+                            ? bucket.label.toLowerCase().replace(/\s+/g, '-')
+                            : (bucket.groupName ?? 'ungrouped')
+                        }`}
                         onDragOver={(e) => {
+                          if (byPriority) return;
                           if (
                             draggingBlockId !== null ||
                             e.dataTransfer.types.includes(
@@ -706,6 +717,7 @@ export const TaskBoardView = memo(function TaskBoardView({
                         }}
                         onDrop={(e) => {
                           if (
+                            byPriority ||
                             e.dataTransfer.types.includes(
                               'text/nexus-board-block-id',
                             )
@@ -724,14 +736,21 @@ export const TaskBoardView = memo(function TaskBoardView({
                         )}
                       >
                         <TaskGroupHeader
-                          groupName={bucket.groupName}
+                          groupName={byPriority ? null : bucket.groupName}
+                          label={bucket.label}
                           completedCount={bucket.completedCount}
                           totalCount={bucket.totalCount}
                           collapsed={collapsed}
                           compact
                           onToggleCollapse={() => toggleGroupCollapsed(key)}
-                          onAddTaskToGroup={(groupName) =>
-                            onAddTaskToGroup(groupName, col.id === 'backlog')
+                          onAddTaskToGroup={
+                            byPriority
+                              ? undefined
+                              : (groupName) =>
+                                  onAddTaskToGroup(
+                                    groupName,
+                                    col.id === 'backlog',
+                                  )
                           }
                         />
                         {!collapsed ? (

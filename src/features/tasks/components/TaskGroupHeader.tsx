@@ -3,6 +3,8 @@ import { cn } from '@/utils/cn';
 
 export interface TaskGroupHeaderProps {
   groupName: string | null;
+  /** Display label override for non-Task-Group buckets (e.g. priority). */
+  label?: string;
   completedCount: number;
   totalCount: number;
   collapsed: boolean;
@@ -17,6 +19,7 @@ export interface TaskGroupHeaderProps {
  */
 export function TaskGroupHeader({
   groupName,
+  label,
   completedCount,
   totalCount,
   collapsed,
@@ -26,7 +29,7 @@ export function TaskGroupHeader({
 }: TaskGroupHeaderProps) {
   const pct =
     totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
-  const displayLabel = groupName ?? 'Ungrouped';
+  const displayLabel = label ?? groupName ?? 'Ungrouped';
 
   return (
     <div className="relative bg-muted/25">

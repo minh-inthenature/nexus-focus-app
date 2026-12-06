@@ -16,9 +16,12 @@ export type TaskFilterPreset =
 
 export type TaskSortBy = 'dueDate' | 'priority' | 'createdAt' | 'updatedAt';
 
+/** Status filter values, including the unscheduled Backlog bucket. */
+export type TaskStatusFilter = TaskStatus | 'backlog' | 'all';
+
 export interface FilterAndSortTasksOptions {
   readonly preset: TaskFilterPreset;
-  readonly statusFilter: TaskStatus | 'all';
+  readonly statusFilter: TaskStatusFilter;
   readonly priorityFilter: TaskPriority | 'all';
   readonly tagFilter: string | null;
   readonly categoryFilter: string | null;
@@ -167,7 +170,10 @@ export function extractAllTaskGroups(tasks: readonly TaskRecord[]): string[] {
 }
 
 export interface TaskGroupBucket {
+  /** Group name, or null for ungrouped / non-group buckets. */
   readonly groupName: string | null;
+  /** Optional display label used when grouping by a non-group attribute. */
+  readonly label?: string;
   readonly tasks: TaskRecord[];
   readonly completedCount: number;
   readonly totalCount: number;
@@ -303,6 +309,36 @@ export function groupTasksByGroup(
 }
 
 /**
+ * Bundles tasks by priority (high → medium → low), pinning starred tasks on
+ * top of each bucket. `groupName` stays null so these buckets never act as
+ * editable Task Groups.
+ */
+export function groupTasksByPriority(
+  tasks: readonly TaskRecord[],
+): TaskGroupBucket[] {
+  const labels: Record<TaskPriority, string> = {
+    high: 'High priority',
+    medium: 'Medium priority',
+    low: 'Low priority',
+  };
+
+  return (['high', 'medium', 'low'] as const)
+    .map((priority) => {
+      const items = pinStarredTasksFirst(
+        tasks.filter((task) => task.priority === priority),
+      );
+      return {
+        groupName: null,
+        label: labels[priority],
+        tasks: items,
+        completedCount: items.filter((task) => task.status === 'done').length,
+        totalCount: items.length,
+      };
+    })
+    .filter((bucket) => bucket.totalCount > 0);
+}
+
+/**
  * Parses `@"Group Name"` or trailing `@Group Name` syntax from quick-add input.
  */
 export function parseQuickAddTaskInput(
@@ -381,7 +417,9 @@ export function filterAndSortTasks(
         break;
     }
 
-    if (
+    if (options.statusFilter === 'backlog') {
+      if (!isTaskInBacklog(task)) return false;
+    } else if (
       options.statusFilter !== 'all' &&
       task.status !== options.statusFilter
     ) {
