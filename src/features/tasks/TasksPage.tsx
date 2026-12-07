@@ -572,6 +572,7 @@ export function TasksPage() {
           notesById={notesById}
           groupBy={groupBy}
           layout={boardLayout}
+          showAllDone={preset === 'completed'}
           onToggleComplete={handleToggleComplete}
           onToggleStarred={handleToggleStarred}
           onMoveTaskColumn={handleMoveTaskColumn}

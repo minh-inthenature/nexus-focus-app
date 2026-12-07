@@ -41,6 +41,7 @@ export interface TaskBoardViewProps {
   notesById: ReadonlyMap<string, NoteRecord>;
   groupBy: TaskGroupByMode;
   layout?: BoardLayoutPreset;
+  showAllDone?: boolean;
   onToggleComplete: (taskId: string) => Promise<void>;
   onToggleStarred?: (taskId: string) => Promise<void>;
   onMoveTaskColumn: (
@@ -136,7 +137,13 @@ function filterTasksForColumn(
     return tasks.filter((t) => isTaskInBacklog(t));
   }
   if (colId === 'done') {
-    return tasks.filter((t) => t.status === 'done');
+    return tasks
+      .filter((t) => t.status === 'done')
+      .sort((a, b) =>
+        (b.completedAt ?? b.updatedAt ?? '').localeCompare(
+          a.completedAt ?? a.updatedAt ?? '',
+        ),
+      );
   }
   return tasks.filter((t) => !isTaskInBacklog(t) && t.status === colId);
 }
@@ -152,6 +159,7 @@ export const TaskBoardView = memo(function TaskBoardView({
   notesById,
   groupBy,
   layout = 'dock',
+  showAllDone = false,
   onToggleComplete,
   onToggleStarred,
   onMoveTaskColumn,
@@ -185,6 +193,7 @@ export const TaskBoardView = memo(function TaskBoardView({
   );
   const [quickAddDraft, setQuickAddDraft] = useState('');
   const [quickAddSubmitting, setQuickAddSubmitting] = useState(false);
+  const [doneExpanded, setDoneExpanded] = useState(false);
 
   const today = getTodayDateString();
   const hasAnyGroups = tasks.some((t) => Boolean(t.group?.trim()));
@@ -490,10 +499,19 @@ export const TaskBoardView = memo(function TaskBoardView({
         const isBlockDragOver = dragOverBlockId === col.id;
         const isCollapsed = Boolean(collapsedBlocks[col.id]);
         const isBottomDock = layout === 'dock' && index === 3;
+        const DONE_PREVIEW_LIMIT = 5;
+        const hiddenDoneCount =
+          col.id === 'done' && !showAllDone
+            ? Math.max(0, colTasks.length - DONE_PREVIEW_LIMIT)
+            : 0;
+        const displayedColTasks =
+          col.id === 'done' && !showAllDone && !doneExpanded && hiddenDoneCount > 0
+            ? colTasks.slice(0, DONE_PREVIEW_LIMIT)
+            : colTasks;
         const byPriority = groupBy === 'priority';
         const colHasGroups = byPriority
-          ? colTasks.length > 0
-          : showGrouped && colTasks.some((t) => Boolean(t.group?.trim()));
+          ? displayedColTasks.length > 0
+          : showGrouped && displayedColTasks.some((t) => Boolean(t.group?.trim()));
         const isQuickAdding = quickAddColumn === col.id;
 
         return (
@@ -663,23 +681,24 @@ export const TaskBoardView = memo(function TaskBoardView({
             ) : null}
 
             {!isCollapsed ? (
-              <div
-                className={cn(
-                  'flex-1',
-                  isBottomDock && colTasks.length > 0
-                    ? 'grid grid-cols-1 items-start gap-3 md:grid-cols-2 lg:grid-cols-3'
-                    : 'space-y-2',
-                )}
-              >
-                {colTasks.length === 0 ? (
-                  <p className="py-8 text-center text-xs text-muted-foreground/70">
-                    No tasks
-                  </p>
-                ) : colHasGroups ? (
-                  (byPriority
-                    ? groupTasksByPriority(colTasks)
-                    : groupTasksByGroup(colTasks)
-                  ).map((bucket) => {
+              <>
+                <div
+                  className={cn(
+                    'flex-1 max-h-[540px] lg:max-h-[60vh] overflow-y-auto pr-1 [scrollbar-width:thin] [scrollbar-color:#1E2623_transparent]',
+                    isBottomDock && displayedColTasks.length > 0
+                      ? 'grid grid-cols-1 items-start gap-3 md:grid-cols-2 lg:grid-cols-3'
+                      : 'space-y-2',
+                  )}
+                >
+                  {displayedColTasks.length === 0 ? (
+                    <p className="py-8 text-center text-xs text-muted-foreground/70">
+                      No tasks
+                    </p>
+                  ) : colHasGroups ? (
+                    (byPriority
+                      ? groupTasksByPriority(displayedColTasks)
+                      : groupTasksByGroup(displayedColTasks)
+                    ).map((bucket) => {
                     const key = `${col.id}:${bucket.label ?? bucket.groupName ?? '__ungrouped__'}`;
                     const collapsed = Boolean(collapsedGroups[key]);
                     const isSubgroupOver = dragOverSubgroup === key;
@@ -762,9 +781,22 @@ export const TaskBoardView = memo(function TaskBoardView({
                     );
                   })
                 ) : (
-                  colTasks.map(renderTaskCard)
+                  displayedColTasks.map(renderTaskCard)
                 )}
-              </div>
+                </div>
+                {col.id === 'done' && hiddenDoneCount > 0 ? (
+                  <button
+                    type="button"
+                    data-testid="board-done-toggle"
+                    onClick={() => setDoneExpanded((prev) => !prev)}
+                    className="mt-2 w-full rounded-lg border border-border/60 bg-background/30 py-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-[#6E9E88]/40 hover:text-foreground [.forest_&]:border-[#1E2623] [.forest_&]:text-[#7E8B85] [.forest_&]:hover:text-[#E4E8E6] cursor-pointer"
+                  >
+                    {doneExpanded
+                      ? 'Show less'
+                      : `Show ${hiddenDoneCount} more completed`}
+                  </button>
+                ) : null}
+              </>
             ) : null}
           </section>
         );
