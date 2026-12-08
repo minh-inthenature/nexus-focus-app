@@ -1,4 +1,4 @@
-import { memo, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { memo, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
 import {
   ArrowUpRight,
   Calendar,
@@ -194,6 +194,7 @@ export const TaskBoardView = memo(function TaskBoardView({
   const [quickAddDraft, setQuickAddDraft] = useState('');
   const [quickAddSubmitting, setQuickAddSubmitting] = useState(false);
   const [doneExpanded, setDoneExpanded] = useState(false);
+  const draggingTaskIdRef = useRef<string | null>(null);
 
   const today = getTodayDateString();
   const hasAnyGroups = tasks.some((t) => Boolean(t.group?.trim()));
@@ -239,7 +240,10 @@ export const TaskBoardView = memo(function TaskBoardView({
     event.preventDefault();
     setDragOverColumn(null);
     setDragOverSubgroup(null);
-    const taskId = event.dataTransfer.getData('text/nexus-task-id');
+    const taskId =
+      event.dataTransfer.getData('text/nexus-task-id') ||
+      draggingTaskIdRef.current;
+    draggingTaskIdRef.current = null;
     if (taskId) {
       await onMoveTaskColumn(taskId, targetColumn);
     }
@@ -254,7 +258,10 @@ export const TaskBoardView = memo(function TaskBoardView({
     event.stopPropagation();
     setDragOverColumn(null);
     setDragOverSubgroup(null);
-    const taskId = event.dataTransfer.getData('text/nexus-task-id');
+    const taskId =
+      event.dataTransfer.getData('text/nexus-task-id') ||
+      draggingTaskIdRef.current;
+    draggingTaskIdRef.current = null;
     if (!taskId) return;
     await onMoveTaskColumn(taskId, targetColumn, targetGroup);
   };
@@ -309,8 +316,16 @@ export const TaskBoardView = memo(function TaskBoardView({
         draggable
         data-testid={`board-task-card-${task.id}`}
         onDragStart={(e) => {
+          e.stopPropagation();
+          draggingTaskIdRef.current = task.id;
           e.dataTransfer.setData('text/nexus-task-id', task.id);
+          e.dataTransfer.setData('text/plain', task.id);
           e.dataTransfer.effectAllowed = 'move';
+        }}
+        onDragEnd={() => {
+          draggingTaskIdRef.current = null;
+          setDragOverColumn(null);
+          setDragOverSubgroup(null);
         }}
         className={cn(
           'group space-y-2 rounded-xl border border-border bg-card p-3 transition-colors duration-150 hover:border-ring/60 [.forest_&]:border-[#1E2623] [.forest_&]:bg-[#0D1210]',
@@ -408,6 +423,7 @@ export const TaskBoardView = memo(function TaskBoardView({
             {task.dueDate ? (
               <Link
                 to={`/calendar?date=${task.dueDate}`}
+                draggable={false}
                 title={`View ${task.dueDate} in Calendar`}
                 className={cn(
                   'inline-flex items-center gap-1 font-mono text-[10px] hover:underline',
@@ -521,8 +537,9 @@ export const TaskBoardView = memo(function TaskBoardView({
             aria-label={`${col.label} block`}
             onDragOver={(e) => {
               if (
-                draggingBlockId !== null ||
-                e.dataTransfer.types.includes('text/nexus-board-block-id')
+                draggingTaskIdRef.current === null &&
+                (draggingBlockId !== null ||
+                  e.dataTransfer.types.includes('text/nexus-board-block-id'))
               ) {
                 e.preventDefault();
                 if (draggingBlockId !== col.id) {
@@ -544,9 +561,13 @@ export const TaskBoardView = memo(function TaskBoardView({
               }
             }}
             onDrop={(e) => {
-              const draggedBlock = e.dataTransfer.getData(
-                'text/nexus-board-block-id',
-              ) as BoardColumnId | '';
+              const draggedBlock = draggingTaskIdRef.current
+                ? ''
+                : ((e.dataTransfer.getData(
+                    'text/nexus-board-block-id',
+                  ) as BoardColumnId | '') ||
+                  draggingBlockId ||
+                  '');
               if (draggedBlock) {
                 e.preventDefault();
                 setDraggingBlockId(null);
@@ -713,10 +734,11 @@ export const TaskBoardView = memo(function TaskBoardView({
                         onDragOver={(e) => {
                           if (byPriority) return;
                           if (
-                            draggingBlockId !== null ||
-                            e.dataTransfer.types.includes(
-                              'text/nexus-board-block-id',
-                            )
+                            draggingTaskIdRef.current === null &&
+                            (draggingBlockId !== null ||
+                              e.dataTransfer.types.includes(
+                                'text/nexus-board-block-id',
+                              ))
                           ) {
                             return;
                           }
@@ -737,9 +759,11 @@ export const TaskBoardView = memo(function TaskBoardView({
                         onDrop={(e) => {
                           if (
                             byPriority ||
-                            e.dataTransfer.types.includes(
-                              'text/nexus-board-block-id',
-                            )
+                            (draggingTaskIdRef.current === null &&
+                              (draggingBlockId !== null ||
+                                e.dataTransfer.types.includes(
+                                  'text/nexus-board-block-id',
+                                )))
                           ) {
                             return;
                           }

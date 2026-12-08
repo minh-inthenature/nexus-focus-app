@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   extendTaskDeadline,
   filterAndSortTasks,
@@ -15,7 +15,10 @@ import {
   validateTaskDates,
 } from '@/features/tasks/utils/taskFilters';
 import type { TaskRecord } from '@/services/storage/db';
-import { mapRemoteTaskToLocal } from '../conflictResolver';
+import {
+  mapRemoteTaskToLocal,
+  upsertTaskRowToSupabase,
+} from '../conflictResolver';
 import { buildSyncPlan } from '../syncPlanner';
 import type { RemoteTaskMetadata, SyncChange } from '../syncTypes';
 
@@ -563,5 +566,75 @@ describe('buildSyncPlan for Tasks (Supabase Hybrid Sync)', () => {
     expect(mapped.isStarred).toBe(true);
     expect(mapped.durationMinutes).toBe(90);
     expect(mapped.dueTime).toBe('15:30');
+  });
+
+  it('preserves is_backlog and group_name when skill_id/topic_id columns are missing on Supabase', async () => {
+    const upsertCalls: Record<string, unknown>[] = [];
+    const mockClient = {
+      from: vi.fn().mockImplementation(() => ({
+        upsert: (payload: Record<string, unknown>) => {
+          upsertCalls.push(payload);
+          const attempt = upsertCalls.length;
+          return {
+            select: () => ({
+              single: async () =>
+                attempt === 1
+                  ? {
+                      data: null,
+                      error: {
+                        code: 'PGRST204',
+                        message: "Could not find the 'skill_id' column of 'tasks' in the schema cache",
+                      },
+                    }
+                  : {
+                      data: { updated_at: NOW_ISO, revision: 2 },
+                      error: null,
+                    },
+            }),
+          };
+        },
+      })),
+    };
+
+    const backlogTask = makeTask({
+      id: 'task-backlog-fallback',
+      status: 'todo',
+      isBacklog: true,
+      group: 'Physics',
+      revision: 2,
+    });
+
+    const result = await upsertTaskRowToSupabase(
+      mockClient as never,
+      backlogTask,
+      'user-1',
+    );
+
+    expect(result).toEqual({ updated_at: NOW_ISO, revision: 2 });
+    expect(upsertCalls).toHaveLength(2);
+    expect(upsertCalls[1]).toMatchObject({
+      id: 'task-backlog-fallback',
+      status: 'todo',
+      is_backlog: true,
+      group_name: 'Physics',
+    });
+    expect(upsertCalls[1]).not.toHaveProperty('skill_id');
+    expect(upsertCalls[1]).not.toHaveProperty('topic_id');
+  });
+
+  it('keeps explicit backlog tasks in backlog and non-backlog unscheduled tasks in active TO DO', () => {
+    const movedToBacklog = makeTask({
+      id: 'moved-to-backlog',
+      status: 'todo',
+      isBacklog: true,
+    });
+    const movedOutOfBacklog = makeTask({
+      id: 'moved-out-of-backlog',
+      status: 'todo',
+      isBacklog: false,
+    });
+
+    expect(isTaskInBacklog(movedToBacklog)).toBe(true);
+    expect(isTaskInBacklog(movedOutOfBacklog)).toBe(false);
   });
 });

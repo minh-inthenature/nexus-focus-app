@@ -216,16 +216,42 @@ export function TasksPage() {
   );
 
   const boardTasks = useMemo(() => {
-    if (preset !== 'active') return visibleTasks;
-    return filterAndSortTasks(tasks, {
-      preset: 'all',
-      statusFilter,
-      priorityFilter,
-      tagFilter,
-      categoryFilter,
-      searchQuery,
-      sortBy,
-    });
+    if (preset === 'active') {
+      return filterAndSortTasks(tasks, {
+        preset: 'all',
+        statusFilter,
+        priorityFilter,
+        tagFilter,
+        categoryFilter,
+        searchQuery,
+        sortBy,
+      });
+    }
+    if (preset === 'today') {
+      if (statusFilter !== 'all' && statusFilter !== 'backlog') {
+        return visibleTasks;
+      }
+      const backlogTasks = filterAndSortTasks(tasks, {
+        preset: 'backlog',
+        statusFilter,
+        priorityFilter,
+        tagFilter,
+        categoryFilter,
+        searchQuery,
+        sortBy,
+      });
+      if (backlogTasks.length === 0) return visibleTasks;
+      const seen = new Set(visibleTasks.map((t) => t.id));
+      const merged = [...visibleTasks];
+      for (const task of backlogTasks) {
+        if (!seen.has(task.id)) {
+          seen.add(task.id);
+          merged.push(task);
+        }
+      }
+      return merged;
+    }
+    return visibleTasks;
   }, [
     tasks,
     preset,
@@ -323,7 +349,12 @@ export function TasksPage() {
 
   const handleMoveToBacklog = useCallback(
     async (id: string) => {
-      await updateTask(id, { status: 'todo', isBacklog: true });
+      await updateTask(id, {
+        status: 'todo',
+        isBacklog: true,
+        dueDate: null,
+        dueTime: null,
+      });
     },
     [updateTask],
   );
@@ -365,6 +396,8 @@ export function TasksPage() {
         await updateTask(taskId, {
           status: 'todo',
           isBacklog: true,
+          dueDate: null,
+          dueTime: null,
           ...(group !== undefined ? { group } : {}),
         });
         return;

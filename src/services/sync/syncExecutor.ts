@@ -246,7 +246,7 @@ export async function executeSyncCycle(
     tags: Array.isArray(r.tags) ? r.tags.map(String) : [],
     category: typeof r.category === 'string' ? r.category : null,
     groupName: typeof r.group_name === 'string' ? r.group_name : null,
-    isBacklog: typeof r.is_backlog === 'boolean' ? r.is_backlog : false,
+    ...(typeof r.is_backlog === 'boolean' ? { isBacklog: r.is_backlog } : {}),
     isStarred: typeof r.is_starred === 'boolean' ? r.is_starred : false,
     linkedNoteIds: Array.isArray(r.linked_note_ids)
       ? r.linked_note_ids.map(String)

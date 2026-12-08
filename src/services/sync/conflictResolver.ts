@@ -162,45 +162,54 @@ export async function upsertTaskRowToSupabase(
     deleted_at: null,
   };
 
-  const fullPayload = {
+  const withBacklogAndGroupPayload = {
     ...basePayload,
     group_name: task.group ?? null,
     is_backlog: Boolean(task.isBacklog),
+  };
+
+  const withoutSkillsPayload = {
+    ...withBacklogAndGroupPayload,
     is_starred: Boolean(task.isStarred),
     duration_minutes: task.durationMinutes ?? null,
     due_time: task.dueTime ?? null,
+  };
+
+  const fullPayload = {
+    ...withoutSkillsPayload,
     skill_id: task.skill_id ?? null,
     topic_id: task.topic_id ?? null,
   };
 
-  const { data, error } = await client
-    .from('tasks')
-    .upsert(fullPayload, { onConflict: 'id' })
-    .select('updated_at, revision')
-    .single();
+  const payloads = [
+    fullPayload,
+    withoutSkillsPayload,
+    withBacklogAndGroupPayload,
+    basePayload,
+  ];
 
-  if (error) {
-    const missingOptionalColumn =
+  for (let i = 0; i < payloads.length; i += 1) {
+    const { data, error } = await client
+      .from('tasks')
+      .upsert(payloads[i]!, { onConflict: 'id' })
+      .select('updated_at, revision')
+      .single();
+
+    if (!error) {
+      return data;
+    }
+
+    const isMissingColumnError =
       error.code === '42703' ||
       error.code === 'PGRST204' ||
-      /group_name|is_backlog|is_starred|duration_minutes|due_time|skill_id|topic_id/i.test(
-        error.message,
-      );
-    if (missingOptionalColumn) {
-      const retry = await client
-        .from('tasks')
-        .upsert(basePayload, { onConflict: 'id' })
-        .select('updated_at, revision')
-        .single();
-      if (retry.error) {
-        throw new Error(retry.error.message);
-      }
-      return retry.data;
+      /does not exist|schema cache|could not find the/i.test(error.message);
+
+    if (!isMissingColumnError || i === payloads.length - 1) {
+      throw new Error(error.message);
     }
-    throw new Error(error.message);
   }
 
-  return data;
+  return null;
 }
 
 async function pushTaskToSupabase(
