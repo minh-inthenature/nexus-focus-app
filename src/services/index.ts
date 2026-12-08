@@ -73,6 +73,8 @@ export {
 } from './calendar/calendarProvider';
 export {
   createFocusSession,
+  deleteFocusSession,
+  deleteFocusSessionFromSupabase,
   listFocusSessions,
   pushFocusSessionToSupabase,
   syncFocusSessionsWithSupabase,

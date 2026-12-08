@@ -1,5 +1,6 @@
 import { db } from '@/services/storage/db';
 import {
+  deleteFocusSessionFromSupabase,
   pushFocusSessionToSupabase,
   syncFocusSessionsWithSupabase,
 } from '@/services/storage/focusSessions.repository';
@@ -30,9 +31,13 @@ export async function runFocusSessionsSyncPhase(userId: string): Promise<{
   for (const change of focusChanges) {
     await markChangeSyncing(change.id);
     try {
-      const local = await db.focus_sessions.get(change.entityId);
-      if (local) {
-        await pushFocusSessionToSupabase(local, userId);
+      if (change.operation === 'delete') {
+        await deleteFocusSessionFromSupabase(change.entityId, userId);
+      } else {
+        const local = await db.focus_sessions.get(change.entityId);
+        if (local) {
+          await pushFocusSessionToSupabase(local, userId);
+        }
       }
       await markChangeSynced(change.id);
       syncedCount += 1;

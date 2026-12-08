@@ -575,11 +575,44 @@
   animation: nexus-soft-in 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes nexus-focus-breathe {
+  0%,
+  100% {
+    opacity: 0.65;
+    transform: scale(0.98);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+}
+
+.nexus-focus-breathe {
+  animation: nexus-focus-breathe 5s ease-in-out infinite;
+}
+
+@keyframes nexus-eq-bar {
+  0%,
+  100% {
+    transform: scaleY(0.38);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.nexus-eq-bar {
+  transform-origin: bottom;
+  animation: nexus-eq-bar 1.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nexus-greeting-char,
   .nexus-greeting-outgoing,
   .nexus-soft-in,
-  .nexus-soft-in * {
+  .nexus-soft-in *,
+  .nexus-focus-breathe,
+  .nexus-eq-bar {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;

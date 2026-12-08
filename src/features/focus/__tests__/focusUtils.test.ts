@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { FocusSessionRecord, TaskRecord } from '@/services';
 import {
+  computeFocusSummary,
+  computeHeatmap90Days,
+  computeLast7DaysFocus,
   computeRingProgress,
+  computeTaskBreakdown,
+  formatEstimatedEndTime,
   formatFocusClock,
   formatFocusedToday,
   sortFocusTasks,
@@ -89,21 +94,99 @@ describe('focusUtils helpers', () => {
     expect(computeRingProgress('countdown', 30 * 60_000, 25)).toBe(1);
     expect(computeRingProgress('stopwatch', 15 * 60_000, 25)).toBeCloseTo(0.25);
   });
+
+  it('computes summary, 7-day bars, 90-day heatmap, task breakdown, and estimated end time', () => {
+    const today = new Date(2026, 11, 8, 10, 0, 0, 0);
+    const sessions: FocusSessionRecord[] = [
+      {
+        id: 's1',
+        userId: 'u1',
+        taskId: 't-grp',
+        taskTitle: 'Read Paper',
+        durationMinutes: 60,
+        completedAt: new Date(2026, 11, 8, 9, 0, 0).toISOString(),
+      },
+      {
+        id: 's2',
+        userId: 'u1',
+        taskId: null,
+        taskTitle: null,
+        durationMinutes: 30,
+        completedAt: new Date(2026, 11, 7, 14, 0, 0).toISOString(),
+      },
+      {
+        id: 's3',
+        userId: 'u1',
+        taskId: 't-solo',
+        taskTitle: 'Draft Outline',
+        durationMinutes: 120,
+        completedAt: new Date(2026, 11, 6, 16, 0, 0).toISOString(),
+      },
+    ];
+    const tasks: TaskRecord[] = [
+      makeTask({ id: 't-grp', title: 'Read Paper', group: 'Research' }),
+      makeTask({ id: 't-solo', title: 'Draft Outline' }),
+    ];
+
+    expect(computeFocusSummary(sessions, today)).toEqual({
+      todayMinutes: 60,
+      todaySessions: 1,
+      weekMinutes: 210,
+      streakDays: 3,
+      avgSessionMinutes: 70,
+    });
+
+    const last7 = computeLast7DaysFocus(sessions, today);
+    expect(last7).toHaveLength(7);
+    expect(last7[6]?.minutes).toBe(60);
+    expect(last7[5]?.minutes).toBe(30);
+    expect(last7[4]?.minutes).toBe(120);
+
+    const heatmap = computeHeatmap90Days(sessions, today);
+    expect(heatmap).toHaveLength(90);
+    expect(heatmap[89]?.intensity).toBe(3); // 60m -> step 3
+    expect(heatmap[88]?.intensity).toBe(2); // 30m -> step 2
+    expect(heatmap[87]?.intensity).toBe(4); // 120m -> step 4
+    expect(heatmap[0]?.intensity).toBe(0);
+
+    const breakdown = computeTaskBreakdown(sessions, tasks, today);
+    expect(breakdown.map((b) => b.label)).toEqual([
+      'Draft Outline',
+      'Research',
+      'Unassigned',
+    ]);
+    expect(breakdown[0]?.minutes).toBe(120);
+    expect(breakdown[1]?.minutes).toBe(60);
+
+    const endLabel = formatEstimatedEndTime(25 * 60_000, today);
+    expect(endLabel.length).toBeGreaterThan(0);
+  });
 });
+
+const createSessionSpy = vi.fn(async (input: {
+  userId?: string;
+  taskId?: string | null;
+  taskTitle?: string | null;
+  durationMinutes: number;
+}) => ({
+  id: 'sess-mock-1',
+  userId: input.userId ?? 'local',
+  taskId: input.taskId ?? null,
+  taskTitle: input.taskTitle ?? null,
+  durationMinutes: Math.max(1, Math.round(input.durationMinutes)),
+  completedAt: '2026-11-29T14:45:00.000Z',
+}));
+const deleteSessionSpy = vi.fn(async () => undefined);
 
 vi.mock('@/services', async () => {
   const actual =
     await vi.importActual<typeof import('@/services')>('@/services');
   return {
     ...actual,
-    createFocusSession: vi.fn(async (input) => ({
-      id: 'sess-mock-1',
-      userId: input.userId ?? 'local',
-      taskId: input.taskId ?? null,
-      taskTitle: input.taskTitle ?? null,
-      durationMinutes: Math.max(1, Math.round(input.durationMinutes)),
-      completedAt: '2026-11-29T14:45:00.000Z',
-    })),
+    createFocusSession: (...args: Parameters<typeof createSessionSpy>) =>
+      createSessionSpy(...args),
+    deleteFocusSession: (...args: Parameters<typeof deleteSessionSpy>) =>
+      deleteSessionSpy(...args),
     listFocusSessions: vi.fn(async () => []),
   };
 });
@@ -136,6 +219,30 @@ describe('useFocusStore ambient soundscape controls', () => {
 
     expect(useFocusStore.getState().soundscape).toBe('off');
     expect(useFocusStore.getState().status).toBe('completed');
+    expect(useFocusStore.getState().lastCompletedPhase).toBe('focus');
     store.dismissCompletion();
+  });
+
+  it('supports break mode without logging a focus session and deletes sessions cleanly', async () => {
+    createSessionSpy.mockClear();
+    deleteSessionSpy.mockClear();
+
+    const store = useFocusStore.getState();
+    store.startBreak(5);
+    expect(useFocusStore.getState().phase).toBe('break');
+    expect(useFocusStore.getState().targetMinutes).toBe(5);
+    expect(useFocusStore.getState().status).toBe('running');
+
+    const res = await store.finishSession({ countFullTarget: true });
+    expect(res).toBeNull();
+    expect(createSessionSpy).not.toHaveBeenCalled();
+    expect(useFocusStore.getState().lastCompletedPhase).toBe('break');
+
+    store.setPhase('focus');
+    expect(useFocusStore.getState().phase).toBe('focus');
+    expect(useFocusStore.getState().targetMinutes).toBe(25);
+
+    await store.deleteSession('sess-mock-1');
+    expect(deleteSessionSpy).toHaveBeenCalledWith('sess-mock-1');
   });
 });

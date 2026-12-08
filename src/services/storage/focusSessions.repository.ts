@@ -63,6 +63,40 @@ export async function createFocusSession(
 }
 
 /**
+ * Deletes a focus session from IndexedDB and atomically queues a Supabase
+ * delete mutation in `sync_changes`.
+ */
+export async function deleteFocusSession(sessionId: string): Promise<void> {
+  await db.transaction('rw', [db.focus_sessions, db.sync_changes], async () => {
+    await db.focus_sessions.delete(sessionId);
+    await enqueueSyncChangeInTx('focus_session', sessionId, 'delete', 1);
+  });
+
+  notifySyncQueueMutated();
+}
+
+/**
+ * Deletes a single focus session row from Supabase `focus_sessions`.
+ */
+export async function deleteFocusSessionFromSupabase(
+  sessionId: string,
+  userId: string,
+): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || !userId || userId === 'local') return;
+
+  const { error } = await client
+    .from('focus_sessions')
+    .delete()
+    .eq('user_id', userId)
+    .eq('id', sessionId);
+
+  if (error && !isMissingFocusTableError(error)) {
+    throw new Error(error.message);
+  }
+}
+
+/**
  * Upserts a single focus session into Supabase `focus_sessions`.
  */
 export async function pushFocusSessionToSupabase(

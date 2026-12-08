@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   createFocusSession,
+  deleteFocusSession,
   listFocusSessions,
   type FocusSessionRecord,
   type TaskRecord,
@@ -11,7 +12,7 @@ import {
   playCompletionChime,
   type FocusSoundscape,
 } from '../utils/focusAudio';
-import type { FocusMode } from '../utils/focusUtils';
+import type { FocusMode, FocusPhase } from '../utils/focusUtils';
 
 const FOCUS_AUDIO_PREFS_KEY = 'nexus:focus-audio-prefs';
 
@@ -60,6 +61,7 @@ interface FocusStoreState {
   loading: boolean;
   sessions: FocusSessionRecord[];
 
+  phase: FocusPhase;
   mode: FocusMode;
   targetMinutes: number;
   status: FocusTimerStatus;
@@ -76,21 +78,26 @@ interface FocusStoreState {
   stopSoundOnEnd: boolean;
 
   lastCompletedSession: FocusSessionRecord | null;
+  lastCompletedPhase: FocusPhase | null;
 
   initialize: (force?: boolean) => Promise<void>;
   refreshSessions: () => Promise<void>;
   selectTask: (task: TaskRecord | null) => void;
   launchForTask: (task: TaskRecord) => void;
+  setPhase: (phase: FocusPhase) => void;
+  startBreak: (minutes?: number) => void;
   setPresetMinutes: (minutes: number) => void;
   setStopwatchMode: () => void;
   start: () => void;
   pause: () => void;
   toggleRunning: () => void;
+  syncClock: () => void;
   reset: () => void;
   finishSession: (options?: {
     playChime?: boolean;
     countFullTarget?: boolean;
-  }) => Promise<FocusSessionRecord>;
+  }) => Promise<FocusSessionRecord | null>;
+  deleteSession: (sessionId: string) => Promise<void>;
   extendSession: (extraMinutes?: number) => void;
   dismissCompletion: () => void;
   setSoundscape: (soundscape: FocusSoundscape) => void;
@@ -140,6 +147,7 @@ export const useFocusStore = create<FocusStoreState>((set, get) => {
     loading: false,
     sessions: [],
 
+    phase: 'focus',
     mode: 'countdown',
     targetMinutes: 25,
     status: 'idle',
@@ -156,6 +164,7 @@ export const useFocusStore = create<FocusStoreState>((set, get) => {
     stopSoundOnEnd: initialAudioPrefs.stopSoundOnEnd,
 
     lastCompletedSession: null,
+    lastCompletedPhase: null,
 
     initialize: async (force = false) => {
       if (get().initialized && !force) return;
@@ -212,6 +221,7 @@ export const useFocusStore = create<FocusStoreState>((set, get) => {
           : 25;
 
       set({
+        phase: 'focus',
         mode: 'countdown',
         targetMinutes,
         status: 'idle',
@@ -221,7 +231,41 @@ export const useFocusStore = create<FocusStoreState>((set, get) => {
         linkedTaskId: task.id,
         linkedTaskTitle: task.title,
         lastCompletedSession: null,
+        lastCompletedPhase: null,
       });
+    },
+
+    setPhase: (phase) => {
+      const { status } = get();
+      if (status === 'running' || status === 'paused') return;
+      stopTicker();
+      set({
+        phase,
+        mode: 'countdown',
+        targetMinutes: phase === 'break' ? 5 : 25,
+        status: 'idle',
+        startedAtMs: null,
+        accumulatedMs: 0,
+        elapsedMs: 0,
+        lastCompletedSession: null,
+        lastCompletedPhase: null,
+      });
+    },
+
+    startBreak: (minutes = 5) => {
+      stopTicker();
+      set({
+        phase: 'break',
+        mode: 'countdown',
+        targetMinutes: Math.max(1, Math.round(minutes)),
+        status: 'running',
+        startedAtMs: Date.now(),
+        accumulatedMs: 0,
+        elapsedMs: 0,
+        lastCompletedSession: null,
+        lastCompletedPhase: null,
+      });
+      startTicker();
     },
 
     setPresetMinutes: (minutes) => {
@@ -235,6 +279,7 @@ export const useFocusStore = create<FocusStoreState>((set, get) => {
         accumulatedMs: 0,
         elapsedMs: 0,
         lastCompletedSession: null,
+        lastCompletedPhase: null,
       });
     },
 
@@ -242,12 +287,14 @@ export const useFocusStore = create<FocusStoreState>((set, get) => {
       const { status } = get();
       if (status === 'running' || status === 'paused') return;
       set({
+        phase: 'focus',
         mode: 'stopwatch',
         status: 'idle',
         startedAtMs: null,
         accumulatedMs: 0,
         elapsedMs: 0,
         lastCompletedSession: null,
+        lastCompletedPhase: null,
       });
     },
 
@@ -292,6 +339,19 @@ export const useFocusStore = create<FocusStoreState>((set, get) => {
       }
     },
 
+    syncClock: () => {
+      const state = get();
+      if (state.status !== 'running' || state.startedAtMs === null) return;
+      const nextElapsed = state.accumulatedMs + (Date.now() - state.startedAtMs);
+      const targetMs = state.targetMinutes * 60_000;
+      if (state.mode === 'countdown' && nextElapsed >= targetMs) {
+        set({ elapsedMs: targetMs });
+        void state.finishSession({ playChime: true, countFullTarget: true });
+        return;
+      }
+      set({ elapsedMs: nextElapsed });
+    },
+
     reset: () => {
       stopTicker();
       set({
@@ -300,6 +360,7 @@ export const useFocusStore = create<FocusStoreState>((set, get) => {
         accumulatedMs: 0,
         elapsedMs: 0,
         lastCompletedSession: null,
+        lastCompletedPhase: null,
       });
     },
 
@@ -309,6 +370,33 @@ export const useFocusStore = create<FocusStoreState>((set, get) => {
       const finalElapsed =
         state.accumulatedMs +
         (state.startedAtMs !== null ? Date.now() - state.startedAtMs : 0);
+
+      const shouldStopAudio = state.stopSoundOnEnd && state.soundscape !== 'off';
+      if (shouldStopAudio) {
+        applyAmbientSound({
+          soundscape: 'off',
+          volume: state.soundVolume,
+          muted: state.soundMuted,
+        });
+      }
+
+      if (state.phase === 'break') {
+        set({
+          status: 'completed',
+          startedAtMs: null,
+          accumulatedMs: 0,
+          elapsedMs: state.targetMinutes * 60_000,
+          ...(shouldStopAudio ? { soundscape: 'off' as const } : {}),
+          lastCompletedSession: null,
+          lastCompletedPhase: 'break',
+        });
+
+        if (options?.playChime) {
+          playCompletionChime();
+        }
+
+        return null;
+      }
 
       const durationMinutes = options?.countFullTarget
         ? state.targetMinutes
@@ -322,15 +410,6 @@ export const useFocusStore = create<FocusStoreState>((set, get) => {
         durationMinutes,
       });
 
-      const shouldStopAudio = state.stopSoundOnEnd && state.soundscape !== 'off';
-      if (shouldStopAudio) {
-        applyAmbientSound({
-          soundscape: 'off',
-          volume: state.soundVolume,
-          muted: state.soundMuted,
-        });
-      }
-
       const sessions = await listFocusSessions();
       set({
         sessions,
@@ -341,6 +420,7 @@ export const useFocusStore = create<FocusStoreState>((set, get) => {
           state.mode === 'countdown' ? state.targetMinutes * 60_000 : finalElapsed,
         ...(shouldStopAudio ? { soundscape: 'off' as const } : {}),
         lastCompletedSession: saved,
+        lastCompletedPhase: 'focus',
       });
 
       if (options?.playChime) {
@@ -348,6 +428,12 @@ export const useFocusStore = create<FocusStoreState>((set, get) => {
       }
 
       return saved;
+    },
+
+    deleteSession: async (sessionId) => {
+      await deleteFocusSession(sessionId);
+      const sessions = await listFocusSessions();
+      set({ sessions });
     },
 
     extendSession: (extraMinutes = 15) => {
@@ -372,6 +458,7 @@ export const useFocusStore = create<FocusStoreState>((set, get) => {
         accumulatedMs: 0,
         elapsedMs: 0,
         lastCompletedSession: null,
+        lastCompletedPhase: null,
       });
     },
 
