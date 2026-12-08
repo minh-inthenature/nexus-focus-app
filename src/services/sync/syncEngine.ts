@@ -16,6 +16,7 @@ export interface SyncRuntimeContext {
 
 const EDIT_DEBOUNCE_MS = 1800;
 const FOCUS_MIN_INTERVAL_MS = 15_000;
+const PERIODIC_SYNC_INTERVAL_MS = 60_000;
 const MAX_RETRY_ATTEMPTS = 5;
 
 /**
@@ -38,6 +39,7 @@ export class NexusSyncEngine implements SyncService {
   private queuedTrailingSync = false;
   private debounceTimer: number | null = null;
   private retryTimer: number | null = null;
+  private periodicTimer: number | null = null;
   private consecutiveFailures = 0;
   private lastSyncStartedAtMs = 0;
 
@@ -86,6 +88,21 @@ export class NexusSyncEngine implements SyncService {
       window.addEventListener('online', this.onOnlineBound);
       window.addEventListener('offline', this.onOfflineBound);
       window.addEventListener('focus', this.onVisibilityChangeBound);
+      this.periodicTimer = window.setInterval(() => {
+        if (
+          typeof document !== 'undefined' &&
+          document.visibilityState !== 'visible'
+        ) {
+          return;
+        }
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          return;
+        }
+        if (!this.contextResolver().userId || this.inFlightSync) {
+          return;
+        }
+        void this.triggerSync('periodic');
+      }, PERIODIC_SYNC_INTERVAL_MS);
     }
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', this.onVisibilityChangeBound);
@@ -103,6 +120,10 @@ export class NexusSyncEngine implements SyncService {
     if (this.retryTimer !== null) {
       window.clearTimeout(this.retryTimer);
       this.retryTimer = null;
+    }
+    if (this.periodicTimer !== null) {
+      window.clearInterval(this.periodicTimer);
+      this.periodicTimer = null;
     }
     if (this.unsubscribeQueue) {
       this.unsubscribeQueue();

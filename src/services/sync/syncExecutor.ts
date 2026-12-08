@@ -756,10 +756,14 @@ export async function executeSyncCycle(
         }
 
         case 'push_calendar_event': {
-          await markChangeSyncing(action.changeId);
+          if (action.changeId) {
+            await markChangeSyncing(action.changeId);
+          }
           const ev = localEventMap.get(action.eventId);
           if (!ev || ev.deletedAt) {
-            await markChangeSynced(action.changeId);
+            if (action.changeId) {
+              await markChangeSynced(action.changeId);
+            }
             break;
           }
 
@@ -777,7 +781,9 @@ export async function executeSyncCycle(
             lastSyncedUpdatedAt: upsertedEvRow.updated_at || ev.updatedAt,
           });
 
-          await markChangeSynced(action.changeId);
+          if (action.changeId) {
+            await markChangeSynced(action.changeId);
+          }
           syncedCount += 1;
           break;
         }
@@ -796,9 +802,26 @@ export async function executeSyncCycle(
         }
 
         case 'pull_remote_calendar_event': {
-          await applyRemoteCalendarEventUpsert(
-            mapRemoteCalendarEventToLocal(action.event, userId),
-          );
+          const existingLocal = localEventMap.get(action.event.id);
+          const mapped = mapRemoteCalendarEventToLocal(action.event, userId);
+          await applyRemoteCalendarEventUpsert({
+            ...mapped,
+            ...(existingLocal?.googleEventId !== undefined
+              ? { googleEventId: existingLocal.googleEventId }
+              : {}),
+            ...(existingLocal?.googleCalendarId !== undefined
+              ? { googleCalendarId: existingLocal.googleCalendarId }
+              : {}),
+            ...(existingLocal?.googleEtag !== undefined
+              ? { googleEtag: existingLocal.googleEtag }
+              : {}),
+            ...(existingLocal?.googleUpdatedAt !== undefined
+              ? { googleUpdatedAt: existingLocal.googleUpdatedAt }
+              : {}),
+            ...(existingLocal?.googleSyncedRevision !== undefined
+              ? { googleSyncedRevision: existingLocal.googleSyncedRevision }
+              : {}),
+          });
           appliedRemoteChanges = true;
           break;
         }

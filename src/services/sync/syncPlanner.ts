@@ -68,6 +68,15 @@ function getRemoteFolderDepth(
   return depth;
 }
 
+function isTimestampNewer(candidate: string, baseline: string): boolean {
+  const candidateMs = Date.parse(candidate);
+  const baselineMs = Date.parse(baseline);
+  if (Number.isFinite(candidateMs) && Number.isFinite(baselineMs)) {
+    return candidateMs > baselineMs;
+  }
+  return candidate > baseline;
+}
+
 /**
  * Pure deterministic synchronization planner.
  * Computes an ordered list of folder, attachment, and note actions without
@@ -618,6 +627,44 @@ export function buildSyncPlan(input: SyncPlannerInput): SyncPlan {
     }
   }
 
+  for (const localEvent of localCalendarEvents) {
+    if (localEvent.deletedAt || pendingEventChanges.has(localEvent.id)) {
+      continue;
+    }
+
+    const remoteEvent = remoteEventMap.get(localEvent.id);
+    if (!remoteEvent) {
+      if (localEvent.lastSyncedRevision !== undefined) {
+        actions.push({
+          type: 'delete_local_calendar_event',
+          eventId: localEvent.id,
+        });
+      } else {
+        actions.push({
+          type: 'push_calendar_event',
+          eventId: localEvent.id,
+        });
+      }
+      continue;
+    }
+
+    if (!remoteEvent.deletedAt) {
+      const localDirty =
+        localEvent.lastSyncedRevision === undefined ||
+        localEvent.revision > localEvent.lastSyncedRevision;
+      const remoteNewer =
+        remoteEvent.revision > (localEvent.lastSyncedRevision ?? 0) ||
+        isTimestampNewer(remoteEvent.updatedAt, localEvent.updatedAt);
+
+      if (localDirty && !remoteNewer) {
+        actions.push({
+          type: 'push_calendar_event',
+          eventId: localEvent.id,
+        });
+      }
+    }
+  }
+
   for (const remoteEvent of remoteCalendarEvents) {
     if (pendingEventChanges.has(remoteEvent.id)) continue;
     const localEvent = localEventMap.get(remoteEvent.id);
@@ -636,7 +683,7 @@ export function buildSyncPlan(input: SyncPlannerInput): SyncPlan {
       !localEvent ||
       localEvent.deletedAt ||
       remoteEvent.revision > (localEvent.lastSyncedRevision ?? 0) ||
-      remoteEvent.updatedAt > localEvent.updatedAt
+      isTimestampNewer(remoteEvent.updatedAt, localEvent.updatedAt)
     ) {
       actions.push({
         type: 'pull_remote_calendar_event',

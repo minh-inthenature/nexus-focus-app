@@ -73,6 +73,8 @@ export interface RemoteCalendarEventMetadata {
   readonly color?: string | null;
   readonly linkedNoteIds: readonly EntityId[];
   readonly linkedTaskIds: readonly EntityId[];
+  readonly rrule?: string | null;
+  readonly exdates?: readonly string[];
   readonly revision: number;
   readonly createdAt: ISODateString;
   readonly updatedAt: ISODateString;
@@ -113,6 +115,7 @@ export type SyncTrigger =
   | 'local_edit'
   | 'manual'
   | 'tab_focus'
+  | 'periodic'
   | 'retry';
 
 export type SyncEngineState =
@@ -226,7 +229,7 @@ export type SyncPlanAction =
       reason: 'both_modified' | 'deleted_remotely';
       remoteTask: RemoteTaskMetadata;
     }
-  | { type: 'push_calendar_event'; eventId: string; changeId: string }
+  | { type: 'push_calendar_event'; eventId: string; changeId?: string }
   | { type: 'delete_remote_calendar_event'; eventId: string; changeId: string }
   | { type: 'pull_remote_calendar_event'; event: RemoteCalendarEventMetadata }
   | { type: 'delete_local_calendar_event'; eventId: string }

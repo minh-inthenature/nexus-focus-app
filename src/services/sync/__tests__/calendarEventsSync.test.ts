@@ -106,7 +106,7 @@ describe('calendar_events column mapping and sync helpers', () => {
     expect(filtered[0]?.linkedNoteIds).toEqual(['n1']);
   });
 
-  it('upserts and deletes directly against the calendar_events table', async () => {
+  it('upserts and soft-deletes against calendar_events, falling back to hard delete if deleted_at is absent', async () => {
     const upsertSpy = vi.fn().mockReturnValue({
       select: vi.fn().mockReturnValue({
         maybeSingle: vi.fn().mockResolvedValue({
@@ -115,11 +115,16 @@ describe('calendar_events column mapping and sync helpers', () => {
         }),
       }),
     });
-    const eqIdSpy = vi.fn().mockResolvedValue({ error: null });
-    const eqUserSpy = vi.fn().mockReturnValue({ eq: eqIdSpy });
-    const deleteSpy = vi.fn().mockReturnValue({ eq: eqUserSpy });
+    const softEqIdSpy = vi.fn().mockResolvedValue({ error: null });
+    const softEqUserSpy = vi.fn().mockReturnValue({ eq: softEqIdSpy });
+    const updateSpy = vi.fn().mockReturnValue({ eq: softEqUserSpy });
+
+    const hardEqIdSpy = vi.fn().mockResolvedValue({ error: null });
+    const hardEqUserSpy = vi.fn().mockReturnValue({ eq: hardEqIdSpy });
+    const deleteSpy = vi.fn().mockReturnValue({ eq: hardEqUserSpy });
     const fromSpy = vi.fn().mockReturnValue({
       upsert: upsertSpy,
+      update: updateSpy,
       delete: deleteSpy,
     });
 
@@ -146,9 +151,74 @@ describe('calendar_events column mapping and sync helpers', () => {
     expect(res.updated_at).toBe('2026-11-29T08:31:00.000Z');
 
     await deleteCalendarEventRowFromSupabase(fakeClient, 'ev-123', 'user-1');
+    expect(updateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ deleted_at: expect.any(String) }),
+    );
+    expect(softEqUserSpy).toHaveBeenCalledWith('user_id', 'user-1');
+    expect(softEqIdSpy).toHaveBeenCalledWith('id', 'ev-123');
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    // When deleted_at column is missing in schema, fall back to hard delete
+    softEqIdSpy.mockResolvedValueOnce({
+      error: { code: 'PGRST204', message: "Could not find the 'deleted_at' column" },
+    });
+    await deleteCalendarEventRowFromSupabase(fakeClient, 'ev-123', 'user-1');
     expect(deleteSpy).toHaveBeenCalled();
-    expect(eqUserSpy).toHaveBeenCalledWith('user_id', 'user-1');
-    expect(eqIdSpy).toHaveBeenCalledWith('id', 'ev-123');
+    expect(hardEqUserSpy).toHaveBeenCalledWith('user_id', 'user-1');
+    expect(hardEqIdSpy).toHaveBeenCalledWith('id', 'ev-123');
+  });
+
+  it('round-trips rrule and exdates and falls back when recurrence columns are absent', async () => {
+    const mapped = mapRemoteCalendarRowToMetadata({
+      id: 'ev-rec',
+      user_id: 'user-1',
+      title: 'Weekly Standup',
+      start_time: '2026-11-29T09:00:00.000Z',
+      end_time: '2026-11-29T09:30:00.000Z',
+      rrule: 'FREQ=WEEKLY;BYDAY=MO',
+      exdates: ['2026-12-07', ' '],
+      updated_at: '2026-11-29T08:00:00.000Z',
+    });
+
+    expect(mapped.rrule).toBe('FREQ=WEEKLY;BYDAY=MO');
+    expect(mapped.exdates).toEqual(['2026-12-07']);
+
+    const maybeSingleSpy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        data: null,
+        error: { code: 'PGRST204', message: "Could not find the 'rrule' column" },
+      })
+      .mockResolvedValueOnce({
+        data: { updated_at: '2026-11-29T08:35:00.000Z', revision: 3 },
+        error: null,
+      });
+    const upsertSpy = vi.fn().mockReturnValue({
+      select: vi.fn().mockReturnValue({ maybeSingle: maybeSingleSpy }),
+    });
+    const fakeClient = {
+      from: vi.fn().mockReturnValue({ upsert: upsertSpy }),
+    } as unknown as NonNullable<
+      ReturnType<typeof import('@/services/auth/supabase.client').getSupabaseClient>
+    >;
+
+    const ev = makeLocalEvent({
+      rrule: 'FREQ=WEEKLY;BYDAY=MO',
+      exdates: ['2026-12-07'],
+      revision: 3,
+    });
+    const result = await upsertCalendarEventRowToSupabase(fakeClient, ev, 'user-1');
+
+    expect(upsertSpy).toHaveBeenCalledTimes(2);
+    expect(upsertSpy.mock.calls[0]?.[0]).toMatchObject({
+      rrule: 'FREQ=WEEKLY;BYDAY=MO',
+      exdates: ['2026-12-07'],
+    });
+    expect(upsertSpy.mock.calls[1]?.[0]).not.toHaveProperty('rrule');
+    expect(result).toEqual({
+      updated_at: '2026-11-29T08:35:00.000Z',
+      revision: 3,
+    });
   });
 
   it('does not leave the sidebar badge stuck on Syncing... once idle', () => {

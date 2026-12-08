@@ -319,6 +319,10 @@ export function mapRemoteCalendarEventToLocal(
     ...(remote.color ? { color: remote.color } : {}),
     linkedNoteIds: [...remote.linkedNoteIds],
     linkedTaskIds: [...remote.linkedTaskIds],
+    ...(remote.rrule ? { rrule: remote.rrule } : {}),
+    ...(remote.exdates && remote.exdates.length > 0
+      ? { exdates: [...remote.exdates] }
+      : {}),
     createdAt: remote.createdAt,
     updatedAt: remote.updatedAt,
     revision: remote.revision,
@@ -411,6 +415,10 @@ async function resolveCalendarEventConflict(
       ...(snap.color ? { color: snap.color } : {}),
       linkedNoteIds: snap.linkedNoteIds,
       linkedTaskIds: snap.linkedTaskIds,
+      ...(snap.rrule ? { rrule: snap.rrule } : {}),
+      ...(snap.exdates && snap.exdates.length > 0
+        ? { exdates: [...snap.exdates] }
+        : {}),
     });
   }
 

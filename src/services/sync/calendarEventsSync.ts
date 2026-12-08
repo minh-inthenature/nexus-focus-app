@@ -85,6 +85,15 @@ export function mapRemoteCalendarRowToMetadata(
       ? row.created_at
       : updatedAt;
 
+  const rrule =
+    typeof row.rrule === 'string' && row.rrule.trim().length > 0
+      ? row.rrule.trim()
+      : null;
+
+  const exdates = Array.isArray(row.exdates)
+    ? row.exdates.map(String).filter((d) => d.trim().length > 0)
+    : [];
+
   const revision =
     typeof row.revision === 'number' && Number.isFinite(row.revision)
       ? row.revision
@@ -107,6 +116,8 @@ export function mapRemoteCalendarRowToMetadata(
     color,
     linkedNoteIds,
     linkedTaskIds,
+    rrule,
+    exdates,
     revision,
     createdAt,
     updatedAt,
@@ -183,62 +194,84 @@ export async function upsertCalendarEventRowToSupabase(
 ): Promise<{ updated_at: string; revision: number }> {
   const nextRevision = overrideRevision ?? event.revision;
   const canonicalPayload = buildCanonicalCalendarEventRow(event, userId);
-
-  const primary = await client
-    .from(CALENDAR_EVENTS_TABLE)
-    .upsert(canonicalPayload, { onConflict: 'id' })
-    .select('*')
-    .maybeSingle();
-
-  if (!primary.error) {
-    const row = primary.data as Record<string, unknown> | null;
-    return {
-      updated_at:
-        typeof row?.updated_at === 'string' ? row.updated_at : event.updatedAt,
-      revision:
-        typeof row?.revision === 'number' && Number.isFinite(row.revision)
-          ? row.revision
-          : nextRevision,
-    };
-  }
-
-  if (!isMissingColumnSchemaError(primary.error)) {
-    throw new Error(primary.error.message);
-  }
-
   const legacyPayload = buildLegacyCalendarEventRow(event, userId, nextRevision);
-  const fallback = await client
-    .from(CALENDAR_EVENTS_TABLE)
-    .upsert(legacyPayload, { onConflict: 'id' })
-    .select('updated_at, revision')
-    .maybeSingle();
+  const hasRecurrence =
+    Boolean(event.rrule) || Boolean(event.exdates && event.exdates.length > 0);
+  const recurrenceFields = {
+    rrule: event.rrule ?? null,
+    exdates: event.exdates ? [...event.exdates] : [],
+  };
 
-  if (fallback.error) {
-    throw new Error(fallback.error.message);
+  const candidates: Array<{
+    payload: Record<string, unknown>;
+    selectColumns: string;
+  }> = [
+    ...(hasRecurrence
+      ? [
+          {
+            payload: { ...canonicalPayload, ...recurrenceFields },
+            selectColumns: '*',
+          },
+        ]
+      : []),
+    { payload: canonicalPayload, selectColumns: '*' },
+    {
+      payload: { ...legacyPayload, ...recurrenceFields },
+      selectColumns: 'updated_at, revision',
+    },
+    { payload: legacyPayload, selectColumns: 'updated_at, revision' },
+  ];
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const candidate = candidates[i]!;
+    const res = await client
+      .from(CALENDAR_EVENTS_TABLE)
+      .upsert(candidate.payload, { onConflict: 'id' })
+      .select(candidate.selectColumns)
+      .maybeSingle();
+
+    if (!res.error) {
+      const row = res.data as Record<string, unknown> | null;
+      return {
+        updated_at:
+          typeof row?.updated_at === 'string' ? row.updated_at : event.updatedAt,
+        revision:
+          typeof row?.revision === 'number' && Number.isFinite(row.revision)
+            ? row.revision
+            : nextRevision,
+      };
+    }
+
+    const isLast = i === candidates.length - 1;
+    if (isLast || !isMissingColumnSchemaError(res.error)) {
+      throw new Error(res.error.message);
+    }
   }
 
-  const fallbackRow = fallback.data as Record<string, unknown> | null;
-  return {
-    updated_at:
-      typeof fallbackRow?.updated_at === 'string'
-        ? fallbackRow.updated_at
-        : event.updatedAt,
-    revision:
-      typeof fallbackRow?.revision === 'number' &&
-      Number.isFinite(fallbackRow.revision)
-        ? fallbackRow.revision
-        : nextRevision,
-  };
+  return { updated_at: event.updatedAt, revision: nextRevision };
 }
 
 /**
- * Deletes a calendar event from Supabase `calendar_events`.
+ * Soft-deletes a calendar event in Supabase `calendar_events` so other devices
+ * observe `deleted_at` and remove it locally, falling back to a hard delete
+ * only if the live schema lacks `deleted_at`.
  */
 export async function deleteCalendarEventRowFromSupabase(
   client: SupabaseClientInstance,
   eventId: string,
   userId: string,
 ): Promise<void> {
+  const soft = await client
+    .from(CALENDAR_EVENTS_TABLE)
+    .update({ deleted_at: new Date().toISOString() })
+    .eq('user_id', userId)
+    .eq('id', eventId);
+
+  if (!soft.error) return;
+  if (!isMissingColumnSchemaError(soft.error)) {
+    throw new Error(soft.error.message);
+  }
+
   const { error } = await client
     .from(CALENDAR_EVENTS_TABLE)
     .delete()

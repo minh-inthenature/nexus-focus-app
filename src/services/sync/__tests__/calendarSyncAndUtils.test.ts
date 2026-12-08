@@ -405,4 +405,74 @@ describe('buildSyncPlan for Calendar Events (Supabase Hybrid Sync)', () => {
       },
     ]);
   });
+
+  it('reconciles unsynced local events, missing remote deletions, canonical revisions, and ISO offsets', () => {
+    const unsyncedLocal = makeEvent({
+      id: 'ev-unsynced',
+      revision: 1,
+      lastSyncedRevision: undefined,
+    });
+    const hardDeletedOnRemote = makeEvent({
+      id: 'ev-vanished',
+      revision: 2,
+      lastSyncedRevision: 2,
+    });
+    const canonicalSyncedLocal = makeEvent({
+      id: 'ev-canonical',
+      revision: 2,
+      lastSyncedRevision: 2,
+      updatedAt: '2026-11-25T10:00:00.000Z',
+    });
+    const canonicalRemote = makeRemoteEvent({
+      id: 'ev-canonical',
+      revision: 1,
+      updatedAt: '2026-11-25T10:00:00+00:00',
+    });
+    const offsetPullLocal = makeEvent({
+      id: 'ev-offset-pull',
+      revision: 1,
+      lastSyncedRevision: 1,
+      updatedAt: '2026-11-25T10:00:00.500Z',
+    });
+    const offsetPullRemote = makeRemoteEvent({
+      id: 'ev-offset-pull',
+      revision: 1,
+      updatedAt: '2026-11-25T10:00:01+00:00',
+    });
+
+    const plan = buildSyncPlan({
+      localNotes: [],
+      localFolders: [],
+      localAttachments: [],
+      localMappings: [],
+      pendingChanges: [],
+      remoteFolders: [],
+      remoteMappings: [],
+      remoteAttachments: [],
+      driveFiles: [],
+      localCalendarEvents: [
+        unsyncedLocal,
+        hardDeletedOnRemote,
+        canonicalSyncedLocal,
+        offsetPullLocal,
+      ],
+      remoteCalendarEvents: [canonicalRemote, offsetPullRemote],
+      includeDriveSync: false,
+    });
+
+    expect(plan.actions).toEqual([
+      {
+        type: 'push_calendar_event',
+        eventId: 'ev-unsynced',
+      },
+      {
+        type: 'delete_local_calendar_event',
+        eventId: 'ev-vanished',
+      },
+      {
+        type: 'pull_remote_calendar_event',
+        event: offsetPullRemote,
+      },
+    ]);
+  });
 });
