@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import {
   AlignLeft,
   FileCode2,
@@ -47,6 +55,41 @@ import { PRIMARY_NAV_ITEMS, SETTINGS_NAV_ITEM } from './nav-config';
 import { SidebarNavItem } from './SidebarNavItem';
 import { SidebarSection } from './SidebarSection';
 import { SyncStatusWidget } from './SyncStatusWidget';
+
+const SIDEBAR_WIDTH_STORAGE_KEY = 'nexus_sidebar_width';
+const DEFAULT_SIDEBAR_WIDTH = 240;
+const MIN_SIDEBAR_WIDTH = 190;
+const MAX_SIDEBAR_WIDTH = 360;
+
+function clampSidebarWidth(width: number): number {
+  return Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, Math.round(width)));
+}
+
+function loadSidebarWidth(): number {
+  if (typeof window === 'undefined') return DEFAULT_SIDEBAR_WIDTH;
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY);
+    if (!raw) return DEFAULT_SIDEBAR_WIDTH;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed)
+      ? clampSidebarWidth(parsed)
+      : DEFAULT_SIDEBAR_WIDTH;
+  } catch {
+    return DEFAULT_SIDEBAR_WIDTH;
+  }
+}
+
+function saveSidebarWidth(width: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      SIDEBAR_WIDTH_STORAGE_KEY,
+      String(clampSidebarWidth(width)),
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
 
 /**
  * Persistent desktop sidebar and mobile slide-over navigation drawer.
@@ -126,6 +169,61 @@ export function Sidebar() {
     typeof navigator !== 'undefined' &&
     /mac/i.test(navigator.platform || navigator.userAgent);
   const shortcutLabel = isMac ? '⌘K' : 'Ctrl K';
+
+  const [sidebarWidth, setSidebarWidth] = useState<number>(loadSidebarWidth);
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.();
+    };
+  }, []);
+
+  const handleSidebarResizeMouseDown = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const startX = event.clientX;
+      const startWidth = sidebarWidth;
+      let latestWidth = startWidth;
+
+      const prevUserSelect = document.body.style.userSelect;
+      const prevCursor = document.body.style.cursor;
+      document.body.style.userSelect = 'none';
+      document.body.style.cursor = 'col-resize';
+      setIsResizingSidebar(true);
+
+      const handleMouseMove = (moveEvent: MouseEvent) => {
+        latestWidth = clampSidebarWidth(startWidth + (moveEvent.clientX - startX));
+        setSidebarWidth(latestWidth);
+      };
+
+      const cleanup = () => {
+        window.removeEventListener('mousemove', handleMouseMove);
+        window.removeEventListener('mouseup', handleMouseUp);
+        document.body.style.userSelect = prevUserSelect;
+        document.body.style.cursor = prevCursor;
+        setIsResizingSidebar(false);
+        resizeCleanupRef.current = null;
+      };
+
+      const handleMouseUp = () => {
+        cleanup();
+        saveSidebarWidth(latestWidth);
+      };
+
+      resizeCleanupRef.current = cleanup;
+      window.addEventListener('mousemove', handleMouseMove);
+      window.addEventListener('mouseup', handleMouseUp);
+    },
+    [sidebarWidth],
+  );
+
+  const handleSidebarResizeDoubleClick = useCallback(() => {
+    setSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+    saveSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+  }, []);
 
   const closeMobile = () => {
     if (mobileSidebarOpen) {
@@ -350,11 +448,13 @@ export function Sidebar() {
             aria-label="Open search and command palette"
             className="flex h-8 w-full items-center justify-between rounded-xl border border-sidebar-border bg-card/75 px-2.5 text-xs text-muted-foreground transition-colors duration-150 ease-out hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring cursor-pointer"
           >
-            <span className="flex items-center gap-2">
-              <Search className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Search…</span>
+            <span className="flex min-w-0 items-center gap-2">
+              <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">Search…</span>
             </span>
-            <Kbd>{shortcutLabel}</Kbd>
+            {isMobileDrawer || sidebarWidth >= 210 ? (
+              <Kbd>{shortcutLabel}</Kbd>
+            ) : null}
           </button>
         )}
       </div>
@@ -551,12 +651,34 @@ export function Sidebar() {
       {/* Desktop persistent sidebar */}
       <aside
         aria-label="Workspace sidebar"
+        style={sidebarCollapsed ? undefined : { width: `${sidebarWidth}px` }}
         className={cn(
-          'hidden shrink-0 border-r border-sidebar-border transition-[width] duration-150 ease-out md:flex md:flex-col',
-          sidebarCollapsed ? 'w-14' : 'w-60',
+          'relative hidden shrink-0 border-r border-sidebar-border md:flex md:flex-col',
+          isResizingSidebar
+            ? 'transition-none select-none'
+            : 'transition-[width] duration-150 ease-out',
+          sidebarCollapsed && 'w-14',
         )}
       >
         {renderSidebarBody(sidebarCollapsed, false)}
+        {!sidebarCollapsed ? (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize navigation sidebar"
+            aria-valuemin={MIN_SIDEBAR_WIDTH}
+            aria-valuemax={MAX_SIDEBAR_WIDTH}
+            aria-valuenow={sidebarWidth}
+            data-testid="sidebar-resize-handle"
+            title="Drag to resize · Double-click to reset"
+            onMouseDown={handleSidebarResizeMouseDown}
+            onDoubleClick={handleSidebarResizeDoubleClick}
+            className={cn(
+              'absolute top-0 right-0 z-20 h-full w-1 cursor-col-resize select-none transition-colors hover:bg-[#6E9E88]/50',
+              isResizingSidebar && 'bg-[#6E9E88]/50',
+            )}
+          />
+        ) : null}
       </aside>
 
       {/* Mobile slide-over drawer */}
