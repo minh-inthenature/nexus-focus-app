@@ -8,7 +8,29 @@
 
 export type GreetingPeriod = 'morning' | 'afternoon' | 'evening';
 
-export type GreetingLanguage = 'en' | 'de' | 'fr' | 'es' | 'ja' | 'ru';
+export type GreetingLanguage =
+  | 'en'
+  | 'de'
+  | 'fr'
+  | 'es'
+  | 'ja'
+  | 'ru'
+  | 'it'
+  | 'vi'
+  | 'ko'
+  | 'zh'
+  | 'pt'
+  | 'sv'
+  | 'nl'
+  | 'el'
+  | 'tr'
+  | 'pl'
+  | 'nb'
+  | 'fi'
+  | 'id'
+  | 'th'
+  | 'ar'
+  | 'hi';
 
 export interface GreetingPhrase {
   readonly text: string;
@@ -16,11 +38,11 @@ export interface GreetingPhrase {
   readonly isResting: boolean;
 }
 
-/** Length of a single phrase hold (~2.5s). */
-export const GREETING_PHRASE_DURATION_MS = 2500;
+/** Length of a single phrase hold (~2.1s). */
+export const GREETING_PHRASE_DURATION_MS = 2100;
 
-/** Total wall-clock time of the greeting sequence: 4 states × 2.5s. */
-export const GREETING_TOTAL_DURATION_MS = GREETING_PHRASE_DURATION_MS * 4;
+/** Total rotation time across the 5 shuffled intro phrases (~10.5s). */
+export const GREETING_TOTAL_DURATION_MS = GREETING_PHRASE_DURATION_MS * 5;
 
 /** Per-character wave stagger. */
 export const GREETING_STAGGER_MS = 28;
@@ -43,6 +65,22 @@ const GREETING_PHRASES: Record<GreetingPeriod, readonly GreetingPoolEntry[]> = {
     { text: 'Buenos días', language: 'es' },
     { text: 'おはようございます', language: 'ja' },
     { text: 'Доброе утро', language: 'ru' },
+    { text: 'Buongiorno', language: 'it' },
+    { text: 'Chào buổi sáng', language: 'vi' },
+    { text: '좋은 아침이에요', language: 'ko' },
+    { text: '早上好', language: 'zh' },
+    { text: 'Bom dia', language: 'pt' },
+    { text: 'God morgon', language: 'sv' },
+    { text: 'Goedemorgen', language: 'nl' },
+    { text: 'Καλημέρα', language: 'el' },
+    { text: 'Günaydın', language: 'tr' },
+    { text: 'Dzień dobry', language: 'pl' },
+    { text: 'God morgen', language: 'nb' },
+    { text: 'Hyvää huomenta', language: 'fi' },
+    { text: 'Selamat pagi', language: 'id' },
+    { text: 'สวัสดีตอนเช้า', language: 'th' },
+    { text: 'صباح الخير', language: 'ar' },
+    { text: 'सुप्रभात', language: 'hi' },
   ],
   afternoon: [
     { text: 'Good afternoon', language: 'en' },
@@ -51,6 +89,22 @@ const GREETING_PHRASES: Record<GreetingPeriod, readonly GreetingPoolEntry[]> = {
     { text: 'Buenas tardes', language: 'es' },
     { text: 'こんにちは', language: 'ja' },
     { text: 'Добрый день', language: 'ru' },
+    { text: 'Buon pomeriggio', language: 'it' },
+    { text: 'Chào buổi chiều', language: 'vi' },
+    { text: '안녕하세요', language: 'ko' },
+    { text: '下午好', language: 'zh' },
+    { text: 'Boa tarde', language: 'pt' },
+    { text: 'God eftermiddag', language: 'sv' },
+    { text: 'Goedemiddag', language: 'nl' },
+    { text: 'Καλό απόγευμα', language: 'el' },
+    { text: 'İyi günler', language: 'tr' },
+    { text: 'Miłego popołudnia', language: 'pl' },
+    { text: 'God ettermiddag', language: 'nb' },
+    { text: 'Hyvää iltapäivää', language: 'fi' },
+    { text: 'Selamat siang', language: 'id' },
+    { text: 'สวัสดีตอนบ่าย', language: 'th' },
+    { text: 'نهارك سعيد', language: 'ar' },
+    { text: 'शुभ दोपहर', language: 'hi' },
   ],
   evening: [
     { text: 'Good evening', language: 'en' },
@@ -59,6 +113,22 @@ const GREETING_PHRASES: Record<GreetingPeriod, readonly GreetingPoolEntry[]> = {
     { text: 'Buenas noches', language: 'es' },
     { text: 'こんばんは', language: 'ja' },
     { text: 'Добрый вечер', language: 'ru' },
+    { text: 'Buonasera', language: 'it' },
+    { text: 'Chào buổi tối', language: 'vi' },
+    { text: '좋은 저녁이에요', language: 'ko' },
+    { text: '晚上好', language: 'zh' },
+    { text: 'Boa noite', language: 'pt' },
+    { text: 'God kväll', language: 'sv' },
+    { text: 'Goedenavond', language: 'nl' },
+    { text: 'Καλησπέρα', language: 'el' },
+    { text: 'İyi akşamlar', language: 'tr' },
+    { text: 'Dobry wieczór', language: 'pl' },
+    { text: 'God kveld', language: 'nb' },
+    { text: 'Hyvää iltaa', language: 'fi' },
+    { text: 'Selamat malam', language: 'id' },
+    { text: 'สวัสดีตอนเย็น', language: 'th' },
+    { text: 'مساء الخير', language: 'ar' },
+    { text: 'शुभ संध्या', language: 'hi' },
   ],
 };
 
@@ -142,7 +212,7 @@ export function buildGreetingSequence(
   }
 
   return [
-    ...pool.slice(0, 3).map((entry) => ({
+    ...pool.slice(0, 5).map((entry) => ({
       text: entry.text,
       language: entry.language,
       isResting: false,

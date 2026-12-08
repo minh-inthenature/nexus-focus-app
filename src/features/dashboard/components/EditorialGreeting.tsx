@@ -48,14 +48,37 @@ interface WaveTextProps {
   staggerMs: number;
 }
 
+const COMPLEX_SCRIPT_RE = /[\u0600-\u06FF\u0900-\u097F\u0E00-\u0E7F]/;
+
 /**
  * Splits a phrase into words → characters so wrapping still happens between
  * words while every character receives its own staggered wave delay.
+ * Complex scripts (Arabic, Devanagari, Thai) animate by whole words so
+ * connected letters and combining marks are never broken.
  */
 function WaveText({ text, animate, staggerMs }: WaveTextProps) {
   if (!animate) return <>{text}</>;
 
   const words = text.split(/\s+/).filter(Boolean);
+
+  if (COMPLEX_SCRIPT_RE.test(text)) {
+    return (
+      <>
+        {words.map((word, wordIndex) => (
+          <Fragment key={`word-${wordIndex}`}>
+            <span
+              className="inline-block whitespace-nowrap nexus-greeting-char"
+              style={{ animationDelay: `${wordIndex * staggerMs * 2}ms` }}
+            >
+              {word}
+            </span>
+            {wordIndex < words.length - 1 ? ' ' : null}
+          </Fragment>
+        ))}
+      </>
+    );
+  }
+
   let characterCursor = 0;
 
   return (
@@ -188,6 +211,7 @@ export function EditorialGreeting({
   return (
     <div className={cn('min-w-0', className)}>
       <h1
+        dir="auto"
         aria-label={phrase.text}
         data-testid="editorial-greeting"
         className={cn(

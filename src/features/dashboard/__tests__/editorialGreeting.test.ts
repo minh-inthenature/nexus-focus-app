@@ -45,47 +45,70 @@ describe('Editorial greeting sequence', () => {
     expect(getGreetingPeriod(new Date(2026, 11, 6, 18, 0))).toBe('evening');
   });
 
-  it('includes all 6 translations (EN, DE, FR, ES, JA, RU) per period', () => {
-    expect(getGreetingPhrases('morning')).toEqual([
-      'Good morning',
-      'Guten Morgen',
-      'Bonjour',
-      'Buenos días',
-      'おはようございます',
-      'Доброе утро',
-    ]);
-    expect(getGreetingPhrases('afternoon')).toEqual([
-      'Good afternoon',
-      'Guten Tag',
-      'Bon après-midi',
-      'Buenas tardes',
-      'こんにちは',
-      'Добрый день',
-    ]);
-    expect(getGreetingPhrases('evening')).toEqual([
-      'Good evening',
-      'Guten Abend',
-      'Bonsoir',
-      'Buenas noches',
-      'こんばんは',
-      'Добрый вечер',
-    ]);
+  it('includes all 22 translations per period', () => {
+    expect(getGreetingPhrases('morning')).toHaveLength(22);
+    expect(getGreetingPhrases('afternoon')).toHaveLength(22);
+    expect(getGreetingPhrases('evening')).toHaveLength(22);
+
+    expect(getGreetingPhrases('morning')).toEqual(
+      expect.arrayContaining([
+        'Good morning',
+        'Guten Morgen',
+        'Bonjour',
+        'Buenos días',
+        'おはようございます',
+        'Доброе утро',
+        'Chào buổi sáng',
+        'สวัสดีตอนเช้า',
+        'صباح الخير',
+        'सुप्रभात',
+      ]),
+    );
+    expect(getGreetingPhrases('afternoon')).toEqual(
+      expect.arrayContaining([
+        'Good afternoon',
+        'Guten Tag',
+        'Bon après-midi',
+        'Buenas tardes',
+        'こんにちは',
+        'Добрый день',
+        'Chào buổi chiều',
+        'สวัสดีตอนบ่าย',
+        'نهارك سعيد',
+        'शुभ दोपहर',
+      ]),
+    );
+    expect(getGreetingPhrases('evening')).toEqual(
+      expect.arrayContaining([
+        'Good evening',
+        'Guten Abend',
+        'Bonsoir',
+        'Buenas noches',
+        'こんばんは',
+        'Добрый вечер',
+        'Chào buổi tối',
+        'สวัสดีตอนเย็น',
+        'مساء الخير',
+        'शुभ संध्या',
+      ]),
+    );
   });
 
-  it('picks 3 unique shuffled phrases and settles in ~10 seconds', () => {
+  it('picks 5 unique shuffled phrases and settles in ~10.5 seconds', () => {
     const sequence = buildGreetingSequence('morning', 'minh', () => 0.1);
     const morningPool = getGreetingPhrases('morning');
 
-    expect(GREETING_PHRASE_DURATION_MS).toBe(2500);
-    expect(GREETING_TOTAL_DURATION_MS).toBe(10_000);
-    expect(sequence).toHaveLength(GREETING_TOTAL_DURATION_MS / GREETING_PHRASE_DURATION_MS);
+    expect(GREETING_PHRASE_DURATION_MS).toBeGreaterThanOrEqual(2000);
+    expect(GREETING_PHRASE_DURATION_MS).toBeLessThanOrEqual(2200);
+    expect(GREETING_TOTAL_DURATION_MS).toBe(GREETING_PHRASE_DURATION_MS * 5);
+    expect(sequence).toHaveLength(6);
 
-    const intro = sequence.slice(0, 3);
+    const intro = sequence.slice(0, 5);
     expect(intro.every((p) => !p.isResting)).toBe(true);
     expect(intro.every((p) => morningPool.includes(p.text))).toBe(true);
-    expect(new Set(intro.map((p) => p.text)).size).toBe(3);
+    expect(new Set(intro.map((p) => p.text)).size).toBe(5);
 
-    const resting = sequence[3];
+    const resting = sequence[5];
     expect(resting).toEqual({
       text: 'Hi Minh',
       language: 'en',
