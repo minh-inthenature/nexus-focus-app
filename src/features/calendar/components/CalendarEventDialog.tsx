@@ -1,6 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   CheckSquare,
+  ListPlus,
   ExternalLink,
   FilePlus2,
   FileText,
@@ -18,6 +19,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import type { EventDraftDefaults } from '@/features/calendar/stores/useCalendarStore';
+import { useTasksStore } from '@/features/tasks/stores/useTasksStore';
 import {
   addDays,
   addOneHourHHMM,
@@ -224,6 +226,11 @@ export function CalendarEventDialog({
   const [notePickerId, setNotePickerId] = useState('');
   const [taskPickerId, setTaskPickerId] = useState('');
   const [creatingNote, setCreatingNote] = useState(false);
+  const createTaskInStore = useTasksStore((s) => s.createTask);
+  const [taskComposerOpen, setTaskComposerOpen] = useState(false);
+  const [newTaskTitle, setNewTaskTitle] = useState('');
+  const [creatingTask, setCreatingTask] = useState(false);
+  const taskComposerInputRef = useRef<HTMLInputElement | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -383,6 +390,34 @@ export function CalendarEventDialog({
   const handleToggleAllDay = (checked: boolean) => {
     setAllDay(checked);
     setValidationError(null);
+  };
+
+  const closeTaskComposer = () => {
+    setTaskComposerOpen(false);
+    setNewTaskTitle('');
+  };
+
+  const handleSubmitNewTask = async () => {
+    const trimmed = newTaskTitle.trim();
+    if (!trimmed || creatingTask) return;
+    setCreatingTask(true);
+    try {
+      const created = await createTaskInStore({
+        title: trimmed,
+        ...(startDateKey ? { dueDate: startDateKey } : {}),
+        priority: 'medium',
+      });
+      setLinkedTaskIds((prev) =>
+        prev.includes(created.id) ? prev : [...prev, created.id],
+      );
+      closeTaskComposer();
+    } catch (err) {
+      setValidationError(
+        err instanceof Error ? err.message : 'Failed to create task.',
+      );
+    } finally {
+      setCreatingTask(false);
+    }
   };
 
   const handleCreateNoteForEvent = async () => {
@@ -952,31 +987,101 @@ export function CalendarEventDialog({
                 <span className="text-xs font-medium text-muted-foreground">
                   Linked Tasks
                 </span>
-                <select
-                  aria-label="Link task to event"
-                  value={taskPickerId}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (val && !linkedTaskIds.includes(val)) {
-                      setLinkedTaskIds((prev) => [...prev, val]);
-                    }
-                    setTaskPickerId('');
-                  }}
-                  disabled={availableTasksToLink.length === 0}
-                  className="h-7 max-w-[210px] rounded border border-border bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring cursor-pointer"
-                >
-                  <option value="">
-                    {availableTasksToLink.length > 0
-                      ? '+ Link a task…'
-                      : 'No other tasks'}
-                  </option>
-                  {availableTasksToLink.map((task) => (
-                    <option key={task.id} value={task.id}>
-                      {task.title}
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={creatingTask}
+                    aria-expanded={taskComposerOpen}
+                    onClick={() => {
+                      if (taskComposerOpen) {
+                        closeTaskComposer();
+                      } else {
+                        setTaskComposerOpen(true);
+                        window.setTimeout(
+                          () => taskComposerInputRef.current?.focus(),
+                          0,
+                        );
+                      }
+                    }}
+                    className="h-7 px-2 text-[11px]"
+                  >
+                    <ListPlus className="h-3 w-3" aria-hidden="true" />
+                    <span>{creatingTask ? 'Creating…' : 'Create task'}</span>
+                  </Button>
+                  <select
+                    aria-label="Link task to event"
+                    value={taskPickerId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val && !linkedTaskIds.includes(val)) {
+                        setLinkedTaskIds((prev) => [...prev, val]);
+                      }
+                      setTaskPickerId('');
+                    }}
+                    disabled={availableTasksToLink.length === 0}
+                    className="h-7 max-w-[180px] rounded border border-border bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring cursor-pointer"
+                  >
+                    <option value="">
+                      {availableTasksToLink.length > 0
+                        ? '+ Link a task…'
+                        : 'No other tasks'}
                     </option>
-                  ))}
-                </select>
+                    {availableTasksToLink.map((task) => (
+                      <option key={task.id} value={task.id}>
+                        {task.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
+
+              {taskComposerOpen ? (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    ref={taskComposerInputRef}
+                    type="text"
+                    autoFocus
+                    value={newTaskTitle}
+                    onChange={(e) => setNewTaskTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        void handleSubmitNewTask();
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        closeTaskComposer();
+                      }
+                    }}
+                    disabled={creatingTask}
+                    aria-label="New task title"
+                    placeholder="Task title…"
+                    className="h-7 min-w-0 flex-1 rounded border border-border bg-background px-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={creatingTask || !newTaskTitle.trim()}
+                    onClick={() => void handleSubmitNewTask()}
+                    className="h-7 px-2.5 text-[11px]"
+                  >
+                    Save
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={creatingTask}
+                    onClick={closeTaskComposer}
+                    className="h-7 px-2 text-[11px]"
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              ) : null}
 
               {linkedTaskIds.length > 0 ? (
                 <div className="space-y-1">
