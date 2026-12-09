@@ -54,6 +54,7 @@ export interface FolderTreeProps {
   onToggleFolder: (folderId: string) => void;
   onIsolateFolder?: (folderId: string | null) => void;
   onSelectNote: (noteId: string) => void;
+  onOpenInSplitView?: (noteId: string) => void;
   onCreateNote: (folderId: string | null) => void;
   onCreateSubfolder: (parentId: string | null, name: string) => Promise<void>;
   onRenameFolder: (folderId: string, name: string) => Promise<void>;
@@ -107,6 +108,7 @@ export const FolderTree = memo(function FolderTree({
   onToggleFolder,
   onIsolateFolder,
   onSelectNote,
+  onOpenInSplitView,
   onCreateNote,
   onCreateSubfolder,
   onRenameFolder,
@@ -280,7 +282,14 @@ export const FolderTree = memo(function FolderTree({
           <>
             <button
               type="button"
-              onClick={() => onSelectNote(note.id)}
+              onClick={(e) => {
+                if ((e.altKey || e.ctrlKey || e.metaKey) && onOpenInSplitView) {
+                  e.preventDefault();
+                  onOpenInSplitView(note.id);
+                  return;
+                }
+                onSelectNote(note.id);
+              }}
               className="flex min-w-0 flex-1 items-start gap-1.5 text-left cursor-pointer"
             >
               <NoteIcon
@@ -636,6 +645,11 @@ export const FolderTree = memo(function FolderTree({
         menu={contextMenu}
         folders={folders}
         onClose={() => setContextMenu(null)}
+        onOpenInSplitView={
+          onOpenInSplitView
+            ? (note) => onOpenInSplitView(note.id)
+            : undefined
+        }
         onRename={(note) =>
           setEditing({
             kind: 'rename-note',

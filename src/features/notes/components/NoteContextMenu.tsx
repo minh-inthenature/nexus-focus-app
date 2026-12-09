@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Check,
   ChevronRight,
+  Columns2,
   Copy,
   Folder,
   FolderInput,
@@ -24,6 +25,7 @@ export interface NoteContextMenuProps {
   menu: NoteContextMenuState | null;
   folders: readonly FolderRecord[];
   onClose: () => void;
+  onOpenInSplitView?: (note: NoteRecord) => void;
   onRename: (note: NoteRecord) => void;
   onToggleFavorite: (note: NoteRecord) => Promise<unknown> | void;
   onMoveToFolder: (note: NoteRecord, folderId: string | null) => Promise<unknown> | void;
@@ -41,6 +43,7 @@ export function NoteContextMenu({
   menu,
   folders,
   onClose,
+  onOpenInSplitView,
   onRename,
   onToggleFavorite,
   onMoveToFolder,
@@ -145,6 +148,20 @@ export function NoteContextMenu({
     >
       {view === 'actions' ? (
         <div className="space-y-0.5">
+          {onOpenInSplitView ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onClose();
+                onOpenInSplitView(note);
+              }}
+              className="hidden w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] text-[#E4E8E6] transition-colors hover:bg-white/[0.06] cursor-pointer md:flex"
+            >
+              <Columns2 className="h-3.5 w-3.5 shrink-0 text-[#8E9B95]" aria-hidden="true" />
+              <span>Open in split view</span>
+            </button>
+          ) : null}
           <button
             type="button"
             role="menuitem"

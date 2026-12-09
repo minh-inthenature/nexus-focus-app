@@ -89,6 +89,11 @@ type EditingDiagramState =
 export interface NoteEditorWorkspaceProps {
   note: NoteRecord;
   flushSignalRef: React.MutableRefObject<(() => Promise<void>) | null>;
+  pane?: 'left' | 'right';
+  initialEditorMode?: 'edit' | 'preview';
+  splitViewOpen?: boolean;
+  onToggleSplitView?: () => void;
+  onClosePane?: () => void;
 }
 
 const AUTOSAVE_DEBOUNCE_MS = 450;
@@ -101,6 +106,11 @@ const CANVAS_AUTOSAVE_DEBOUNCE_MS = 800;
 export function NoteEditorWorkspace({
   note,
   flushSignalRef,
+  pane = 'left',
+  initialEditorMode,
+  splitViewOpen = false,
+  onToggleSplitView,
+  onClosePane,
 }: NoteEditorWorkspaceProps) {
   const {
     notes,
@@ -108,14 +118,14 @@ export function NoteEditorWorkspace({
     backlinks,
     saveStatus,
     saveError,
-    editorMode,
+    editorMode: storeEditorMode,
     isFullscreen,
     explorerCollapsed,
     mobileExplorerOpen,
     metadataPanelCollapsed,
     setSaveStatus,
-    setEditorMode,
-    toggleEditorMode,
+    setEditorMode: setStoreEditorMode,
+    toggleEditorMode: toggleStoreEditorMode,
     toggleFullscreen,
     toggleExplorer,
     toggleMobileExplorer,
@@ -152,6 +162,28 @@ export function NoteEditorWorkspace({
     canUndo: boolean;
     canRedo: boolean;
   }>({ canUndo: false, canRedo: false });
+
+  const [localEditorMode, setLocalEditorMode] = useState<'edit' | 'preview'>(
+    () => initialEditorMode ?? storeEditorMode,
+  );
+  const editorMode = splitViewOpen ? localEditorMode : storeEditorMode;
+  const setEditorMode = useCallback(
+    (mode: 'edit' | 'preview') => {
+      setLocalEditorMode(mode);
+      if (!splitViewOpen) {
+        setStoreEditorMode(mode);
+      }
+    },
+    [splitViewOpen, setStoreEditorMode],
+  );
+  const toggleEditorMode = useCallback(() => {
+    if (splitViewOpen) {
+      setLocalEditorMode((prev) => (prev === 'edit' ? 'preview' : 'edit'));
+    } else {
+      setLocalEditorMode(storeEditorMode === 'edit' ? 'preview' : 'edit');
+      toggleStoreEditorMode();
+    }
+  }, [splitViewOpen, storeEditorMode, toggleStoreEditorMode]);
 
   const authSession = useAuthStore((state) => state.session);
   const createTask = useTasksStore((state) => state.createTask);
@@ -206,6 +238,18 @@ export function NoteEditorWorkspace({
     content: note.content,
     dirty: false,
   });
+
+  // Sync content when the same note is updated from the other split pane
+  useEffect(() => {
+    if (!draftRef.current.dirty && note.content !== draftRef.current.content) {
+      draftRef.current = {
+        noteId: note.id,
+        content: note.content,
+        dirty: false,
+      };
+      setDraftContent(note.content);
+    }
+  }, [note.id, note.content]);
 
   const flushPendingSave = useCallback(async () => {
     if (debounceTimerRef.current !== null) {
@@ -443,6 +487,10 @@ export function NoteEditorWorkspace({
         explorerCollapsed={explorerCollapsed}
         mobileExplorerOpen={mobileExplorerOpen}
         metadataPanelCollapsed={metadataPanelCollapsed}
+        hideExplorerToggle={pane === 'right'}
+        splitViewOpen={splitViewOpen}
+        onToggleSplitView={pane === 'left' ? onToggleSplitView : undefined}
+        onClosePane={onClosePane}
         onToggleExplorer={toggleExplorer}
         onToggleMobileExplorer={toggleMobileExplorer}
         onToggleMetadataPanel={toggleMetadataPanel}

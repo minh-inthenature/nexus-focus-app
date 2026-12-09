@@ -30,6 +30,7 @@ import {
 
 export type SaveStatus = 'saved' | 'saving' | 'unsaved' | 'error';
 export type EditorMode = 'edit' | 'preview';
+export type EditorPane = 'left' | 'right';
 
 export interface WikiLinkResolution {
   readonly exactMatch: NoteRecord | null;
@@ -42,6 +43,9 @@ interface NotesStoreState {
   tags: TagWithCount[];
   noteTagsMap: Map<string, string[]>;
   activeNoteId: string | null;
+  splitViewOpen: boolean;
+  secondaryNoteId: string | null;
+  activePane: EditorPane;
   backlinks: NoteRecord[];
   saveStatus: SaveStatus;
   saveError: string | null;
@@ -60,6 +64,11 @@ interface NotesStoreState {
   initialize: (force?: boolean) => Promise<void>;
   refreshVault: () => Promise<void>;
   setActiveNoteId: (noteId: string | null) => Promise<void>;
+  setActivePane: (pane: EditorPane) => void;
+  openInSplitView: (noteId: string) => void;
+  toggleSplitView: () => void;
+  closePane: (pane: EditorPane) => void;
+  openNoteInActivePane: (noteId: string) => Promise<void>;
   setSaveStatus: (status: SaveStatus, error?: string | null) => void;
   setEditorMode: (mode: EditorMode) => void;
   toggleEditorMode: () => void;
@@ -111,6 +120,9 @@ export const useNotesStore = create<NotesStoreState>()(
       tags: [],
       noteTagsMap: new Map(),
       activeNoteId: null,
+      splitViewOpen: false,
+      secondaryNoteId: null,
+      activePane: 'left',
       backlinks: [],
       saveStatus: 'saved',
       saveError: null,
@@ -162,6 +174,10 @@ export const useNotesStore = create<NotesStoreState>()(
         const activeExists =
           currentActiveId && notes.some((n) => n.id === currentActiveId);
         const resolvedActiveId = activeExists ? currentActiveId : null;
+        const currentSecondaryId = get().secondaryNoteId;
+        const secondaryExists =
+          currentSecondaryId && notes.some((n) => n.id === currentSecondaryId);
+        const resolvedSecondaryId = secondaryExists ? currentSecondaryId : null;
         const backlinks = resolvedActiveId
           ? await getBacklinks(resolvedActiveId)
           : [];
@@ -172,6 +188,10 @@ export const useNotesStore = create<NotesStoreState>()(
           tags: tagData.tags,
           noteTagsMap: tagData.noteTagsMap,
           activeNoteId: resolvedActiveId,
+          secondaryNoteId: resolvedSecondaryId,
+          ...(secondaryExists
+            ? {}
+            : { splitViewOpen: false, activePane: 'left' as const }),
           backlinks,
         });
       },
@@ -185,6 +205,66 @@ export const useNotesStore = create<NotesStoreState>()(
           saveError: null,
           mobileExplorerOpen: false,
         });
+      },
+
+      setActivePane: (pane) => set({ activePane: pane }),
+
+      openInSplitView: (noteId) => {
+        const { activeNoteId } = get();
+        set({
+          activeNoteId: activeNoteId ?? noteId,
+          splitViewOpen: true,
+          secondaryNoteId: noteId,
+          activePane: 'right',
+          mobileExplorerOpen: false,
+        });
+      },
+
+      toggleSplitView: () => {
+        const { splitViewOpen, activeNoteId } = get();
+        if (splitViewOpen) {
+          set({
+            splitViewOpen: false,
+            secondaryNoteId: null,
+            activePane: 'left',
+          });
+        } else if (activeNoteId) {
+          set({
+            splitViewOpen: true,
+            secondaryNoteId: activeNoteId,
+            activePane: 'right',
+          });
+        }
+      },
+
+      closePane: (pane) => {
+        const { secondaryNoteId } = get();
+        if (pane === 'left' && secondaryNoteId) {
+          set({
+            activeNoteId: secondaryNoteId,
+            splitViewOpen: false,
+            secondaryNoteId: null,
+            activePane: 'left',
+          });
+        } else {
+          set({
+            splitViewOpen: false,
+            secondaryNoteId: null,
+            activePane: 'left',
+          });
+        }
+      },
+
+      openNoteInActivePane: async (noteId) => {
+        const { splitViewOpen, activePane } = get();
+        if (splitViewOpen && activePane === 'right') {
+          set({
+            secondaryNoteId: noteId,
+            mobileExplorerOpen: false,
+          });
+          return;
+        }
+        await get().setActiveNoteId(noteId);
       },
 
       setSaveStatus: (status, error = null) =>

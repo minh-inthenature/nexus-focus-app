@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Cloud,
   CloudOff,
+  Columns2,
   Download,
   Eye,
   FolderInput,
@@ -21,6 +22,7 @@ import {
   RefreshCw,
   Star,
   Trash2,
+  X,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -67,6 +69,10 @@ export interface NoteTopBarProps {
   driveConnected?: boolean;
   onDeleteNote: () => Promise<void>;
   onOpenDailyDate: (dateStr: string) => Promise<void>;
+  splitViewOpen?: boolean;
+  onToggleSplitView?: () => void;
+  onClosePane?: () => void;
+  hideExplorerToggle?: boolean;
 }
 
 /**
@@ -97,6 +103,10 @@ export function NoteTopBar({
   driveConnected = false,
   onDeleteNote,
   onOpenDailyDate,
+  splitViewOpen = false,
+  onToggleSplitView,
+  onClosePane,
+  hideExplorerToggle = false,
 }: NoteTopBarProps) {
   const [titleDraft, setTitleDraft] = useState(note.title);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -181,7 +191,7 @@ export function NoteTopBar({
       <header className="flex min-w-0 max-w-full flex-col gap-1.5 border-b border-border bg-background px-3 py-2 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-2 md:px-4 md:py-2.5 [.forest_&]:border-[#1E2623] [.forest_&]:bg-[#0D1210]">
         {/* Left: Explorer toggle + Title + Folder Selector */}
         <div className="flex w-full min-w-0 flex-1 items-center gap-2 overflow-hidden md:w-auto md:min-w-[200px]">
-          {!isFullscreen ? (
+          {!isFullscreen && !hideExplorerToggle ? (
             <>
               <button
                 type="button"
@@ -398,6 +408,23 @@ export function NoteTopBar({
                 <span>Preview</span>
               </button>
             </div>
+          ) : null}
+
+          {onToggleSplitView ? (
+            <button
+              type="button"
+              onClick={onToggleSplitView}
+              title={splitViewOpen ? 'Close split view' : 'Split view'}
+              aria-label={splitViewOpen ? 'Close split view' : 'Open split view'}
+              aria-pressed={splitViewOpen}
+              data-testid="toggle-split-view"
+              className={cn(
+                'hidden h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer md:flex',
+                splitViewOpen && 'bg-accent text-foreground',
+              )}
+            >
+              <Columns2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
           ) : null}
 
           <button
@@ -685,6 +712,19 @@ export function NoteTopBar({
           >
             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
+
+          {onClosePane ? (
+            <button
+              type="button"
+              onClick={onClosePane}
+              title="Close pane"
+              aria-label="Close pane"
+              data-testid="close-split-pane"
+              className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer md:flex"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
       </header>
 

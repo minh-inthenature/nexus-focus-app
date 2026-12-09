@@ -123,6 +123,8 @@ export function NotesExplorer({
     selectedTag,
     selectedFolderFilterId,
     setActiveNoteId,
+    openNoteInActivePane,
+    openInSplitView,
     toggleFolderExpanded,
     setSearchQuery,
     setSelectedTag,
@@ -256,10 +258,19 @@ export function NotesExplorer({
   const handleSelectNote = useCallback(
     async (noteId: string) => {
       await onBeforeSelectNote();
-      await setActiveNoteId(noteId);
+      await openNoteInActivePane(noteId);
       onCloseMobile?.();
     },
-    [onBeforeSelectNote, setActiveNoteId, onCloseMobile],
+    [onBeforeSelectNote, openNoteInActivePane, onCloseMobile],
+  );
+
+  const handleOpenNoteInSplitView = useCallback(
+    async (noteId: string) => {
+      await onBeforeSelectNote();
+      openInSplitView(noteId);
+      onCloseMobile?.();
+    },
+    [onBeforeSelectNote, openInSplitView, onCloseMobile],
   );
 
   const handleTreeSelectNote = useCallback(
@@ -801,6 +812,7 @@ export function NotesExplorer({
               onToggleFolder={toggleFolderExpanded}
               onIsolateFolder={setIsolatedFolder}
               onSelectNote={handleTreeSelectNote}
+              onOpenInSplitView={(noteId) => void handleOpenNoteInSplitView(noteId)}
               onCreateNote={handleTreeCreateNote}
               onCreateSubfolder={handleTreeCreateSubfolder}
               onRenameFolder={handleTreeRenameFolder}
@@ -891,7 +903,14 @@ export function NotesExplorer({
                   >
                     <button
                       type="button"
-                      onClick={() => void handleSelectNote(note.id)}
+                      onClick={(e) => {
+                        if (e.altKey || e.ctrlKey || e.metaKey) {
+                          e.preventDefault();
+                          void handleOpenNoteInSplitView(note.id);
+                          return;
+                        }
+                        void handleSelectNote(note.id);
+                      }}
                       className="flex min-w-0 flex-1 items-start gap-1.5 text-left cursor-pointer"
                     >
                       {isCanvas ? (
@@ -1007,7 +1026,14 @@ export function NotesExplorer({
                   >
                     <button
                       type="button"
-                      onClick={() => void handleSelectNote(note.id)}
+                      onClick={(e) => {
+                        if (e.altKey || e.ctrlKey || e.metaKey) {
+                          e.preventDefault();
+                          void handleOpenNoteInSplitView(note.id);
+                          return;
+                        }
+                        void handleSelectNote(note.id);
+                      }}
                       className="flex min-w-0 flex-1 items-start gap-1.5 text-left cursor-pointer"
                     >
                       <Star
@@ -1059,6 +1085,7 @@ export function NotesExplorer({
         menu={contextMenu}
         folders={folders}
         onClose={() => setContextMenu(null)}
+        onOpenInSplitView={(note) => void handleOpenNoteInSplitView(note.id)}
         onRename={(note) =>
           setRenamingNote({ id: note.id, value: note.title })
         }

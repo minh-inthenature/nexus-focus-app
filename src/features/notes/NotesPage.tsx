@@ -64,6 +64,9 @@ export function NotesPage() {
   const {
     notes,
     activeNoteId,
+    splitViewOpen,
+    secondaryNoteId,
+    activePane,
     explorerCollapsed,
     mobileExplorerOpen,
     isFullscreen,
@@ -71,6 +74,9 @@ export function NotesPage() {
     loading,
     initialize,
     setActiveNoteId,
+    setActivePane,
+    toggleSplitView,
+    closePane,
     toggleExplorer,
     toggleMobileExplorer,
     setMobileExplorerOpen,
@@ -80,8 +86,13 @@ export function NotesPage() {
 
   const [vaultWidth, setVaultWidth] = useState<number>(loadVaultWidth);
   const [isResizingVault, setIsResizingVault] = useState(false);
+  const [splitRatio, setSplitRatio] = useState<number>(50);
+  const [isResizingSplit, setIsResizingSplit] = useState(false);
 
   const flushSignalRef = useRef<(() => Promise<void>) | null>(null);
+  const secondaryFlushSignalRef = useRef<(() => Promise<void>) | null>(null);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const splitResizeCleanupRef = useRef<(() => void) | null>(null);
   const prevRouteNoteIdRef = useRef<string | undefined>(routeNoteId);
   const prevActiveNoteIdRef = useRef<string | null>(activeNoteId);
   const didInitialSyncRef = useRef(false);
@@ -90,6 +101,7 @@ export function NotesPage() {
   useEffect(() => {
     return () => {
       resizeCleanupRef.current?.();
+      splitResizeCleanupRef.current?.();
     };
   }, []);
 
@@ -137,10 +149,47 @@ export function NotesPage() {
     saveVaultWidth(DEFAULT_VAULT_WIDTH);
   }, []);
 
+  const handleSplitResizeMouseDown = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const container = splitContainerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0) return;
+
+      const prevUserSelect = document.body.style.userSelect;
+      const prevCursor = document.body.style.cursor;
+      document.body.style.userSelect = 'none';
+      document.body.style.cursor = 'col-resize';
+      setIsResizingSplit(true);
+
+      const handleMouseMove = (moveEvent: MouseEvent) => {
+        const pct = ((moveEvent.clientX - rect.left) / rect.width) * 100;
+        setSplitRatio(Math.min(75, Math.max(25, Math.round(pct * 10) / 10)));
+      };
+
+      const cleanup = () => {
+        window.removeEventListener('mousemove', handleMouseMove);
+        window.removeEventListener('mouseup', cleanup);
+        document.body.style.userSelect = prevUserSelect;
+        document.body.style.cursor = prevCursor;
+        setIsResizingSplit(false);
+        splitResizeCleanupRef.current = null;
+      };
+
+      splitResizeCleanupRef.current = cleanup;
+      window.addEventListener('mousemove', handleMouseMove);
+      window.addEventListener('mouseup', cleanup);
+    },
+    [],
+  );
+
   const flushActiveSave = useCallback(async () => {
-    if (flushSignalRef.current) {
-      await flushSignalRef.current();
-    }
+    await Promise.all([
+      flushSignalRef.current?.() ?? Promise.resolve(),
+      secondaryFlushSignalRef.current?.() ?? Promise.resolve(),
+    ]);
   }, []);
 
   useEffect(() => {
@@ -233,6 +282,11 @@ export function NotesPage() {
   const activeNote = activeNoteId
     ? notes.find((n) => n.id === activeNoteId) ?? null
     : null;
+  const secondaryNote =
+    splitViewOpen && secondaryNoteId
+      ? notes.find((n) => n.id === secondaryNoteId) ?? null
+      : null;
+  const showDualPane = Boolean(activeNote && secondaryNote && splitViewOpen);
 
   return (
     <div
@@ -304,13 +358,82 @@ export function NotesPage() {
         </div>
       ) : null}
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div ref={splitContainerRef} className="flex min-w-0 flex-1 flex-row overflow-hidden">
         {activeNote ? (
-          <NoteEditorWorkspace
-            key={activeNote.id}
-            note={activeNote}
-            flushSignalRef={flushSignalRef}
-          />
+          showDualPane && secondaryNote ? (
+            <>
+              <div
+                onMouseDown={() => setActivePane('left')}
+                style={{ width: `${splitRatio}%` }}
+                data-testid="split-pane-left"
+                className={cn(
+                  'flex h-full min-w-0 flex-1 flex-col md:flex-none border-t-2 transition-colors',
+                  activePane === 'left'
+                    ? 'border-t-[#6E9E88]/70'
+                    : 'border-t-transparent',
+                )}
+              >
+                <NoteEditorWorkspace
+                  key={`left-${activeNote.id}`}
+                  note={activeNote}
+                  flushSignalRef={flushSignalRef}
+                  pane="left"
+                  splitViewOpen
+                  onToggleSplitView={toggleSplitView}
+                  onClosePane={() => closePane('left')}
+                />
+              </div>
+
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize split view panes"
+                aria-valuemin={25}
+                aria-valuemax={75}
+                aria-valuenow={Math.round(splitRatio)}
+                data-testid="split-view-resize-handle"
+                title="Drag to resize · Double-click to reset 50/50"
+                onMouseDown={handleSplitResizeMouseDown}
+                onDoubleClick={() => setSplitRatio(50)}
+                className={cn(
+                  'hidden h-full w-1 shrink-0 cursor-col-resize border-x border-border transition-colors hover:bg-[#6E9E88]/50 md:block [.forest_&]:border-[#1E2623]',
+                  isResizingSplit && 'bg-[#6E9E88]/50',
+                )}
+              />
+
+              <div
+                onMouseDown={() => setActivePane('right')}
+                data-testid="split-pane-right"
+                className={cn(
+                  'hidden h-full min-w-0 flex-1 flex-col md:flex border-t-2 transition-colors',
+                  activePane === 'right'
+                    ? 'border-t-[#6E9E88]/70'
+                    : 'border-t-transparent',
+                )}
+              >
+                <NoteEditorWorkspace
+                  key={`right-${secondaryNote.id}`}
+                  note={secondaryNote}
+                  flushSignalRef={secondaryFlushSignalRef}
+                  pane="right"
+                  initialEditorMode={
+                    secondaryNote.id === activeNote.id ? 'preview' : 'edit'
+                  }
+                  splitViewOpen
+                  onClosePane={() => closePane('right')}
+                />
+              </div>
+            </>
+          ) : (
+            <NoteEditorWorkspace
+              key={activeNote.id}
+              note={activeNote}
+              flushSignalRef={flushSignalRef}
+              pane="left"
+              splitViewOpen={false}
+              onToggleSplitView={toggleSplitView}
+            />
+          )
         ) : (
           <div className="flex h-full flex-col">
             <div
