@@ -122,7 +122,6 @@ export function NotesExplorer({
     searchQuery,
     selectedTag,
     selectedFolderFilterId,
-    setActiveNoteId,
     openNoteInActivePane,
     openInSplitView,
     toggleFolderExpanded,

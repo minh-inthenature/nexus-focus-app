@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  Bell,
   Calendar,
   Cloud,
   CloudOff,
@@ -28,6 +29,15 @@ import { useSyncStore } from '@/stores/useSyncStore';
 import type { ThemePreference } from '@/types/theme';
 import { cn } from '@/utils/cn';
 import { getIntegrationConfigStatus } from '@/utils/env';
+import {
+  NOTIFICATIONS_PREF_EVENT,
+  getNotificationPermission,
+  isNotificationSupported,
+  isNotificationsEnabled,
+  notify,
+  requestNotificationPermission,
+  setNotificationsEnabled,
+} from '@/utils/notifications';
 import { DataBackupSection } from './components/DataBackupSection';
 
 interface ThemeOption {
@@ -127,6 +137,38 @@ export function SettingsPage() {
   );
 
   const [signingOut, setSigningOut] = useState(false);
+  const [notifPermission, setNotifPermission] = useState(getNotificationPermission);
+  const [notifEnabled, setNotifEnabled] = useState(isNotificationsEnabled);
+
+  useEffect(() => {
+    const syncNotifState = () => {
+      setNotifPermission(getNotificationPermission());
+      setNotifEnabled(isNotificationsEnabled());
+    };
+    window.addEventListener(NOTIFICATIONS_PREF_EVENT, syncNotifState);
+    return () => {
+      window.removeEventListener(NOTIFICATIONS_PREF_EVENT, syncNotifState);
+    };
+  }, []);
+
+  const notificationsSupported = isNotificationSupported();
+  const notificationsActive =
+    notificationsSupported && notifPermission === 'granted' && notifEnabled;
+
+  const handleToggleNotifications = async () => {
+    if (!notificationsSupported) return;
+    if (notifPermission === 'granted') {
+      const next = !notifEnabled;
+      setNotificationsEnabled(next);
+      setNotifEnabled(next);
+      return;
+    }
+    if (notifPermission === 'default') {
+      const nextPerm = await requestNotificationPermission();
+      setNotifPermission(nextPerm);
+      setNotifEnabled(isNotificationsEnabled());
+    }
+  };
 
   const isAuthenticated = authStatus === 'authenticated' && Boolean(session);
   const isDriveConnected = driveConnection.status === 'connected';
@@ -594,6 +636,85 @@ export function SettingsPage() {
 
       {/* Data Backup & Recovery */}
       <DataBackupSection />
+
+      {/* Notifications */}
+      <section className="space-y-3" aria-label="Notifications">
+        <div>
+          <h2 className="text-sm font-medium text-foreground">Notifications</h2>
+          <p className="text-xs text-muted-foreground">
+            Receive browser alerts when Focus sessions finish, linked focus tasks
+            complete, or Tasks and Calendar events reach their scheduled time.
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-border bg-card px-4 py-3.5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/50 text-foreground">
+                <Bell className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <div className="space-y-0.5">
+                <p className="text-sm font-medium text-foreground">
+                  Browser notifications
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {!notificationsSupported
+                    ? 'Web Notifications are not supported in this browser.'
+                    : notifPermission === 'denied'
+                      ? 'Notifications are blocked in your browser site settings.'
+                      : notifPermission === 'default'
+                        ? 'Permission not yet granted. Toggle on to request access.'
+                        : notifEnabled
+                          ? 'Active for Focus, Tasks, and Calendar reminders.'
+                          : 'Paused. Toggle on to resume alerts.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5 self-end sm:self-center">
+              {notificationsActive ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    notify(
+                      'Nexus Notifications Active',
+                      'You will receive alerts for Focus sessions, tasks, and calendar events.',
+                      '/settings',
+                    )
+                  }
+                >
+                  Test
+                </Button>
+              ) : null}
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={notificationsActive}
+                aria-label="Toggle browser notifications"
+                disabled={!notificationsSupported || notifPermission === 'denied'}
+                onClick={() => void handleToggleNotifications()}
+                data-testid="notifications-toggle"
+                className={cn(
+                  'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer',
+                  notificationsActive
+                    ? 'border-primary bg-primary'
+                    : 'border-border bg-muted',
+                )}
+              >
+                <span
+                  className={cn(
+                    'inline-block h-4 w-4 rounded-full bg-background shadow-sm transition-transform',
+                    notificationsActive ? 'translate-x-6' : 'translate-x-1',
+                  )}
+                />
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* Appearance */}
       <section className="space-y-3" aria-label="Appearance">

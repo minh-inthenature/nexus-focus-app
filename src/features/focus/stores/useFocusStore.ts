@@ -7,6 +7,7 @@ import {
   type TaskRecord,
 } from '@/services';
 import { useAuthStore } from '@/stores/useAuthStore';
+import { notify } from '@/utils/notifications';
 import {
   applyAmbientSound,
   playCompletionChime,
@@ -395,6 +396,12 @@ export const useFocusStore = create<FocusStoreState>((set, get) => {
           playCompletionChime();
         }
 
+        notify(
+          'Break Complete · Nexus',
+          'Ready to start your next focus session?',
+          '/focus',
+        );
+
         return null;
       }
 
@@ -426,6 +433,14 @@ export const useFocusStore = create<FocusStoreState>((set, get) => {
       if (options?.playChime) {
         playCompletionChime();
       }
+
+      notify(
+        'Focus Session Complete · Nexus',
+        state.linkedTaskTitle
+          ? `Completed ${durationMinutes}m on "${state.linkedTaskTitle}".`
+          : `Completed a ${durationMinutes}-minute focus session.`,
+        '/focus',
+      );
 
       return saved;
     },

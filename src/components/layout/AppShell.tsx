@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { LoadingState } from '@/components/common/LoadingState';
+import { NotificationPromptBanner } from '@/components/common/NotificationPromptBanner';
 import { CommandPalette } from '@/components/navigation/CommandPalette';
 import { Sidebar } from '@/components/navigation/Sidebar';
 import { SyncConflictsDialog } from '@/components/navigation/SyncConflictsDialog';
@@ -64,6 +65,7 @@ export function AppShell() {
       <CommandPalette />
       <SyncConflictsDialog />
       <FloatingFocusMiniBar />
+      <NotificationPromptBanner />
     </div>
   );
 }

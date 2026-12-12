@@ -28,6 +28,7 @@ import {
 } from '@/features/tasks/utils/taskFilters';
 import { useFocusAudio } from '@/hooks/useFocusAudio';
 import { cn } from '@/utils/cn';
+import { notify } from '@/utils/notifications';
 import { FocusStatsDrawer } from './components/FocusStatsDrawer';
 import { useFocusStore } from './stores/useFocusStore';
 import type { FocusSoundscape } from './utils/focusAudio';
@@ -286,9 +287,17 @@ export function FocusPage() {
 
   const handleMarkTaskComplete = async () => {
     if (!linkedTask) return;
+    const wasCompleted = linkedTask.status === 'done';
     setCompletingTask(true);
     try {
       await toggleTaskCompleted(linkedTask.id);
+      if (!wasCompleted) {
+        notify(
+          'Focus Task Completed · Nexus',
+          `"${linkedTask.title}" marked complete.`,
+          '/tasks',
+        );
+      }
       dismissCompletion();
       navigate('/tasks');
     } finally {
