@@ -313,11 +313,11 @@ export function FocusPage() {
       className="flex h-full w-full overflow-hidden bg-[#111614] text-[#E4E8E6] font-['Plus_Jakarta_Sans','Inter',sans-serif]"
       data-testid="focus-page"
     >
-      <div className="flex min-w-0 flex-1 flex-col justify-between overflow-y-auto px-4 py-5 sm:px-8 sm:py-7">
+      <div className="flex h-full min-w-0 flex-1 flex-col items-center justify-between overflow-y-auto px-6 py-6">
       {/* 1. Top Bar: Task Selector Pill + Zen & Insights Toggles */}
       <header
         className={cn(
-          'mx-auto flex w-full max-w-2xl items-center justify-between gap-3 pt-1',
+          'flex w-full max-w-2xl shrink-0 items-center justify-between gap-3 pt-1',
           chromeFadeClass,
         )}
       >
@@ -490,7 +490,7 @@ export function FocusPage() {
       </header>
 
       {/* 2 & 3. Editorial Task Header + Precision SVG Dial + Presets + Controls */}
-      <main className="mx-auto my-auto flex w-full max-w-lg flex-col items-center justify-center py-5">
+      <main className="my-auto flex w-full max-w-lg flex-col items-center justify-center py-4">
         {activeTitle ? (
           <p
             data-testid="focus-editorial-task"
@@ -871,7 +871,7 @@ export function FocusPage() {
       {/* 4. Quiet Footer Bar */}
       <footer
         className={cn(
-          'mx-auto flex w-full max-w-2xl items-center justify-between gap-3 border-t border-[#1E2623] pt-4 text-xs text-[#7E8B85]',
+          'flex w-full max-w-2xl shrink-0 items-center justify-between gap-3 border-t border-[#1E2623] pt-4 text-xs text-[#7E8B85]',
           chromeFadeClass,
         )}
       >

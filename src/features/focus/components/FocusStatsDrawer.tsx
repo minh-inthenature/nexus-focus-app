@@ -151,14 +151,14 @@ export function FocusStatsDrawer({
       aria-hidden={!open}
       data-testid="focus-stats-drawer"
       className={cn(
-        'flex h-full shrink-0 flex-col overflow-hidden bg-[#0D1210] text-[#E4E8E6] transition-all duration-300 ease-in-out',
+        'flex h-full shrink-0 flex-col overflow-hidden bg-[#0d100e] text-[#E4E8E6] transition-all duration-300 ease-in-out',
         open
-          ? 'w-full border-l border-[#1E2623] opacity-100 md:w-1/2'
+          ? 'w-full border-l border-white/10 opacity-100 md:w-1/2'
           : 'pointer-events-none w-0 border-l-0 opacity-0',
       )}
     >
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-[#1E2623] px-5 py-4">
+      <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-6 py-4">
         <div className="flex items-center gap-2.5">
           <BarChart2 className="h-4 w-4 shrink-0 text-[#6E9E88]" aria-hidden="true" />
           <div className="min-w-0">
@@ -173,14 +173,14 @@ export function FocusStatsDrawer({
       </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 space-y-6 overflow-y-auto px-5 py-5 [scrollbar-width:thin] [scrollbar-color:#1E2623_transparent]">
+        <div className="w-full flex-1 space-y-6 overflow-y-auto p-6 [scrollbar-width:thin] [scrollbar-color:#1E2623_transparent]">
           {/* 1. Summary Strip */}
           <section aria-label="Focus summary metrics" className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             <div className="rounded-xl border border-[#1E2623] bg-[#111614] p-3">
               <div className="text-[10px] uppercase tracking-wider text-[#7E8B85]">
                 Today
               </div>
-              <div className="mt-1 text-lg font-medium tabular-nums text-[#E4E8E6]">
+              <div className="mt-1 whitespace-nowrap text-lg font-medium tabular-nums text-[#E4E8E6]">
                 {formatDurationCompact(summary.todayMinutes)}
               </div>
               <div className="mt-0.5 text-[11px] text-[#7E8B85] tabular-nums">
@@ -193,7 +193,7 @@ export function FocusStatsDrawer({
               <div className="text-[10px] uppercase tracking-wider text-[#7E8B85]">
                 This Week
               </div>
-              <div className="mt-1 text-lg font-medium tabular-nums text-[#E4E8E6]">
+              <div className="mt-1 whitespace-nowrap text-lg font-medium tabular-nums text-[#E4E8E6]">
                 {formatDurationCompact(summary.weekMinutes)}
               </div>
               <div className="mt-0.5 text-[11px] text-[#7E8B85]">
@@ -206,7 +206,7 @@ export function FocusStatsDrawer({
                 <Flame className="h-3 w-3 text-[#D4846A]" aria-hidden="true" />
                 <span>Streak</span>
               </div>
-              <div className="mt-1 text-lg font-medium tabular-nums text-[#E4E8E6]">
+              <div className="mt-1 whitespace-nowrap text-lg font-medium tabular-nums text-[#E4E8E6]">
                 {summary.streakDays}d
               </div>
               <div className="mt-0.5 text-[11px] text-[#7E8B85]">
@@ -218,7 +218,7 @@ export function FocusStatsDrawer({
               <div className="text-[10px] uppercase tracking-wider text-[#7E8B85]">
                 Avg. Session
               </div>
-              <div className="mt-1 text-lg font-medium tabular-nums text-[#E4E8E6]">
+              <div className="mt-1 whitespace-nowrap text-lg font-medium tabular-nums text-[#E4E8E6]">
                 {summary.avgSessionMinutes}m
               </div>
               <div className="mt-0.5 text-[11px] text-[#7E8B85] tabular-nums">

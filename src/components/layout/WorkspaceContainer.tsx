@@ -13,7 +13,8 @@ export interface WorkspaceContainerProps {
  */
 export function WorkspaceContainer({ children }: WorkspaceContainerProps) {
   const { pathname } = useLocation();
-  const isFullBleed = pathname.startsWith('/notes');
+  const isFullBleed =
+    pathname.startsWith('/notes') || pathname.startsWith('/focus');
   const isHome = pathname === '/';
   const isTasks = pathname.startsWith('/tasks');
   const isSkills = pathname.startsWith('/skills');
