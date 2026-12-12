@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { BarChart2, Flame, Trash2, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { BarChart2, Flame, Trash2 } from 'lucide-react';
 import {
   computeFocusSummary,
   computeHeatmap90Days,
@@ -47,20 +47,18 @@ function saveDailyGoalMinutes(minutes: number): void {
 
 export interface FocusStatsDrawerProps {
   open: boolean;
-  onClose: () => void;
   sessions: readonly FocusSessionRecord[];
   tasks: readonly TaskRecord[];
   onDeleteSession: (sessionId: string) => Promise<void>;
 }
 
 /**
- * Calm, zero-dependency Focus Insights slide-over drawer displaying 4 summary
+ * Calm, zero-dependency Focus Insights split-view panel displaying 4 summary
  * metrics, a 7-day bar chart with editable daily goal, a 90-day consistency
  * heatmap, a task/group breakdown, and a deletable recent session log.
  */
 export function FocusStatsDrawer({
   open,
-  onClose,
   sessions,
   tasks,
   onDeleteSession,
@@ -79,17 +77,6 @@ export function FocusStatsDrawer({
     minutes: number;
   } | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
 
   const now = new Date();
   const summary = useMemo(
@@ -126,8 +113,6 @@ export function FocusStatsDrawer({
     return weeks;
   }, [heatmap90]);
 
-  if (!open) return null;
-
   const maxChartMinutes = Math.max(
     dailyGoalMinutes,
     ...last7Days.map((d) => d.minutes),
@@ -161,44 +146,31 @@ export function FocusStatsDrawer({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[2px]"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
+    <aside
+      aria-label="Focus Insights"
+      aria-hidden={!open}
       data-testid="focus-stats-drawer"
+      className={cn(
+        'flex h-full shrink-0 flex-col overflow-hidden bg-[#0D1210] text-[#E4E8E6] transition-all duration-300 ease-in-out',
+        open
+          ? 'w-full border-l border-[#1E2623] opacity-100 md:w-1/2'
+          : 'pointer-events-none w-0 border-l-0 opacity-0',
+      )}
     >
-      <aside
-        role="dialog"
-        aria-modal="true"
-        aria-label="Focus Insights"
-        className="flex h-full w-full max-w-lg flex-col border-l border-[#1E2623] bg-[#0D1210] text-[#E4E8E6]"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#1E2623] px-5 py-4">
-          <div className="flex items-center gap-2.5">
-            <BarChart2 className="h-4 w-4 text-[#6E9E88]" aria-hidden="true" />
-            <div>
-              <h2 className="font-editorial text-lg font-normal text-[#E4E8E6]">
-                Focus Insights
-              </h2>
-              <p className="text-[11px] text-[#7E8B85]">
-                Synced across devices via IndexedDB &amp; Supabase
-              </p>
-            </div>
+      {/* Header */}
+      <div className="flex items-center justify-between border-b border-[#1E2623] px-5 py-4">
+        <div className="flex items-center gap-2.5">
+          <BarChart2 className="h-4 w-4 shrink-0 text-[#6E9E88]" aria-hidden="true" />
+          <div className="min-w-0">
+            <h2 className="font-editorial text-lg font-normal text-[#E4E8E6]">
+              Focus Insights
+            </h2>
+            <p className="truncate text-[11px] text-[#7E8B85]">
+              Synced across devices via IndexedDB &amp; Supabase
+            </p>
           </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Focus Insights"
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-[#1E2623] bg-[#111614] text-[#7E8B85] transition-colors hover:text-[#E4E8E6] cursor-pointer"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
         </div>
+      </div>
 
         {/* Scrollable Content */}
         <div className="flex-1 space-y-6 overflow-y-auto px-5 py-5 [scrollbar-width:thin] [scrollbar-color:#1E2623_transparent]">
@@ -512,6 +484,5 @@ export function FocusStatsDrawer({
           </section>
         </div>
       </aside>
-    </div>
   );
 }

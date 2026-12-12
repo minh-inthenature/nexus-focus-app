@@ -42,6 +42,26 @@ import {
   sortFocusTasks,
 } from './utils/focusUtils';
 
+const STATS_OPEN_STORAGE_KEY = 'nexus:focus-insights-open';
+
+function loadStatsOpen(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(STATS_OPEN_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function saveStatsOpen(open: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STATS_OPEN_STORAGE_KEY, String(open));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 const DIAL_CENTER = 140;
 const RING_RADIUS = 122;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
@@ -126,7 +146,14 @@ export function FocusPage() {
 
   const [taskMenuOpen, setTaskMenuOpen] = useState(false);
   const [soundMenuOpen, setSoundMenuOpen] = useState(false);
-  const [statsOpen, setStatsOpen] = useState(false);
+  const [statsOpen, setStatsOpen] = useState<boolean>(loadStatsOpen);
+  const toggleStats = () => {
+    setStatsOpen((prev) => {
+      const next = !prev;
+      saveStatsOpen(next);
+      return next;
+    });
+  };
   const [zenMode, setZenMode] = useState(false);
   const [autoDimmed, setAutoDimmed] = useState(false);
   const [completingTask, setCompletingTask] = useState(false);
@@ -274,9 +301,10 @@ export function FocusPage() {
 
   return (
     <div
-      className="flex min-h-full w-full flex-col justify-between bg-[#111614] px-4 py-5 text-[#E4E8E6] sm:px-8 sm:py-7 font-['Plus_Jakarta_Sans','Inter',sans-serif]"
+      className="flex h-full w-full overflow-hidden bg-[#111614] text-[#E4E8E6] font-['Plus_Jakarta_Sans','Inter',sans-serif]"
       data-testid="focus-page"
     >
+      <div className="flex min-w-0 flex-1 flex-col justify-between overflow-y-auto px-4 py-5 sm:px-8 sm:py-7">
       {/* 1. Top Bar: Task Selector Pill + Zen & Insights Toggles */}
       <header
         className={cn(
@@ -435,13 +463,19 @@ export function FocusPage() {
 
           <button
             type="button"
-            onClick={() => setStatsOpen(true)}
+            onClick={toggleStats}
             data-testid="focus-insights-button"
             title="Focus Insights"
-            aria-label="Open Focus Insights"
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-[#1E2623] bg-[#0D1210] text-[#7E8B85] transition-colors hover:border-[#2C3732] hover:text-[#E4E8E6] cursor-pointer"
+            aria-label={statsOpen ? 'Close Focus Insights' : 'Open Focus Insights'}
+            aria-pressed={statsOpen}
+            className={cn(
+              'flex h-8 w-8 items-center justify-center rounded-full border transition-colors cursor-pointer',
+              statsOpen
+                ? 'border-[#6E9E88]/60 bg-[#6E9E88]/10 text-[#E4E8E6]'
+                : 'border-[#1E2623] bg-[#0D1210] text-[#7E8B85] hover:border-[#2C3732] hover:text-[#E4E8E6]',
+            )}
           >
-            <BarChart2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <BarChart2 className={cn('h-3.5 w-3.5', statsOpen && 'text-[#6E9E88]')} aria-hidden="true" />
           </button>
         </div>
       </header>
@@ -981,9 +1015,15 @@ export function FocusPage() {
         {/* Bottom-right: Daily Session Dots + Stats Trigger */}
         <button
           type="button"
-          onClick={() => setStatsOpen(true)}
+          onClick={toggleStats}
           data-testid="focused-today-total"
-          className="inline-flex items-center gap-2 rounded-full border border-[#1E2623] bg-[#0D1210] px-3 py-1.5 text-xs text-[#7E8B85] tabular-nums transition-colors hover:border-[#6E9E88]/50 hover:text-[#E4E8E6] cursor-pointer"
+          aria-pressed={statsOpen}
+          className={cn(
+            'inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs tabular-nums transition-colors cursor-pointer',
+            statsOpen
+              ? 'border-[#6E9E88]/60 bg-[#6E9E88]/10 text-[#E4E8E6]'
+              : 'border-[#1E2623] bg-[#0D1210] text-[#7E8B85] hover:border-[#6E9E88]/50 hover:text-[#E4E8E6]',
+          )}
         >
           {dotCount > 0 ? (
             <span className="flex items-center gap-1" aria-hidden="true">
@@ -1002,10 +1042,10 @@ export function FocusPage() {
           <span className="text-[#6E9E88]">Stats →</span>
         </button>
       </footer>
+      </div>
 
       <FocusStatsDrawer
         open={statsOpen}
-        onClose={() => setStatsOpen(false)}
         sessions={sessions}
         tasks={tasks}
         onDeleteSession={deleteSession}
