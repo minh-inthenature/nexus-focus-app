@@ -17,7 +17,7 @@ import {
 
 export const GEMINI_API_KEY_STORAGE_KEY = 'nexus_gemini_api_key';
 export const GEMINI_MODEL_STORAGE_KEY = 'nexus_gemini_model';
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
 
 const GEMINI_API_BASE_URL =
   'https://generativelanguage.googleapis.com/v1beta/models';
@@ -28,10 +28,17 @@ export interface GeminiModelOption {
 }
 
 export const GEMINI_MODEL_OPTIONS: readonly GeminiModelOption[] = [
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Default)' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
-  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Default)' },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
+  { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite' },
+  { id: 'gemma-4-31b-it', label: 'Gemma 4 (31B / Open)' },
 ];
+
+export function isPresetGeminiModel(modelId: string): boolean {
+  return GEMINI_MODEL_OPTIONS.some((opt) => opt.id === modelId);
+}
 
 export type GeminiErrorCode =
   | 'MISSING_KEY'
@@ -628,7 +635,7 @@ function mapGeminiHttpError(
   ) {
     return new GeminiApiError(
       'QUOTA_EXCEEDED',
-      'Gemini API quota or rate limit exceeded. Wait a moment, check your Google AI Studio quota, or switch to gemini-2.5-flash.',
+      'Gemini API quota or rate limit exceeded. Wait a moment, check your Google AI Studio quota, or try switching models in API Settings.',
       status,
     );
   }
@@ -636,7 +643,7 @@ function mapGeminiHttpError(
   if (status === 404 || apiStatus === 'NOT_FOUND') {
     return new GeminiApiError(
       'MODEL_NOT_FOUND',
-      `Model "${model}" is unavailable for this API key. Switch to gemini-2.5-flash in API Settings.`,
+      `Model "${model}" is unavailable for this API key. Choose another preset or enter a custom model ID in API Settings.`,
       status,
     );
   }

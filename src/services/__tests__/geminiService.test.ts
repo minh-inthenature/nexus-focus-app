@@ -58,11 +58,13 @@ import {
   buildNexusContext,
   DEFAULT_GEMINI_MODEL,
   GEMINI_API_KEY_STORAGE_KEY,
+  GEMINI_MODEL_OPTIONS,
   GEMINI_MODEL_STORAGE_KEY,
   GeminiApiError,
   generateGeminiContent,
   getStoredGeminiApiKey,
   getStoredGeminiModel,
+  isPresetGeminiModel,
   saveGeminiApiKey,
   saveGeminiModel,
   streamGeminiChat,
@@ -94,10 +96,20 @@ describe('geminiService storage helpers', () => {
     vi.unstubAllGlobals();
   });
 
-  it('persists API key under nexus_gemini_api_key and defaults model to gemini-2.5-flash', () => {
+  it('persists API key under nexus_gemini_api_key, uses gemini-4-hydrogen default, and supports custom model IDs', () => {
     expect(getStoredGeminiApiKey()).toBe('');
     expect(getStoredGeminiModel()).toBe(DEFAULT_GEMINI_MODEL);
-    expect(DEFAULT_GEMINI_MODEL).toBe('gemini-2.5-flash');
+    expect(DEFAULT_GEMINI_MODEL).toBe('gemini-4-hydrogen');
+    expect(GEMINI_MODEL_OPTIONS.map((o) => o.id)).toEqual([
+      'gemini-4-hydrogen',
+      'gemini-3.8-flash',
+      'gemini-3.6-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
+      'gemma-4-31b-it',
+    ]);
+    expect(isPresetGeminiModel('gemini-4-hydrogen')).toBe(true);
+    expect(isPresetGeminiModel('gemma-4-27b-it')).toBe(false);
 
     saveGeminiApiKey('  AIzaTestKey123  ');
     expect(window.localStorage.getItem(GEMINI_API_KEY_STORAGE_KEY)).toBe(
@@ -105,11 +117,11 @@ describe('geminiService storage helpers', () => {
     );
     expect(getStoredGeminiApiKey()).toBe('AIzaTestKey123');
 
-    saveGeminiModel('gemini-2.5-pro');
+    saveGeminiModel('gemma-4-27b-it');
     expect(window.localStorage.getItem(GEMINI_MODEL_STORAGE_KEY)).toBe(
-      'gemini-2.5-pro',
+      'gemma-4-27b-it',
     );
-    expect(getStoredGeminiModel()).toBe('gemini-2.5-pro');
+    expect(getStoredGeminiModel()).toBe('gemma-4-27b-it');
 
     saveGeminiApiKey('   ');
     expect(getStoredGeminiApiKey()).toBe('');
@@ -319,7 +331,7 @@ describe('Gemini REST client', () => {
     let accumulated = '';
     await streamGeminiChat({
       apiKey: 'AIzaValidTestKey',
-      model: 'gemini-2.5-flash',
+      model: 'gemini-4-hydrogen',
       systemInstruction: 'Workspace context here',
       messages: [
         {
@@ -337,7 +349,7 @@ describe('Gemini REST client', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:streamGenerateContent?alt=sse',
     );
     expect((init.headers as Record<string, string>)['x-goog-api-key']).toBe(
       'AIzaValidTestKey',
@@ -391,7 +403,7 @@ describe('Gemini REST client', () => {
     await expect(
       generateGeminiContent({
         apiKey: 'bad-key',
-        model: 'gemini-2.5-flash',
+        model: 'gemini-4-hydrogen',
         messages: [{ role: 'user', text: 'hi' }],
       }),
     ).rejects.toSatisfy(
@@ -402,12 +414,16 @@ describe('Gemini REST client', () => {
     await expect(
       generateGeminiContent({
         apiKey: 'AIzaQuotaKey',
-        model: 'gemini-2.5-flash',
+        model: 'gemma-4-31b-it',
         messages: [{ role: 'user', text: 'hi' }],
       }),
     ).rejects.toSatisfy(
       (err: unknown) =>
         err instanceof GeminiApiError && err.code === 'QUOTA_EXCEEDED',
+    );
+
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemma-4-31b-it:generateContent',
     );
   });
 });

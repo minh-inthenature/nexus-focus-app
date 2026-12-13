@@ -37,6 +37,7 @@ export {
   generateGeminiContent,
   getStoredGeminiApiKey,
   getStoredGeminiModel,
+  isPresetGeminiModel,
   saveGeminiApiKey,
   saveGeminiModel,
   streamGeminiChat,

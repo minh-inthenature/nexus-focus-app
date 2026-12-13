@@ -17,6 +17,7 @@ import {
   Loader2,
   MessageSquarePlus,
   NotebookText,
+  Pencil,
   Send,
   Settings,
   Sparkles,
@@ -31,6 +32,7 @@ import {
   DEFAULT_GEMINI_MODEL,
   GEMINI_MODEL_OPTIONS,
   GeminiApiError,
+  isPresetGeminiModel,
 } from '@/services/geminiService';
 import { cn } from '@/utils/cn';
 import type { QuickChatConfig, QuickChatMessage } from '../types';
@@ -100,6 +102,10 @@ export function QuickAiChatWidget({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
   const [config, setConfig] = useState<QuickChatConfig>(loadQuickChatConfig);
+  const [customModelMode, setCustomModelMode] = useState<boolean>(() => {
+    const trimmed = loadQuickChatConfig().model.trim();
+    return Boolean(trimmed) && !isPresetGeminiModel(trimmed);
+  });
 
   const [messages, setMessages] = useState<QuickChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -110,6 +116,7 @@ export function QuickAiChatWidget({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const apiKeyInputRef = useRef<HTMLInputElement | null>(null);
+  const customModelInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -330,6 +337,9 @@ export function QuickAiChatWidget({
   };
 
   const hasApiKey = Boolean(config.apiKey.trim());
+  const trimmedModel = config.model.trim();
+  const isCustomModelActive =
+    customModelMode || (Boolean(trimmedModel) && !isPresetGeminiModel(trimmedModel));
   const fabBottomClass =
     variant === 'mobile'
       ? 'bottom-[calc(8.5rem+env(safe-area-inset-bottom))] right-4 z-40'
@@ -366,7 +376,7 @@ export function QuickAiChatWidget({
                   Nexus AI
                 </h2>
                 <p className="truncate text-[10px] text-muted-foreground">
-                  {config.model || DEFAULT_GEMINI_MODEL}
+                  {trimmedModel || DEFAULT_GEMINI_MODEL}
                 </p>
               </div>
             </div>
@@ -476,29 +486,84 @@ export function QuickAiChatWidget({
                 </p>
               </div>
 
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <label
                   htmlFor="quick-chat-model"
                   className="block text-[11px] font-medium text-muted-foreground"
                 >
                   Gemini Model
                 </label>
-                <select
-                  id="quick-chat-model"
-                  value={
-                    GEMINI_MODEL_OPTIONS.some((m) => m.id === config.model)
-                      ? config.model
-                      : DEFAULT_GEMINI_MODEL
-                  }
-                  onChange={(e) => updateConfig({ model: e.target.value })}
-                  className="h-8 w-full rounded-lg border border-border bg-background px-2.5 text-[11px] text-foreground outline-none focus:border-primary"
-                >
-                  {GEMINI_MODEL_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    id="quick-chat-model"
+                    value={isCustomModelActive ? 'custom' : trimmedModel || DEFAULT_GEMINI_MODEL}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      if (nextVal === 'custom') {
+                        setCustomModelMode(true);
+                        if (typeof window !== 'undefined') {
+                          window.requestAnimationFrame(() => {
+                            customModelInputRef.current?.focus();
+                          });
+                        }
+                        return;
+                      }
+                      setCustomModelMode(false);
+                      updateConfig({ model: nextVal });
+                    }}
+                    className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-background px-2.5 text-[11px] text-foreground outline-none focus:border-primary"
+                  >
+                    {GEMINI_MODEL_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                    <option value="custom">Custom Model ID...</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isCustomModelActive) {
+                        setCustomModelMode(false);
+                        if (!isPresetGeminiModel(trimmedModel)) {
+                          updateConfig({ model: DEFAULT_GEMINI_MODEL });
+                        }
+                      } else {
+                        setCustomModelMode(true);
+                        if (typeof window !== 'undefined') {
+                          window.requestAnimationFrame(() => {
+                            customModelInputRef.current?.focus();
+                          });
+                        }
+                      }
+                    }}
+                    aria-pressed={isCustomModelActive}
+                    aria-label="Edit custom model ID"
+                    title="Edit custom model ID"
+                    className={cn(
+                      'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer',
+                      isCustomModelActive
+                        ? 'border-primary/60 bg-primary/10 text-primary'
+                        : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground',
+                    )}
+                  >
+                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+                {isCustomModelActive ? (
+                  <input
+                    ref={customModelInputRef}
+                    id="quick-chat-custom-model"
+                    type="text"
+                    value={config.model}
+                    onChange={(e) => updateConfig({ model: e.target.value })}
+                    placeholder="e.g. gemini-3.8-flash-preview or gemma-4-27b-it"
+                    aria-label="Custom Gemini model ID"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="h-8 w-full rounded-lg border border-border bg-background px-2.5 font-mono text-[11px] text-foreground outline-none focus:border-primary"
+                  />
+                ) : null}
               </div>
             </div>
           ) : null}
