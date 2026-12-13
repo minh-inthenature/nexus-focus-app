@@ -153,10 +153,18 @@ export function NotesExplorer({
     (folderId: string | null) => {
       setIsolatedFolderId(folderId);
       if (folderId) {
+        setSearchQuery('');
+        setSelectedTag(null);
+        setSelectedFolderFilterId(null);
         setActiveTab('files');
       }
     },
-    [setIsolatedFolderId],
+    [
+      setIsolatedFolderId,
+      setSearchQuery,
+      setSelectedTag,
+      setSelectedFolderFilterId,
+    ],
   );
 
   useEffect(() => {
