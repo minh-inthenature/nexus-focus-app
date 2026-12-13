@@ -28,6 +28,28 @@ export {
   type TaskStatus,
 } from './storage/db';
 export {
+  buildNexusContext,
+  DEFAULT_GEMINI_MODEL,
+  GEMINI_API_KEY_STORAGE_KEY,
+  GEMINI_MODEL_OPTIONS,
+  GEMINI_MODEL_STORAGE_KEY,
+  GeminiApiError,
+  generateGeminiContent,
+  getStoredGeminiApiKey,
+  getStoredGeminiModel,
+  saveGeminiApiKey,
+  saveGeminiModel,
+  streamGeminiChat,
+  type BuildNexusContextOptions,
+  type GeminiChatMessage,
+  type GeminiErrorCode,
+  type GeminiModelOption,
+  type GenerateGeminiContentOptions,
+  type NexusContextSnapshot,
+  type NexusContextSummaryCounts,
+  type StreamGeminiChatOptions,
+} from './geminiService';
+export {
   addTopic,
   createSkill,
   deleteSkill,

@@ -1,0 +1,836 @@
+import {
+  eventOccursOnDate,
+  formatEventTimeRangeLabel,
+  getTodayDateKey,
+  parseDateKeyToLocal,
+} from '@/features/calendar/utils/calendarDateUtils';
+import { isHabitScheduledOnDate } from '@/features/habits/utils/habitUtils';
+import {
+  db,
+  type CalendarEventRecord,
+  type HabitRecord,
+  type NoteRecord,
+  type SkillRecord,
+  type SkillTopicRecord,
+  type TaskRecord,
+} from './storage/db';
+
+export const GEMINI_API_KEY_STORAGE_KEY = 'nexus_gemini_api_key';
+export const GEMINI_MODEL_STORAGE_KEY = 'nexus_gemini_model';
+export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+
+const GEMINI_API_BASE_URL =
+  'https://generativelanguage.googleapis.com/v1beta/models';
+
+export interface GeminiModelOption {
+  readonly id: string;
+  readonly label: string;
+}
+
+export const GEMINI_MODEL_OPTIONS: readonly GeminiModelOption[] = [
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Default)' },
+  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
+  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' },
+];
+
+export type GeminiErrorCode =
+  | 'MISSING_KEY'
+  | 'INVALID_KEY'
+  | 'QUOTA_EXCEEDED'
+  | 'MODEL_NOT_FOUND'
+  | 'SAFETY_BLOCKED'
+  | 'NETWORK_ERROR'
+  | 'API_ERROR';
+
+export class GeminiApiError extends Error {
+  readonly code: GeminiErrorCode;
+  readonly status?: number;
+
+  constructor(code: GeminiErrorCode, message: string, status?: number) {
+    super(message);
+    this.name = 'GeminiApiError';
+    this.code = code;
+    if (status !== undefined) {
+      this.status = status;
+    }
+  }
+}
+
+export interface GeminiChatMessage {
+  readonly role: 'user' | 'assistant';
+  readonly text: string;
+  readonly imageDataUrl?: string;
+}
+
+export interface BuildNexusContextOptions {
+  readonly pathname?: string;
+  readonly activeNoteId?: string | null;
+  readonly activeSkillId?: string | null;
+  readonly todayKey?: string;
+}
+
+export interface NexusContextSummaryCounts {
+  readonly incompleteTasks: number;
+  readonly todayTasks: number;
+  readonly scheduledHabits: number;
+  readonly completedHabits: number;
+  readonly recentNotes: number;
+}
+
+export interface NexusContextSnapshot {
+  readonly systemInstruction: string;
+  readonly viewLabel: string;
+  readonly activeNoteTitle?: string;
+  readonly summaryCounts: NexusContextSummaryCounts;
+}
+
+export interface GenerateGeminiContentOptions {
+  readonly apiKey?: string;
+  readonly model?: string;
+  readonly messages: readonly GeminiChatMessage[];
+  readonly systemInstruction?: string;
+  readonly signal?: AbortSignal;
+}
+
+export interface StreamGeminiChatOptions extends GenerateGeminiContentOptions {
+  readonly onDelta: (delta: string) => void;
+}
+
+export function getStoredGeminiApiKey(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return window.localStorage.getItem(GEMINI_API_KEY_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveGeminiApiKey(apiKey: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const trimmed = apiKey.trim();
+    if (trimmed) {
+      window.localStorage.setItem(GEMINI_API_KEY_STORAGE_KEY, trimmed);
+    } else {
+      window.localStorage.removeItem(GEMINI_API_KEY_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+export function getStoredGeminiModel(): string {
+  if (typeof window === 'undefined') return DEFAULT_GEMINI_MODEL;
+  try {
+    const stored = window.localStorage.getItem(GEMINI_MODEL_STORAGE_KEY)?.trim();
+    return stored || DEFAULT_GEMINI_MODEL;
+  } catch {
+    return DEFAULT_GEMINI_MODEL;
+  }
+}
+
+export function saveGeminiModel(model: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const trimmed = model.trim() || DEFAULT_GEMINI_MODEL;
+    window.localStorage.setItem(GEMINI_MODEL_STORAGE_KEY, trimmed);
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+function normalizeTextSnippet(raw: string, maxLength: number): string {
+  const collapsed = raw
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (!collapsed) return '(empty)';
+  if (collapsed.length <= maxLength) return collapsed;
+  return `${collapsed.slice(0, maxLength - 1).trimEnd()}…`;
+}
+
+function formatNoteContentForContext(
+  note: Pick<NoteRecord, 'content' | 'type' | 'language'>,
+  maxLength: number,
+): string {
+  if (note.type === 'canvas') {
+    return '[Excalidraw canvas note]';
+  }
+  const snippet = normalizeTextSnippet(note.content, maxLength);
+  if (note.type === 'code' && note.language) {
+    return `[${note.language} code]\n${snippet}`;
+  }
+  return snippet;
+}
+
+function resolveViewLabel(pathname: string): string {
+  if (pathname === '/' || pathname === '') return 'Home Dashboard';
+  if (pathname.startsWith('/notes/')) return 'Notes Workspace (Active Note)';
+  if (pathname.startsWith('/notes')) return 'Notes Workspace';
+  if (pathname.startsWith('/tasks')) return 'Tasks & Kanban Board';
+  if (pathname.startsWith('/habits')) return 'Habits Tracker';
+  if (pathname.startsWith('/calendar')) return 'Calendar';
+  if (pathname.startsWith('/skills/')) return 'Skill Detail & Roadmap';
+  if (pathname.startsWith('/skills')) return 'Skills Overview';
+  if (pathname.startsWith('/focus')) return 'Focus Timer';
+  if (pathname.startsWith('/settings')) return 'Settings';
+  return `Nexus (${pathname})`;
+}
+
+function extractNoteIdFromPath(pathname: string): string | null {
+  const match = pathname.match(/^\/notes\/([^/?#]+)/);
+  return match?.[1] ? decodeURIComponent(match[1]) : null;
+}
+
+function extractSkillIdFromPath(pathname: string): string | null {
+  const match = pathname.match(/^\/skills\/([^/?#]+)/);
+  return match?.[1] ? decodeURIComponent(match[1]) : null;
+}
+
+function formatTaskLine(task: TaskRecord, todayKey: string): string {
+  const tags: string[] = [`status:${task.status}`, `priority:${task.priority}`];
+  if (task.dueDate) {
+    const overdueTag = task.dueDate < todayKey ? ' OVERDUE' : '';
+    tags.push(`due:${task.dueDate}${task.dueTime ? ` ${task.dueTime}` : ''}${overdueTag}`);
+  } else if (task.startDate) {
+    tags.push(`start:${task.startDate}`);
+  }
+  if (task.category) tags.push(`cat:${task.category}`);
+  if (task.group) tags.push(`group:${task.group}`);
+  if (task.isStarred) tags.push('starred');
+
+  const desc = task.description
+    ? ` — ${normalizeTextSnippet(task.description, 100)}`
+    : '';
+  return `- ${task.title} [${tags.join(', ')}]${desc}`;
+}
+
+function buildTasksSection(
+  incompleteTasks: readonly TaskRecord[],
+  todayKey: string,
+): { section: string; todayCount: number } {
+  if (incompleteTasks.length === 0) {
+    return {
+      section: '### Incomplete Tasks\nNo incomplete tasks.',
+      todayCount: 0,
+    };
+  }
+
+  const overdue: TaskRecord[] = [];
+  const dueOrStartToday: TaskRecord[] = [];
+  const highPriority: TaskRecord[] = [];
+  const inProgress: TaskRecord[] = [];
+  const rest: TaskRecord[] = [];
+
+  for (const task of incompleteTasks) {
+    if (task.dueDate && task.dueDate < todayKey) {
+      overdue.push(task);
+    } else if (task.dueDate === todayKey || task.startDate === todayKey) {
+      dueOrStartToday.push(task);
+    } else if (task.priority === 'high') {
+      highPriority.push(task);
+    } else if (task.status === 'in_progress') {
+      inProgress.push(task);
+    } else {
+      rest.push(task);
+    }
+  }
+
+  const byUpdatedDesc = (a: TaskRecord, b: TaskRecord) =>
+    b.updatedAt.localeCompare(a.updatedAt);
+
+  overdue.sort((a, b) => (a.dueDate ?? '').localeCompare(b.dueDate ?? ''));
+  dueOrStartToday.sort((a, b) => {
+    const pOrder = { high: 0, medium: 1, low: 2 };
+    const diff = pOrder[a.priority] - pOrder[b.priority];
+    return diff !== 0 ? diff : byUpdatedDesc(a, b);
+  });
+  highPriority.sort(byUpdatedDesc);
+  inProgress.sort(byUpdatedDesc);
+  rest.sort(byUpdatedDesc);
+
+  const ordered = [
+    ...overdue,
+    ...dueOrStartToday,
+    ...highPriority,
+    ...inProgress,
+    ...rest,
+  ];
+  const maxListed = 25;
+  const selected = ordered.slice(0, maxListed);
+  const lines = selected.map((task) => formatTaskLine(task, todayKey));
+  if (ordered.length > maxListed) {
+    lines.push(`- …and ${ordered.length - maxListed} more incomplete tasks.`);
+  }
+
+  const todayCount = overdue.length + dueOrStartToday.length;
+  return {
+    section: `### Incomplete Tasks (${incompleteTasks.length} total, ${overdue.length} overdue, ${dueOrStartToday.length} scheduled/due today)\n${lines.join('\n')}`,
+    todayCount,
+  };
+}
+
+function buildHabitsSection(
+  habits: readonly HabitRecord[],
+  completedHabitIds: ReadonlySet<string>,
+  todayKey: string,
+): { section: string; scheduledCount: number; completedCount: number } {
+  const ordered = [...habits].sort((a, b) => {
+    if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+    return a.createdAt.localeCompare(b.createdAt);
+  });
+  const scheduledToday = ordered.filter((habit) =>
+    isHabitScheduledOnDate(habit, todayKey),
+  );
+
+  if (scheduledToday.length === 0) {
+    return {
+      section: '### Today’s Habits\nNo habits scheduled for today.',
+      scheduledCount: 0,
+      completedCount: 0,
+    };
+  }
+
+  let completedCount = 0;
+  const lines = scheduledToday.map((habit) => {
+    const done = completedHabitIds.has(habit.id);
+    if (done) completedCount += 1;
+    const statusLabel = done ? 'Done' : 'Pending';
+    return `- [${statusLabel}] ${habit.title} (category: ${habit.category}, frequency: ${habit.frequency})`;
+  });
+
+  return {
+    section: `### Today’s Habits (${completedCount}/${scheduledToday.length} completed today)\n${lines.join('\n')}`,
+    scheduledCount: scheduledToday.length,
+    completedCount,
+  };
+}
+
+function buildNotesSection(
+  notes: readonly NoteRecord[],
+  activeNoteId: string | null,
+): { section: string; activeNoteTitle?: string; recentCount: number } {
+  if (notes.length === 0) {
+    return {
+      section: '### Notes\nNo notes in workspace.',
+      recentCount: 0,
+    };
+  }
+
+  const sorted = [...notes].sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt),
+  );
+  const activeNote = activeNoteId
+    ? sorted.find((n) => n.id === activeNoteId) ?? null
+    : null;
+
+  const recentOthers = sorted
+    .filter((n) => n.id !== activeNote?.id)
+    .slice(0, activeNote ? 5 : 6);
+
+  const parts: string[] = [];
+  if (activeNote) {
+    const title = activeNote.title.trim() || 'Untitled Note';
+    const meta = [
+      activeNote.isDaily ? `daily:${activeNote.dailyDate ?? ''}` : null,
+      activeNote.isFavorite ? 'favorite' : null,
+      `updated:${activeNote.updatedAt.slice(0, 10)}`,
+    ]
+      .filter(Boolean)
+      .join(', ');
+    parts.push(
+      `### Currently Open Note\nTitle: ${title} [${meta}]\n${formatNoteContentForContext(activeNote, 2500)}`,
+    );
+  }
+
+  if (recentOthers.length > 0) {
+    const recentBlocks = recentOthers.map((note) => {
+      const title = note.title.trim() || 'Untitled Note';
+      const updated = note.updatedAt.slice(0, 10);
+      const snippet = formatNoteContentForContext(note, 520);
+      return `- **${title}** (updated ${updated}${note.isDaily ? ', daily' : ''}):\n  ${snippet.replace(/\n/g, '\n  ')}`;
+    });
+    parts.push(
+      `### Recent Notes (${recentOthers.length} shown of ${notes.length})\n${recentBlocks.join('\n')}`,
+    );
+  }
+
+  return {
+    section: parts.join('\n\n'),
+    ...(activeNote ? { activeNoteTitle: activeNote.title.trim() || 'Untitled Note' } : {}),
+    recentCount: (activeNote ? 1 : 0) + recentOthers.length,
+  };
+}
+
+function buildCalendarSection(
+  events: readonly CalendarEventRecord[],
+  todayKey: string,
+): string | null {
+  const todayEvents = events
+    .filter((ev) => eventOccursOnDate(ev, todayKey))
+    .sort((a, b) => a.startAt.localeCompare(b.startAt))
+    .slice(0, 10);
+
+  if (todayEvents.length === 0) return null;
+
+  const lines = todayEvents.map((ev) => {
+    const timeLabel = formatEventTimeRangeLabel(ev);
+    const location = ev.location ? ` @ ${ev.location}` : '';
+    return `- ${ev.title} (${timeLabel}, ${ev.category}${location})`;
+  });
+
+  return `### Today’s Calendar Events (${todayEvents.length})\n${lines.join('\n')}`;
+}
+
+function buildSkillSection(
+  skill: SkillRecord | undefined,
+  topics: readonly SkillTopicRecord[],
+): string | null {
+  if (!skill || skill.deleted_at) return null;
+  const completed = topics.filter((t) => t.is_completed).length;
+  const topicLines = topics
+    .slice()
+    .sort((a, b) => a.order_index - b.order_index)
+    .slice(0, 20)
+    .map(
+      (t) =>
+        `- [${t.is_completed ? 'Done' : 'Todo'}] ${t.section_name}: ${t.title}`,
+    );
+
+  return [
+    `### Active Skill: ${skill.name} (${completed}/${topics.length} topics completed)`,
+    skill.description ? normalizeTextSnippet(skill.description, 200) : null,
+    topicLines.length > 0 ? topicLines.join('\n') : null,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/**
+ * Queries the local Dexie database before a Gemini request to build an up-to-date,
+ * token-efficient workspace snapshot for `systemInstruction`.
+ */
+export async function buildNexusContext(
+  options: BuildNexusContextOptions = {},
+): Promise<NexusContextSnapshot> {
+  const todayKey = options.todayKey ?? getTodayDateKey();
+  const pathname = options.pathname ?? '/';
+  const viewLabel = resolveViewLabel(pathname);
+
+  const resolvedNoteId =
+    options.activeNoteId ?? extractNoteIdFromPath(pathname);
+  const resolvedSkillId =
+    options.activeSkillId ?? extractSkillIdFromPath(pathname);
+
+  const [
+    incompleteTasks,
+    activeNotes,
+    activeHabits,
+    todayHabitLogs,
+    calendarEvents,
+    activeSkill,
+    activeSkillTopics,
+  ] = await Promise.all([
+    db.tasks.filter((t) => !t.deletedAt && t.status !== 'done').toArray(),
+    db.notes.filter((n) => !n.deletedAt).toArray(),
+    db.habits.filter((h) => !h.isArchived).toArray(),
+    db.habit_logs.where('completedDate').equals(todayKey).toArray(),
+    db.calendar_events.filter((e) => !e.deletedAt).toArray(),
+    resolvedSkillId ? db.skills.get(resolvedSkillId) : Promise.resolve(undefined),
+    resolvedSkillId
+      ? db.skill_topics
+          .where('skill_id')
+          .equals(resolvedSkillId)
+          .filter((t) => !t.deleted_at)
+          .toArray()
+      : Promise.resolve([] as SkillTopicRecord[]),
+  ]);
+
+  const completedHabitIds = new Set(todayHabitLogs.map((l) => l.habitId));
+  const weekday = parseDateKeyToLocal(todayKey).toLocaleDateString('en-US', {
+    weekday: 'long',
+  });
+
+  const tasksInfo = buildTasksSection(incompleteTasks, todayKey);
+  const habitsInfo = buildHabitsSection(activeHabits, completedHabitIds, todayKey);
+  const notesInfo = buildNotesSection(activeNotes, resolvedNoteId);
+  const calendarSection = buildCalendarSection(calendarEvents, todayKey);
+  const skillSection = buildSkillSection(activeSkill, activeSkillTopics);
+
+  const contextBlocks = [
+    `Current Date: ${todayKey} (${weekday})`,
+    `Active Nexus View: ${viewLabel} (route: ${pathname})`,
+    tasksInfo.section,
+    habitsInfo.section,
+    calendarSection,
+    skillSection,
+    notesInfo.section,
+  ].filter((block): block is string => Boolean(block));
+
+  const systemInstruction = [
+    'You are Nexus AI, a concise, practical personal assistant embedded inside the Nexus local-first workspace (notes, tasks/Kanban, habits, calendar, skills, and focus timer).',
+    'Rules:',
+    '1. Always respond concisely in the same language as the user’s prompt (Vietnamese if they write in Vietnamese, English if they write in English).',
+    '2. Ground every answer in the live workspace snapshot below. Never invent tasks, notes, habits, or events that are not listed.',
+    '3. Format output cleanly with Markdown bullet points, bold titles, and actionable priority ordering when summarizing or planning.',
+    '',
+    '=== LIVE NEXUS WORKSPACE SNAPSHOT ===',
+    ...contextBlocks,
+  ].join('\n');
+
+  return {
+    systemInstruction,
+    viewLabel,
+    ...(notesInfo.activeNoteTitle
+      ? { activeNoteTitle: notesInfo.activeNoteTitle }
+      : {}),
+    summaryCounts: {
+      incompleteTasks: incompleteTasks.length,
+      todayTasks: tasksInfo.todayCount,
+      scheduledHabits: habitsInfo.scheduledCount,
+      completedHabits: habitsInfo.completedCount,
+      recentNotes: notesInfo.recentCount,
+    },
+  };
+}
+
+type GeminiPart =
+  | { text: string; thought?: boolean }
+  | { inlineData: { mimeType: string; data: string } };
+
+interface GeminiContent {
+  role: 'user' | 'model';
+  parts: GeminiPart[];
+}
+
+interface GeminiCandidate {
+  content?: {
+    parts?: GeminiPart[];
+  };
+  finishReason?: string;
+}
+
+interface GeminiGenerateResponse {
+  candidates?: GeminiCandidate[];
+  promptFeedback?: {
+    blockReason?: string;
+  };
+  error?: {
+    code?: number;
+    status?: string;
+    message?: string;
+  };
+}
+
+function parseImageDataUrl(
+  dataUrl: string,
+): { mimeType: string; data: string } | null {
+  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+  if (!match?.[1] || !match[2]) return null;
+  return {
+    mimeType: match[1],
+    data: match[2],
+  };
+}
+
+function formatGeminiContents(
+  messages: readonly GeminiChatMessage[],
+): GeminiContent[] {
+  return messages.map((msg) => {
+    const parts: GeminiPart[] = [];
+    if (msg.text.trim()) {
+      parts.push({ text: msg.text });
+    }
+    if (msg.role === 'user' && msg.imageDataUrl) {
+      const inline = parseImageDataUrl(msg.imageDataUrl);
+      if (inline) {
+        parts.push({ inlineData: inline });
+      }
+    }
+    if (parts.length === 0) {
+      parts.push({ text: ' ' });
+    }
+    return {
+      role: msg.role === 'assistant' ? 'model' : 'user',
+      parts,
+    };
+  });
+}
+
+function extractTextFromGeminiPayload(payload: GeminiGenerateResponse): string {
+  if (payload.promptFeedback?.blockReason) {
+    throw new GeminiApiError(
+      'SAFETY_BLOCKED',
+      `Response was blocked by Gemini safety filters (${payload.promptFeedback.blockReason}).`,
+    );
+  }
+
+  const candidate = payload.candidates?.[0];
+  if (candidate?.finishReason === 'SAFETY') {
+    throw new GeminiApiError(
+      'SAFETY_BLOCKED',
+      'Response was stopped by Gemini safety filters.',
+    );
+  }
+
+  const parts = candidate?.content?.parts ?? [];
+  let text = '';
+  for (const part of parts) {
+    if ('text' in part && !part.thought && typeof part.text === 'string') {
+      text += part.text;
+    }
+  }
+  return text;
+}
+
+function mapGeminiHttpError(
+  status: number,
+  model: string,
+  rawBody: string,
+): GeminiApiError {
+  let apiStatus = '';
+  let apiMessage = '';
+
+  if (rawBody) {
+    try {
+      const parsed = JSON.parse(rawBody) as {
+        error?: { status?: string; message?: string };
+      };
+      apiStatus = parsed.error?.status ?? '';
+      apiMessage = parsed.error?.message ?? '';
+    } catch {
+      apiMessage = rawBody.slice(0, 200);
+    }
+  }
+
+  const combined = `${apiStatus} ${apiMessage}`.toLowerCase();
+
+  if (
+    status === 401 ||
+    status === 403 ||
+    combined.includes('api_key_invalid') ||
+    combined.includes('api key not valid') ||
+    combined.includes('permission_denied')
+  ) {
+    return new GeminiApiError(
+      'INVALID_KEY',
+      'Invalid Gemini API key. Check your key from Google AI Studio (aistudio.google.com) in API Settings.',
+      status,
+    );
+  }
+
+  if (
+    status === 429 ||
+    apiStatus === 'RESOURCE_EXHAUSTED' ||
+    combined.includes('quota') ||
+    combined.includes('rate limit')
+  ) {
+    return new GeminiApiError(
+      'QUOTA_EXCEEDED',
+      'Gemini API quota or rate limit exceeded. Wait a moment, check your Google AI Studio quota, or switch to gemini-2.5-flash.',
+      status,
+    );
+  }
+
+  if (status === 404 || apiStatus === 'NOT_FOUND') {
+    return new GeminiApiError(
+      'MODEL_NOT_FOUND',
+      `Model "${model}" is unavailable for this API key. Switch to gemini-2.5-flash in API Settings.`,
+      status,
+    );
+  }
+
+  return new GeminiApiError(
+    'API_ERROR',
+    apiMessage || `Gemini API request failed (HTTP ${status}).`,
+    status,
+  );
+}
+
+function buildGeminiRequestBody(
+  messages: readonly GeminiChatMessage[],
+  systemInstruction?: string,
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    contents: formatGeminiContents(messages),
+  };
+  if (systemInstruction?.trim()) {
+    body.systemInstruction = {
+      parts: [{ text: systemInstruction.trim() }],
+    };
+  }
+  return body;
+}
+
+/**
+ * Calls Google Gemini REST `:generateContent` directly from the client.
+ */
+export async function generateGeminiContent({
+  apiKey,
+  model,
+  messages,
+  systemInstruction,
+  signal,
+}: GenerateGeminiContentOptions): Promise<string> {
+  const resolvedKey = (apiKey ?? getStoredGeminiApiKey()).trim();
+  const resolvedModel = (model ?? getStoredGeminiModel()).trim() || DEFAULT_GEMINI_MODEL;
+
+  if (!resolvedKey) {
+    throw new GeminiApiError(
+      'MISSING_KEY',
+      'Gemini API key is missing. Paste your key from Google AI Studio in API Settings.',
+    );
+  }
+
+  const endpoint = `${GEMINI_API_BASE_URL}/${encodeURIComponent(resolvedModel)}:generateContent`;
+
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': resolvedKey,
+      },
+      body: JSON.stringify(buildGeminiRequestBody(messages, systemInstruction)),
+      signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    throw new GeminiApiError(
+      'NETWORK_ERROR',
+      'Network error reaching Google Gemini API. Check your internet connection and try again.',
+    );
+  }
+
+  if (!response.ok) {
+    const rawBody = await response.text().catch(() => '');
+    throw mapGeminiHttpError(response.status, resolvedModel, rawBody);
+  }
+
+  const payload = (await response.json()) as GeminiGenerateResponse;
+  return extractTextFromGeminiPayload(payload);
+}
+
+/**
+ * Streams a Google Gemini REST `:streamGenerateContent?alt=sse` response
+ * and emits incremental text deltas via `onDelta`.
+ */
+export async function streamGeminiChat({
+  apiKey,
+  model,
+  messages,
+  systemInstruction,
+  signal,
+  onDelta,
+}: StreamGeminiChatOptions): Promise<void> {
+  const resolvedKey = (apiKey ?? getStoredGeminiApiKey()).trim();
+  const resolvedModel = (model ?? getStoredGeminiModel()).trim() || DEFAULT_GEMINI_MODEL;
+
+  if (!resolvedKey) {
+    throw new GeminiApiError(
+      'MISSING_KEY',
+      'Gemini API key is missing. Paste your key from Google AI Studio in API Settings.',
+    );
+  }
+
+  const endpoint = `${GEMINI_API_BASE_URL}/${encodeURIComponent(resolvedModel)}:streamGenerateContent?alt=sse`;
+
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': resolvedKey,
+      },
+      body: JSON.stringify(buildGeminiRequestBody(messages, systemInstruction)),
+      signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    throw new GeminiApiError(
+      'NETWORK_ERROR',
+      'Network error reaching Google Gemini API. Check your internet connection and try again.',
+    );
+  }
+
+  if (!response.ok) {
+    const rawBody = await response.text().catch(() => '');
+    throw mapGeminiHttpError(response.status, resolvedModel, rawBody);
+  }
+
+  const contentType = response.headers.get('content-type') ?? '';
+  if (contentType.includes('application/json') || !response.body) {
+    const payload = (await response.json()) as
+      | GeminiGenerateResponse
+      | GeminiGenerateResponse[];
+    const chunks = Array.isArray(payload) ? payload : [payload];
+    for (const chunk of chunks) {
+      if (chunk.error?.message) {
+        throw mapGeminiHttpError(
+          chunk.error.code ?? 400,
+          resolvedModel,
+          JSON.stringify({ error: chunk.error }),
+        );
+      }
+      const text = extractTextFromGeminiPayload(chunk);
+      if (text) onDelta(text);
+    }
+    return;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+
+  const processEventLine = (rawLine: string): void => {
+    const line = rawLine.trim();
+    if (!line || line.startsWith(':') || !line.startsWith('data:')) return;
+
+    const data = line.slice(5).trim();
+    if (!data || data === '[DONE]') return;
+
+    let parsed: GeminiGenerateResponse;
+    try {
+      parsed = JSON.parse(data) as GeminiGenerateResponse;
+    } catch {
+      return;
+    }
+
+    if (parsed.error?.message) {
+      throw mapGeminiHttpError(
+        parsed.error.code ?? 400,
+        resolvedModel,
+        JSON.stringify({ error: parsed.error }),
+      );
+    }
+
+    const delta = extractTextFromGeminiPayload(parsed);
+    if (delta) {
+      onDelta(delta);
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? '';
+
+    for (const line of lines) {
+      processEventLine(line);
+    }
+  }
+
+  if (buffer.trim()) {
+    processEventLine(buffer);
+  }
+}

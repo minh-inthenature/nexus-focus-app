@@ -8,12 +8,15 @@ import {
 } from 'react';
 import {
   AlertCircle,
+  CalendarCheck2,
   ClipboardPaste,
+  Compass,
   Eye,
   EyeOff,
   ImagePlus,
   Loader2,
   MessageSquarePlus,
+  NotebookText,
   Send,
   Settings,
   Sparkles,
@@ -23,11 +26,16 @@ import {
 import { useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { useFocusStore } from '@/features/focus/stores/useFocusStore';
+import { useNotesStore } from '@/features/notes/stores/useNotesStore';
+import {
+  DEFAULT_GEMINI_MODEL,
+  GEMINI_MODEL_OPTIONS,
+  GeminiApiError,
+} from '@/services/geminiService';
 import { cn } from '@/utils/cn';
 import type { QuickChatConfig, QuickChatMessage } from '../types';
 import { streamQuickChatCompletion } from '../utils/chatClient';
 import {
-  createQuickChatSessionId,
   loadQuickChatConfig,
   saveQuickChatConfig,
 } from '../utils/chatConfig';
@@ -38,22 +46,61 @@ export interface QuickAiChatWidgetProps {
   readonly variant?: 'desktop' | 'mobile';
 }
 
+function getCurrentViewPrompt(pathname: string, hasOpenNote: boolean): string {
+  if (pathname.startsWith('/notes') && hasOpenNote) {
+    return 'Hãy đọc note đang mở hiện tại, tóm tắt nội dung chính, các điểm quan trọng và gợi ý các việc cần làm hoặc câu hỏi tiếp theo.';
+  }
+  if (pathname.startsWith('/notes')) {
+    return 'Tôi đang ở trang Notes. Hãy tóm tắt nhanh tình trạng các ghi chú gần đây và gợi ý nên xem hoặc hoàn thiện ghi chú nào tiếp theo.';
+  }
+  if (pathname.startsWith('/tasks')) {
+    return 'Tôi đang ở bảng Tasks/Kanban. Hãy phân tích các task hiện có, chỉ ra task quá hạn hoặc ưu tiên cao và đề xuất thứ tự xử lý hợp lý.';
+  }
+  if (pathname.startsWith('/habits')) {
+    return 'Tôi đang ở trang Habits. Hãy kiểm tra tiến độ check-in hôm nay và nhắc tôi những thói quen còn lại cần hoàn thành.';
+  }
+  if (pathname.startsWith('/calendar')) {
+    return 'Tôi đang ở trang Calendar. Hãy tổng hợp lịch trình và các đầu việc liên quan đến hôm nay để tôi sắp xếp thời gian hợp lý.';
+  }
+  if (pathname.startsWith('/skills')) {
+    return 'Tôi đang ở trang Skills. Hãy xem tiến độ kỹ năng hiện tại và gợi ý bước học tập tiếp theo.';
+  }
+  return 'Hãy phân tích ngữ cảnh trang hiện tại của tôi trong Nexus và gợi ý những việc quan trọng nhất tôi nên làm tiếp theo.';
+}
+
 export function QuickAiChatWidget({
   variant = 'desktop',
 }: QuickAiChatWidgetProps) {
   const { pathname } = useLocation();
   const focusStatus = useFocusStore((s) => s.status);
+  const storeActiveNoteId = useNotesStore((s) =>
+    s.activePane === 'right' && s.splitViewOpen && s.secondaryNoteId
+      ? s.secondaryNoteId
+      : s.activeNoteId,
+  );
   const miniBarVisible =
     variant === 'desktop' &&
     !pathname.startsWith('/focus') &&
     (focusStatus === 'running' || focusStatus === 'paused');
+
+  const routeNoteMatch = pathname.match(/^\/notes\/([^/?#]+)/);
+  const routeNoteId = routeNoteMatch?.[1]
+    ? decodeURIComponent(routeNoteMatch[1])
+    : null;
+  const activeNoteId = pathname.startsWith('/notes')
+    ? (routeNoteId ?? storeActiveNoteId)
+    : null;
+
+  const routeSkillMatch = pathname.match(/^\/skills\/([^/?#]+)/);
+  const activeSkillId = routeSkillMatch?.[1]
+    ? decodeURIComponent(routeSkillMatch[1])
+    : null;
 
   const [open, setOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
   const [config, setConfig] = useState<QuickChatConfig>(loadQuickChatConfig);
 
-  const [sessionId, setSessionId] = useState<string>(createQuickChatSessionId);
   const [messages, setMessages] = useState<QuickChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [pendingImage, setPendingImage] = useState<string | null>(null);
@@ -62,9 +109,30 @@ export function QuickAiChatWidget({
   const [error, setError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const apiKeyInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const focusApiKeyInput = () => {
+    setSettingsOpen(true);
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        apiKeyInputRef.current?.focus();
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    if (!config.apiKey.trim()) {
+      setSettingsOpen(true);
+      window.requestAnimationFrame(() => {
+        apiKeyInputRef.current?.focus();
+      });
+    }
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [open, config.apiKey]);
 
   useEffect(() => {
     if (!open) return;
@@ -150,7 +218,6 @@ export function QuickAiChatWidget({
     setMessages([]);
     setPendingImage(null);
     setError(null);
-    setSessionId(createQuickChatSessionId());
   };
 
   const handleStopStreaming = () => {
@@ -159,16 +226,21 @@ export function QuickAiChatWidget({
     setStreaming(false);
   };
 
-  const handleSend = async () => {
+  const sendMessage = async (
+    rawText: string,
+    attachedImage: string | null = null,
+    clearComposer = false,
+  ) => {
     if (streaming || processingImage) return;
 
-    const trimmedText = input.trim();
-    const attachedImage = pendingImage;
+    const trimmedText = rawText.trim();
     if (!trimmedText && !attachedImage) return;
 
     if (!config.apiKey.trim()) {
-      setSettingsOpen(true);
-      setError('Paste your API key in Settings before sending a message.');
+      focusApiKeyInput();
+      setError(
+        'No Gemini API key saved yet. Paste your key from Google AI Studio (aistudio.google.com) in API Settings.',
+      );
       return;
     }
 
@@ -190,8 +262,10 @@ export function QuickAiChatWidget({
 
     const historyForRequest = [...messages, userMessage];
     setMessages([...historyForRequest, assistantPlaceholder]);
-    setInput('');
-    setPendingImage(null);
+    if (clearComposer) {
+      setInput('');
+      setPendingImage(null);
+    }
     setError(null);
     setStreaming(true);
 
@@ -202,7 +276,11 @@ export function QuickAiChatWidget({
       await streamQuickChatCompletion({
         config,
         messages: historyForRequest,
-        sessionId,
+        contextOptions: {
+          pathname,
+          activeNoteId,
+          activeSkillId,
+        },
         signal: controller.signal,
         onDelta: (delta) => {
           setMessages((prev) =>
@@ -216,8 +294,14 @@ export function QuickAiChatWidget({
       if (err instanceof DOMException && err.name === 'AbortError') {
         return;
       }
+      if (
+        err instanceof GeminiApiError &&
+        (err.code === 'INVALID_KEY' || err.code === 'MISSING_KEY')
+      ) {
+        focusApiKeyInput();
+      }
       const message =
-        err instanceof Error ? err.message : 'Unexpected error calling AI endpoint.';
+        err instanceof Error ? err.message : 'Unexpected error calling Gemini API.';
       setError(message);
       setMessages((prev) =>
         prev.filter((m) => !(m.id === assistantId && m.text.length === 0)),
@@ -228,6 +312,14 @@ export function QuickAiChatWidget({
       }
       setStreaming(false);
     }
+  };
+
+  const handleSend = async () => {
+    await sendMessage(input, pendingImage, true);
+  };
+
+  const handleQuickAction = (promptText: string) => {
+    void sendMessage(promptText, null, false);
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -271,10 +363,10 @@ export function QuickAiChatWidget({
               </div>
               <div className="min-w-0">
                 <h2 className="truncate text-xs font-semibold tracking-tight text-foreground">
-                  Quick AI
+                  Nexus AI
                 </h2>
                 <p className="truncate text-[10px] text-muted-foreground">
-                  {config.model || 'muse-spark'}
+                  {config.model || DEFAULT_GEMINI_MODEL}
                 </p>
               </div>
             </div>
@@ -323,36 +415,25 @@ export function QuickAiChatWidget({
             <div className="shrink-0 space-y-2.5 border-b border-border bg-muted/35 px-3.5 py-3 text-xs">
               <div className="space-y-1">
                 <label
-                  htmlFor="quick-chat-base-url"
-                  className="block text-[11px] font-medium text-muted-foreground"
-                >
-                  Base URL
-                </label>
-                <input
-                  id="quick-chat-base-url"
-                  type="url"
-                  value={config.baseUrl}
-                  onChange={(e) => updateConfig({ baseUrl: e.target.value })}
-                  placeholder="http://127.0.0.1:18610/v1"
-                  className="h-8 w-full rounded-lg border border-border bg-background px-2.5 font-mono text-[11px] text-foreground outline-none focus:border-primary"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label
                   htmlFor="quick-chat-api-key"
                   className="block text-[11px] font-medium text-muted-foreground"
                 >
-                  API Key
+                  Gemini API Key
                 </label>
                 <div className="flex items-center gap-1.5">
                   <div className="relative flex-1">
                     <input
+                      ref={apiKeyInputRef}
                       id="quick-chat-api-key"
                       type={showApiKey ? 'text' : 'password'}
                       value={config.apiKey}
-                      onChange={(e) => updateConfig({ apiKey: e.target.value })}
-                      placeholder="m2a-..."
+                      onChange={(e) => {
+                        updateConfig({ apiKey: e.target.value });
+                        if (error) setError(null);
+                      }}
+                      placeholder="AIza..."
+                      autoComplete="off"
+                      spellCheck={false}
                       className="h-8 w-full rounded-lg border border-border bg-background pr-8 pl-2.5 font-mono text-[11px] text-foreground outline-none focus:border-primary"
                     />
                     <button
@@ -381,6 +462,18 @@ export function QuickAiChatWidget({
                     <span>Paste</span>
                   </Button>
                 </div>
+                <p className="text-[10px] text-muted-foreground">
+                  Stored locally in your browser (<code className="font-mono">nexus_gemini_api_key</code>). Get a key at{' '}
+                  <a
+                    href="https://aistudio.google.com/apikey"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline hover:text-foreground"
+                  >
+                    aistudio.google.com
+                  </a>
+                  .
+                </p>
               </div>
 
               <div className="space-y-1">
@@ -388,16 +481,24 @@ export function QuickAiChatWidget({
                   htmlFor="quick-chat-model"
                   className="block text-[11px] font-medium text-muted-foreground"
                 >
-                  Model ID
+                  Gemini Model
                 </label>
-                <input
+                <select
                   id="quick-chat-model"
-                  type="text"
-                  value={config.model}
+                  value={
+                    GEMINI_MODEL_OPTIONS.some((m) => m.id === config.model)
+                      ? config.model
+                      : DEFAULT_GEMINI_MODEL
+                  }
                   onChange={(e) => updateConfig({ model: e.target.value })}
-                  placeholder="muse-spark"
-                  className="h-8 w-full rounded-lg border border-border bg-background px-2.5 font-mono text-[11px] text-foreground outline-none focus:border-primary"
-                />
+                  className="h-8 w-full rounded-lg border border-border bg-background px-2.5 text-[11px] text-foreground outline-none focus:border-primary"
+                >
+                  {GEMINI_MODEL_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
           ) : null}
@@ -406,12 +507,12 @@ export function QuickAiChatWidget({
           {!hasApiKey ? (
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/10 px-3.5 py-2 text-[11px] text-amber-200">
               <span className="min-w-0 flex-1">
-                No API key saved yet. Paste your <code className="font-mono">m2a-...</code> key to start chatting.
+                No Gemini API key saved yet. Paste your <code className="font-mono">AIza...</code> key above to chat with your Nexus workspace.
               </span>
               {!settingsOpen ? (
                 <button
                   type="button"
-                  onClick={() => setSettingsOpen(true)}
+                  onClick={focusApiKeyInput}
                   className="shrink-0 rounded-md border border-amber-400/40 bg-amber-500/15 px-2 py-1 font-medium text-amber-100 hover:bg-amber-500/25 cursor-pointer"
                 >
                   Set Key
@@ -506,6 +607,61 @@ export function QuickAiChatWidget({
 
           {/* Composer */}
           <div className="shrink-0 border-t border-border bg-card p-2.5">
+            {/* One-Tap Quick Action Chips */}
+            <div
+              role="group"
+              aria-label="Quick AI Actions"
+              className="mb-2 flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
+              <button
+                type="button"
+                disabled={streaming || processingImage}
+                onClick={() =>
+                  handleQuickAction(
+                    'Tóm tắt hôm nay: tổng hợp các task quan trọng hoặc đến hạn hôm nay, các habit còn lại chưa check-in, và đề xuất thứ tự ưu tiên làm việc cho hôm nay.',
+                  )
+                }
+                title="Summarize Today"
+                data-testid="quick-chip-summarize-today"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-muted/45 px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary disabled:opacity-40 cursor-pointer"
+              >
+                <CalendarCheck2 className="h-3 w-3 text-primary" aria-hidden="true" />
+                <span>Tóm tắt hôm nay</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={streaming || processingImage}
+                onClick={() =>
+                  handleQuickAction(
+                    'Đọc qua các note cập nhật gần đây, tóm tắt những điểm chính và rút ra các việc cần làm (action items) còn rải rác.',
+                  )
+                }
+                title="Scan Recent Notes"
+                data-testid="quick-chip-scan-notes"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-muted/45 px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary disabled:opacity-40 cursor-pointer"
+              >
+                <NotebookText className="h-3 w-3 text-primary" aria-hidden="true" />
+                <span>Đọc qua Note gần đây</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={streaming || processingImage}
+                onClick={() =>
+                  handleQuickAction(
+                    getCurrentViewPrompt(pathname, Boolean(activeNoteId)),
+                  )
+                }
+                title="Ask About Current View"
+                data-testid="quick-chip-current-view"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-muted/45 px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary disabled:opacity-40 cursor-pointer"
+              >
+                <Compass className="h-3 w-3 text-primary" aria-hidden="true" />
+                <span>Hỏi về trang hiện tại</span>
+              </button>
+            </div>
+
             {pendingImage ? (
               <div className="mb-2 flex items-center gap-2">
                 <div className="relative inline-block">
@@ -561,7 +717,7 @@ export function QuickAiChatWidget({
                 onChange={(e) => setInput(e.target.value)}
                 onPaste={handlePaste}
                 onKeyDown={handleKeyDown}
-                placeholder="Ask Quick AI… (Ctrl+V for image)"
+                placeholder="Ask Nexus AI… (Ctrl+V for image)"
                 aria-label="Chat message"
                 className="max-h-28 min-h-[32px] flex-1 resize-none bg-transparent py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
               />

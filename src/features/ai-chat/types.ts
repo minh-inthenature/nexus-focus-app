@@ -1,5 +1,4 @@
 export interface QuickChatConfig {
-  readonly baseUrl: string;
   readonly apiKey: string;
   readonly model: string;
 }
