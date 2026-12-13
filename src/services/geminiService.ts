@@ -1,18 +1,33 @@
 import {
   eventOccursOnDate,
   formatEventTimeRangeLabel,
+  getLocalTimezone,
   getTodayDateKey,
   parseDateKeyToLocal,
 } from '@/features/calendar/utils/calendarDateUtils';
 import { isHabitScheduledOnDate } from '@/features/habits/utils/habitUtils';
+import { normalizeTaskTags } from '@/features/tasks/utils/taskFilters';
 import {
+  executeNexusAgentTool,
+  formatToolActivityLabel,
+  NEXUS_AGENT_TOOL_DECLARATIONS,
+  type AgentActionRecord,
+} from './nexusAgentTools';
+import {
+  enqueueSyncChangeInTx,
+  notifySyncQueueMutated,
+} from './sync/syncQueue';
+import {
+  createUuid,
   db,
   type CalendarEventRecord,
   type HabitRecord,
   type NoteRecord,
   type SkillRecord,
   type SkillTopicRecord,
+  type TaskPriority,
   type TaskRecord,
+  type TaskStatus,
 } from './storage/db';
 
 export const GEMINI_API_KEY_STORAGE_KEY = 'nexus_gemini_api_key';
@@ -101,6 +116,33 @@ export interface GenerateGeminiContentOptions {
 
 export interface StreamGeminiChatOptions extends GenerateGeminiContentOptions {
   readonly onDelta: (delta: string) => void;
+}
+
+export interface RunAgenticGeminiChatOptions extends StreamGeminiChatOptions {
+  readonly maxTurns?: number;
+  readonly userId?: string;
+  readonly activeNoteId?: string | null;
+  readonly pathname?: string;
+  readonly onToolActivity?: (label: string | null) => void;
+  readonly onActions?: (actions: readonly AgentActionRecord[]) => void;
+}
+
+export interface PlannedTaskItem {
+  readonly title: string;
+  readonly description?: string;
+  readonly dueDate?: string;
+  readonly dueTime?: string;
+  readonly priority: TaskPriority;
+  readonly status: TaskStatus;
+  readonly category?: string;
+  readonly group?: string;
+  readonly tags?: readonly string[];
+}
+
+export interface ParsedTaskPlanResult {
+  readonly displayText: string;
+  readonly tasks: readonly PlannedTaskItem[];
+  readonly isStreamingPlanBlock: boolean;
 }
 
 export function getStoredGeminiApiKey(): string {
@@ -465,9 +507,13 @@ export async function buildNexusContext(
   const calendarSection = buildCalendarSection(calendarEvents, todayKey);
   const skillSection = buildSkillSection(activeSkill, activeSkillTopics);
 
+  const nowIso = new Date().toISOString();
+  const timezone = getLocalTimezone();
   const contextBlocks = [
-    `Current Date: ${todayKey} (${weekday})`,
+    `Current ISO Timestamp: ${nowIso}`,
+    `Current Local Date: ${todayKey} (${weekday}, timezone: ${timezone})`,
     `Active Nexus View: ${viewLabel} (route: ${pathname})`,
+    resolvedNoteId ? `Active Open Note ID: ${resolvedNoteId}` : null,
     tasksInfo.section,
     habitsInfo.section,
     calendarSection,
@@ -476,11 +522,13 @@ export async function buildNexusContext(
   ].filter((block): block is string => Boolean(block));
 
   const systemInstruction = [
-    'You are Nexus AI, a concise, practical personal assistant embedded inside the Nexus local-first workspace (notes, tasks/Kanban, habits, calendar, skills, and focus timer).',
+    'You are Nexus AI, a proactive, agentic personal assistant embedded inside the Nexus local-first workspace (notes, folders, tasks/Kanban, habits, calendar, skills, and focus timer).',
     'Rules:',
     '1. Always respond concisely in the same language as the user’s prompt (Vietnamese if they write in Vietnamese, English if they write in English).',
-    '2. Ground every answer in the live workspace snapshot below. Never invent tasks, notes, habits, or events that are not listed.',
-    '3. Format output cleanly with Markdown bullet points, bold titles, and actionable priority ordering when summarizing or planning.',
+    '2. Ground every answer in the live workspace snapshot below and tool responses. Never invent tasks, notes, habits, or events.',
+    '3. Agentic Tool Use: You have direct read/write tools (`get_calendar_events`, `create_calendar_event`, `get_tasks`, `create_tasks`, `update_task_status`, `search_notes`, `read_note`, `create_or_append_note`, `get_skills_progress`, `toggle_habit`). When the user asks you to schedule, create tasks, mark tasks done, check in a habit, or create/update a note, inspect relevant context with read tools first (e.g. `get_calendar_events`, `get_skills_progress`, `read_note`) and then execute the write tools directly.',
+    '4. Task Plan Preview Protocol: ONLY if tools are unavailable or the user asks for a draft checklist to review before adding, you may emit a fenced ```nexus-tasks JSON block; otherwise prefer executing `create_tasks` directly when asked to create or plan tasks into their workspace.',
+    '5. Format your final reply cleanly with Markdown bullet points and bold highlights summarizing what was checked and created.',
     '',
     '=== LIVE NEXUS WORKSPACE SNAPSHOT ===',
     ...contextBlocks,
@@ -504,7 +552,14 @@ export async function buildNexusContext(
 
 type GeminiPart =
   | { text: string; thought?: boolean }
-  | { inlineData: { mimeType: string; data: string } };
+  | { inlineData: { mimeType: string; data: string } }
+  | {
+      functionCall: { name: string; args?: Record<string, unknown> };
+      thoughtSignature?: string;
+    }
+  | {
+      functionResponse: { name: string; response: Record<string, unknown> };
+    };
 
 interface GeminiContent {
   role: 'user' | 'model';
@@ -840,4 +895,351 @@ export async function streamGeminiChat({
   if (buffer.trim()) {
     processEventLine(buffer);
   }
+}
+
+/**
+ * Runs a multi-turn Gemini Function Calling loop (`functionCall` -> local Dexie
+ * executor -> `functionResponse`) up to `maxTurns`, falling back to standard
+ * streaming when a model does not support tool declarations.
+ */
+export async function runAgenticGeminiChat({
+  apiKey,
+  model,
+  messages,
+  systemInstruction,
+  signal,
+  onDelta,
+  maxTurns = 5,
+  userId,
+  activeNoteId,
+  pathname,
+  onToolActivity,
+  onActions,
+}: RunAgenticGeminiChatOptions): Promise<void> {
+  const resolvedKey = (apiKey ?? getStoredGeminiApiKey()).trim();
+  const resolvedModel =
+    (model ?? getStoredGeminiModel()).trim() || DEFAULT_GEMINI_MODEL;
+
+  if (!resolvedKey) {
+    throw new GeminiApiError(
+      'MISSING_KEY',
+      'Gemini API key is missing. Paste your key from Google AI Studio in API Settings.',
+    );
+  }
+
+  const endpoint = `${GEMINI_API_BASE_URL}/${encodeURIComponent(resolvedModel)}:generateContent`;
+  const contents: GeminiContent[] = formatGeminiContents(messages);
+  const collectedActions: AgentActionRecord[] = [];
+
+  for (let turn = 0; turn < maxTurns; turn += 1) {
+    const body: Record<string, unknown> = {
+      contents,
+      tools: [{ functionDeclarations: NEXUS_AGENT_TOOL_DECLARATIONS }],
+    };
+    if (systemInstruction?.trim()) {
+      body.systemInstruction = {
+        parts: [{ text: systemInstruction.trim() }],
+      };
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': resolvedKey,
+        },
+        body: JSON.stringify(body),
+        signal,
+      });
+    } catch (err) {
+      onToolActivity?.(null);
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
+      throw new GeminiApiError(
+        'NETWORK_ERROR',
+        'Network error reaching Google Gemini API. Check your internet connection and try again.',
+      );
+    }
+
+    if (!response.ok) {
+      const rawBody = await response.text().catch(() => '');
+      if (
+        turn === 0 &&
+        response.status === 400 &&
+        /function.?call|tool|declaration/i.test(rawBody)
+      ) {
+        onToolActivity?.(null);
+        await streamGeminiChat({
+          apiKey: resolvedKey,
+          model: resolvedModel,
+          messages,
+          systemInstruction,
+          signal,
+          onDelta,
+        });
+        return;
+      }
+      onToolActivity?.(null);
+      throw mapGeminiHttpError(response.status, resolvedModel, rawBody);
+    }
+
+    const payload = (await response.json()) as GeminiGenerateResponse;
+    if (payload.promptFeedback?.blockReason) {
+      onToolActivity?.(null);
+      throw new GeminiApiError(
+        'SAFETY_BLOCKED',
+        `Response was blocked by Gemini safety filters (${payload.promptFeedback.blockReason}).`,
+      );
+    }
+
+    const candidate = payload.candidates?.[0];
+    if (candidate?.finishReason === 'SAFETY') {
+      onToolActivity?.(null);
+      throw new GeminiApiError(
+        'SAFETY_BLOCKED',
+        'Response was stopped by Gemini safety filters.',
+      );
+    }
+
+    const parts = candidate?.content?.parts ?? [];
+    const functionCalls = parts.filter(
+      (
+        part,
+      ): part is Extract<GeminiPart, { functionCall: { name: string } }> =>
+        'functionCall' in part &&
+        Boolean(part.functionCall && typeof part.functionCall.name === 'string'),
+    );
+
+    if (functionCalls.length === 0) {
+      onToolActivity?.(null);
+      const finalText = extractTextFromGeminiPayload(payload);
+      if (finalText) {
+        onDelta(finalText);
+      }
+      return;
+    }
+
+    contents.push({
+      role: 'model',
+      parts: [...parts],
+    });
+
+    const responseParts: GeminiPart[] = [];
+    for (const part of functionCalls) {
+      if (signal?.aborted) {
+        onToolActivity?.(null);
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      const { name, args } = part.functionCall;
+      onToolActivity?.(formatToolActivityLabel(name));
+      const execResult = await executeNexusAgentTool(name, args ?? {}, {
+        userId,
+        activeNoteId,
+        pathname,
+      });
+      if (execResult.action) {
+        collectedActions.push(execResult.action);
+        onActions?.([...collectedActions]);
+      }
+      responseParts.push({
+        functionResponse: {
+          name,
+          response: execResult.response,
+        },
+      });
+    }
+
+    contents.push({
+      role: 'user',
+      parts: responseParts,
+    });
+  }
+
+  // Final wrap-up call without tools if maxTurns was exhausted
+  onToolActivity?.('Finalizing response…');
+  try {
+    const finalBody: Record<string, unknown> = { contents };
+    if (systemInstruction?.trim()) {
+      finalBody.systemInstruction = {
+        parts: [{ text: systemInstruction.trim() }],
+      };
+    }
+    const finalRes = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': resolvedKey,
+      },
+      body: JSON.stringify(finalBody),
+      signal,
+    });
+    if (finalRes.ok) {
+      const payload = (await finalRes.json()) as GeminiGenerateResponse;
+      const text = extractTextFromGeminiPayload(payload);
+      if (text) onDelta(text);
+    }
+  } finally {
+    onToolActivity?.(null);
+  }
+}
+
+const VALID_TASK_PRIORITIES = new Set<TaskPriority>(['low', 'medium', 'high']);
+const VALID_TASK_STATUSES = new Set<TaskStatus>([
+  'todo',
+  'in_progress',
+  'done',
+]);
+
+function sanitizePlannedTask(raw: unknown): PlannedTaskItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+  if (!title) return null;
+
+  const description =
+    typeof obj.description === 'string' && obj.description.trim()
+      ? obj.description.trim().slice(0, 400)
+      : undefined;
+  const dueDate =
+    typeof obj.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.dueDate.trim())
+      ? obj.dueDate.trim()
+      : undefined;
+  const dueTime =
+    typeof obj.dueTime === 'string' && /^\d{2}:\d{2}$/.test(obj.dueTime.trim())
+      ? obj.dueTime.trim()
+      : undefined;
+  const priority: TaskPriority =
+    typeof obj.priority === 'string' &&
+    VALID_TASK_PRIORITIES.has(obj.priority.toLowerCase() as TaskPriority)
+      ? (obj.priority.toLowerCase() as TaskPriority)
+      : 'medium';
+  const status: TaskStatus =
+    typeof obj.status === 'string' &&
+    VALID_TASK_STATUSES.has(obj.status.toLowerCase() as TaskStatus)
+      ? (obj.status.toLowerCase() as TaskStatus)
+      : 'todo';
+  const category =
+    typeof obj.category === 'string' && obj.category.trim()
+      ? obj.category.trim().slice(0, 60)
+      : undefined;
+  const group =
+    typeof obj.group === 'string' && obj.group.trim()
+      ? obj.group.trim().slice(0, 60)
+      : undefined;
+  const tags = Array.isArray(obj.tags)
+    ? normalizeTaskTags(
+        obj.tags.filter((t): t is string => typeof t === 'string'),
+      )
+    : undefined;
+
+  return {
+    title: title.slice(0, 180),
+    ...(description ? { description } : {}),
+    ...(dueDate ? { dueDate } : {}),
+    ...(dueTime ? { dueTime } : {}),
+    priority,
+    status,
+    ...(category ? { category } : {}),
+    ...(group ? { group } : {}),
+    ...(tags && tags.length > 0 ? { tags } : {}),
+  };
+}
+
+/**
+ * Extracts any ```nexus-tasks JSON array blocks from an assistant message,
+ * returning clean Markdown display text and sanitized task items.
+ */
+export function parseTaskPlanFromMessage(
+  rawText: string,
+): ParsedTaskPlanResult {
+  const completeBlockRegex = /```nexus-tasks\s*([\s\S]*?)```/gi;
+  const tasks: PlannedTaskItem[] = [];
+
+  let displayText = rawText.replace(completeBlockRegex, (fullMatch, jsonBody) => {
+    try {
+      const parsed = JSON.parse(String(jsonBody).trim()) as unknown;
+      const items = Array.isArray(parsed) ? parsed : [];
+      const valid = items
+        .map(sanitizePlannedTask)
+        .filter((item): item is PlannedTaskItem => item !== null);
+      if (valid.length > 0) {
+        tasks.push(...valid);
+        return '';
+      }
+      return fullMatch;
+    } catch {
+      return fullMatch;
+    }
+  });
+
+  // Hide incomplete trailing ```nexus-tasks block while SSE is streaming
+  let isStreamingPlanBlock = false;
+  const openIdx = displayText.toLowerCase().lastIndexOf('```nexus-tasks');
+  if (openIdx !== -1) {
+    const afterOpen = displayText.slice(openIdx + '```nexus-tasks'.length);
+    if (!afterOpen.includes('```')) {
+      isStreamingPlanBlock = true;
+      displayText = displayText.slice(0, openIdx);
+    }
+  }
+
+  return {
+    displayText: displayText.replace(/\n{3,}/g, '\n\n').trim(),
+    tasks,
+    isStreamingPlanBlock,
+  };
+}
+
+export interface BulkAddPlannedTasksOptions {
+  readonly userId?: string;
+  readonly linkedNoteId?: string | null;
+}
+
+/**
+ * Bulk-inserts AI-planned tasks directly into Dexie (`db.tasks.bulkAdd`)
+ * inside a transaction with sync outbox tracking.
+ */
+export async function bulkAddPlannedTasksToDexie(
+  items: readonly PlannedTaskItem[],
+  options: BulkAddPlannedTasksOptions = {},
+): Promise<TaskRecord[]> {
+  if (items.length === 0) return [];
+
+  const now = new Date().toISOString();
+  const userId = options.userId || 'local';
+  const linkedNoteIds = options.linkedNoteId ? [options.linkedNoteId] : [];
+
+  const records: TaskRecord[] = items.map((item) => ({
+    id: createUuid(),
+    userId,
+    title: item.title.trim(),
+    ...(item.description ? { description: item.description } : {}),
+    status: item.status ?? 'todo',
+    priority: item.priority ?? 'medium',
+    ...(item.dueDate ? { dueDate: item.dueDate } : {}),
+    ...(item.dueTime ? { dueTime: item.dueTime } : {}),
+    tags: normalizeTaskTags(item.tags ?? []),
+    ...(item.category ? { category: item.category } : {}),
+    ...(item.group ? { group: item.group } : {}),
+    isBacklog: !item.dueDate,
+    isStarred: false,
+    linkedNoteIds,
+    createdAt: now,
+    updatedAt: now,
+    ...(item.status === 'done' ? { completedAt: now } : {}),
+    revision: 1,
+  }));
+
+  await db.transaction('rw', [db.tasks, db.sync_changes], async () => {
+    await db.tasks.bulkAdd(records);
+    for (const record of records) {
+      await enqueueSyncChangeInTx('task', record.id, 'create', record.revision);
+    }
+  });
+
+  notifySyncQueueMutated();
+  return records;
 }

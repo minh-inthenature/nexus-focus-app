@@ -14,13 +14,13 @@ import {
   Eye,
   EyeOff,
   ImagePlus,
+  ListTodo,
   Loader2,
   MessageSquarePlus,
   NotebookText,
   Pencil,
   Send,
   Settings,
-  Sparkles,
   Square,
   X,
 } from 'lucide-react';
@@ -33,7 +33,10 @@ import {
   GEMINI_MODEL_OPTIONS,
   GeminiApiError,
   isPresetGeminiModel,
+  parseTaskPlanFromMessage,
 } from '@/services/geminiService';
+import { useAppStore } from '@/stores/useAppStore';
+import { useAuthStore } from '@/stores/useAuthStore';
 import { cn } from '@/utils/cn';
 import type { QuickChatConfig, QuickChatMessage } from '../types';
 import { streamQuickChatCompletion } from '../utils/chatClient';
@@ -42,7 +45,10 @@ import {
   saveQuickChatConfig,
 } from '../utils/chatConfig';
 import { resizeImageToDataUrl } from '../utils/imageResize';
+import { AgentActionCard } from './AgentActionCard';
+import { AndromedaIcon } from './AndromedaIcon';
 import { QuickChatMarkdown } from './QuickChatMarkdown';
+import { TaskPlanCard } from './TaskPlanCard';
 
 export interface QuickAiChatWidgetProps {
   readonly variant?: 'desktop' | 'mobile';
@@ -68,6 +74,13 @@ function getCurrentViewPrompt(pathname: string, hasOpenNote: boolean): string {
     return 'Tôi đang ở trang Skills. Hãy xem tiến độ kỹ năng hiện tại và gợi ý bước học tập tiếp theo.';
   }
   return 'Hãy phân tích ngữ cảnh trang hiện tại của tôi trong Nexus và gợi ý những việc quan trọng nhất tôi nên làm tiếp theo.';
+}
+
+function getTaskPlannerPrompt(pathname: string, hasOpenNote: boolean): string {
+  if (pathname.startsWith('/notes') && hasOpenNote) {
+    return 'Lên kế hoạch Task cụ thể từ note đang mở hiện tại (chia nhỏ thành các task rõ ràng kèm hạn hoàn thành và mức ưu tiên phù hợp).';
+  }
+  return 'Lên kế hoạch danh sách Task ưu tiên cho hôm nay dựa trên các đầu việc còn dở, lịch trình và ghi chú gần đây của tôi.';
 }
 
 export function QuickAiChatWidget({
@@ -112,7 +125,12 @@ export function QuickAiChatWidget({
   const [pendingImage, setPendingImage] = useState<string | null>(null);
   const [processingImage, setProcessingImage] = useState(false);
   const [streaming, setStreaming] = useState(false);
+  const [toolActivity, setToolActivity] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const pendingAiPrompt = useAppStore((s) => s.pendingAiPrompt);
+  const clearPendingAiPrompt = useAppStore((s) => s.clearPendingAiPrompt);
+  const userId = useAuthStore((s) => s.session?.user.id);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const apiKeyInputRef = useRef<HTMLInputElement | null>(null);
@@ -145,6 +163,14 @@ export function QuickAiChatWidget({
     if (!open) return;
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, open, streaming]);
+
+  // Auto-expand composer textarea smoothly up to 112px
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 112)}px`;
+  }, [input, open]);
 
   useEffect(() => {
     return () => {
@@ -222,6 +248,7 @@ export function QuickAiChatWidget({
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     setStreaming(false);
+    setToolActivity(null);
     setMessages([]);
     setPendingImage(null);
     setError(null);
@@ -231,6 +258,7 @@ export function QuickAiChatWidget({
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     setStreaming(false);
+    setToolActivity(null);
   };
 
   const sendMessage = async (
@@ -274,6 +302,7 @@ export function QuickAiChatWidget({
       setPendingImage(null);
     }
     setError(null);
+    setToolActivity(null);
     setStreaming(true);
 
     const controller = new AbortController();
@@ -288,7 +317,14 @@ export function QuickAiChatWidget({
           activeNoteId,
           activeSkillId,
         },
+        userId,
         signal: controller.signal,
+        onToolActivity: (label) => setToolActivity(label),
+        onActions: (actions) => {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === assistantId ? { ...m, actions } : m)),
+          );
+        },
         onDelta: (delta) => {
           setMessages((prev) =>
             prev.map((m) =>
@@ -311,15 +347,32 @@ export function QuickAiChatWidget({
         err instanceof Error ? err.message : 'Unexpected error calling Gemini API.';
       setError(message);
       setMessages((prev) =>
-        prev.filter((m) => !(m.id === assistantId && m.text.length === 0)),
+        prev.filter(
+          (m) =>
+            !(
+              m.id === assistantId &&
+              m.text.length === 0 &&
+              (!m.actions || m.actions.length === 0)
+            ),
+        ),
       );
     } finally {
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null;
       }
+      setToolActivity(null);
       setStreaming(false);
     }
   };
+
+  useEffect(() => {
+    if (!pendingAiPrompt) return;
+    const promptToRun = pendingAiPrompt.prompt;
+    clearPendingAiPrompt();
+    setOpen(true);
+    void sendMessage(promptToRun, null, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingAiPrompt]);
 
   const handleSend = async () => {
     await sendMessage(input, pendingImage, true);
@@ -338,8 +391,10 @@ export function QuickAiChatWidget({
 
   const hasApiKey = Boolean(config.apiKey.trim());
   const trimmedModel = config.model.trim();
+  const activeModelDisplay = trimmedModel || DEFAULT_GEMINI_MODEL;
   const isCustomModelActive =
     customModelMode || (Boolean(trimmedModel) && !isPresetGeminiModel(trimmedModel));
+
   const fabBottomClass =
     variant === 'mobile'
       ? 'bottom-[calc(8.5rem+env(safe-area-inset-bottom))] right-4 z-40'
@@ -358,39 +413,43 @@ export function QuickAiChatWidget({
     <>
       {open ? (
         <section
-          aria-label="Quick AI Chat"
+          aria-label="Nexus AI Chat"
           data-testid="quick-ai-chat-panel"
           className={cn(
-            'fixed flex h-[min(calc(100dvh-10rem),560px)] w-[min(calc(100vw-2rem),420px)] flex-col overflow-hidden rounded-2xl border border-border bg-card text-foreground shadow-2xl',
+            'fixed flex h-[min(72vh,600px)] w-[min(calc(100vw-2rem),430px)] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#121514]/92 text-foreground shadow-[0_24px_64px_rgba(0,0,0,0.65)] backdrop-blur-xl',
             panelBottomClass,
           )}
         >
-          {/* Header */}
-          <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card/95 px-3.5 py-2.5">
-            <div className="flex min-w-0 items-center gap-2">
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
-                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+          {/* Streamlined Header */}
+          <header className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#121514]/70 px-4 py-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#e07a5f]/25 bg-[#e07a5f]/15 text-[#e07a5f]">
+                <AndromedaIcon className="h-4 w-4" />
               </div>
-              <div className="min-w-0">
+              <div className="flex min-w-0 items-center gap-2">
                 <h2 className="truncate text-xs font-semibold tracking-tight text-foreground">
                   Nexus AI
                 </h2>
-                <p className="truncate text-[10px] text-muted-foreground">
-                  {trimmedModel || DEFAULT_GEMINI_MODEL}
-                </p>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen((prev) => !prev)}
+                  title="Change Gemini model or API key"
+                  className="max-w-[148px] truncate rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:border-[#e07a5f]/40 hover:text-foreground cursor-pointer"
+                >
+                  {activeModelDisplay}
+                </button>
               </div>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
                 onClick={handleNewChat}
                 title="New Chat"
                 aria-label="New Chat"
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background/60 px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/[0.07] hover:text-foreground cursor-pointer"
               >
                 <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>New</span>
               </button>
 
               <button
@@ -400,10 +459,10 @@ export function QuickAiChatWidget({
                 aria-label="API Settings"
                 title="API Settings"
                 className={cn(
-                  'flex h-7 w-7 items-center justify-center rounded-md border transition-colors cursor-pointer',
+                  'flex h-7 w-7 items-center justify-center rounded-lg border transition-colors cursor-pointer',
                   settingsOpen
-                    ? 'border-primary/50 bg-primary/10 text-primary'
-                    : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
+                    ? 'border-[#e07a5f]/45 bg-[#e07a5f]/15 text-[#e07a5f]'
+                    : 'border-transparent text-muted-foreground hover:bg-white/[0.07] hover:text-foreground',
                 )}
               >
                 <Settings className="h-3.5 w-3.5" aria-hidden="true" />
@@ -412,17 +471,18 @@ export function QuickAiChatWidget({
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                aria-label="Close Quick AI Chat"
-                className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+                aria-label="Close Nexus AI Chat"
+                title="Close"
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/[0.07] hover:text-foreground cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>
           </header>
 
-          {/* Inline API Settings */}
+          {/* Collapsible API Key & Model Settings */}
           {settingsOpen ? (
-            <div className="shrink-0 space-y-2.5 border-b border-border bg-muted/35 px-3.5 py-3 text-xs">
+            <div className="shrink-0 space-y-2.5 border-b border-white/10 bg-white/[0.025] px-4 py-3 text-xs">
               <div className="space-y-1">
                 <label
                   htmlFor="quick-chat-api-key"
@@ -444,7 +504,7 @@ export function QuickAiChatWidget({
                       placeholder="AIza..."
                       autoComplete="off"
                       spellCheck={false}
-                      className="h-8 w-full rounded-lg border border-border bg-background pr-8 pl-2.5 font-mono text-[11px] text-foreground outline-none focus:border-primary"
+                      className="h-8 w-full rounded-lg border border-white/10 bg-[#0c0e0d] pr-8 pl-2.5 font-mono text-[11px] text-foreground outline-none transition-colors focus:border-[#e07a5f]/70"
                     />
                     <button
                       type="button"
@@ -464,7 +524,7 @@ export function QuickAiChatWidget({
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="h-8 shrink-0 px-2 text-[11px]"
+                    className="h-8 shrink-0 border-white/10 bg-[#0c0e0d] px-2.5 text-[11px] hover:bg-white/[0.06]"
                     onClick={() => void handlePasteApiKey()}
                     title="Paste API key from clipboard"
                   >
@@ -473,12 +533,12 @@ export function QuickAiChatWidget({
                   </Button>
                 </div>
                 <p className="text-[10px] text-muted-foreground">
-                  Stored locally in your browser (<code className="font-mono">nexus_gemini_api_key</code>). Get a key at{' '}
+                  Stored locally (<code className="font-mono">nexus_gemini_api_key</code>). Get a key at{' '}
                   <a
                     href="https://aistudio.google.com/apikey"
                     target="_blank"
                     rel="noreferrer"
-                    className="underline hover:text-foreground"
+                    className="text-[#e07a5f] underline-offset-2 hover:underline"
                   >
                     aistudio.google.com
                   </a>
@@ -496,7 +556,11 @@ export function QuickAiChatWidget({
                 <div className="flex items-center gap-1.5">
                   <select
                     id="quick-chat-model"
-                    value={isCustomModelActive ? 'custom' : trimmedModel || DEFAULT_GEMINI_MODEL}
+                    value={
+                      isCustomModelActive
+                        ? 'custom'
+                        : trimmedModel || DEFAULT_GEMINI_MODEL
+                    }
                     onChange={(e) => {
                       const nextVal = e.target.value;
                       if (nextVal === 'custom') {
@@ -511,7 +575,7 @@ export function QuickAiChatWidget({
                       setCustomModelMode(false);
                       updateConfig({ model: nextVal });
                     }}
-                    className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-background px-2.5 text-[11px] text-foreground outline-none focus:border-primary"
+                    className="h-8 min-w-0 flex-1 rounded-lg border border-white/10 bg-[#0c0e0d] px-2.5 text-[11px] text-foreground outline-none transition-colors focus:border-[#e07a5f]/70"
                   >
                     {GEMINI_MODEL_OPTIONS.map((opt) => (
                       <option key={opt.id} value={opt.id}>
@@ -543,8 +607,8 @@ export function QuickAiChatWidget({
                     className={cn(
                       'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors cursor-pointer',
                       isCustomModelActive
-                        ? 'border-primary/60 bg-primary/10 text-primary'
-                        : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground',
+                        ? 'border-[#e07a5f]/55 bg-[#e07a5f]/15 text-[#e07a5f]'
+                        : 'border-white/10 bg-[#0c0e0d] text-muted-foreground hover:bg-white/[0.06] hover:text-foreground',
                     )}
                   >
                     <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
@@ -561,7 +625,7 @@ export function QuickAiChatWidget({
                     aria-label="Custom Gemini model ID"
                     autoComplete="off"
                     spellCheck={false}
-                    className="h-8 w-full rounded-lg border border-border bg-background px-2.5 font-mono text-[11px] text-foreground outline-none focus:border-primary"
+                    className="h-8 w-full rounded-lg border border-white/10 bg-[#0c0e0d] px-2.5 font-mono text-[11px] text-foreground outline-none transition-colors focus:border-[#e07a5f]/70"
                   />
                 ) : null}
               </div>
@@ -570,15 +634,15 @@ export function QuickAiChatWidget({
 
           {/* Missing API Key Prompt Banner */}
           {!hasApiKey ? (
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/10 px-3.5 py-2 text-[11px] text-amber-200">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-500/20 bg-amber-500/10 px-4 py-2 text-[11px] text-amber-200">
               <span className="min-w-0 flex-1">
-                No Gemini API key saved yet. Paste your <code className="font-mono">AIza...</code> key above to chat with your Nexus workspace.
+                No Gemini API key saved yet. Paste your <code className="font-mono">AIza...</code> key above to start.
               </span>
               {!settingsOpen ? (
                 <button
                   type="button"
                   onClick={focusApiKeyInput}
-                  className="shrink-0 rounded-md border border-amber-400/40 bg-amber-500/15 px-2 py-1 font-medium text-amber-100 hover:bg-amber-500/25 cursor-pointer"
+                  className="shrink-0 rounded-md border border-amber-400/35 bg-amber-500/15 px-2 py-1 font-medium text-amber-100 hover:bg-amber-500/25 cursor-pointer"
                 >
                   Set Key
                 </button>
@@ -587,22 +651,30 @@ export function QuickAiChatWidget({
           ) : null}
 
           {/* Messages List */}
-          <div className="flex-1 space-y-3 overflow-y-auto px-3.5 py-3">
+          <div className="flex-1 space-y-3.5 overflow-y-auto px-4 py-3.5 [scrollbar-width:thin]">
             {messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center px-4 text-center">
-                <div className="mb-2.5 flex h-10 w-10 items-center justify-center rounded-full border border-border bg-muted/40 text-primary">
-                  <Sparkles className="h-4 w-4" aria-hidden="true" />
+                <div className="relative mb-3.5 flex h-12 w-12 items-center justify-center rounded-2xl border border-[#e07a5f]/25 bg-[#e07a5f]/12 text-[#e07a5f] shadow-[0_0_32px_rgba(224,122,95,0.22)]">
+                  <AndromedaIcon className="h-6 w-6" />
                 </div>
-                <p className="text-xs font-medium text-foreground">
-                  Ask anything or paste an image
+                <p className="text-[13px] font-medium tracking-tight text-foreground">
+                  Nexus AI Workspace Assistant
                 </p>
-                <p className="mt-1 text-[11px] text-muted-foreground">
-                  Press <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[10px]">Ctrl+V</kbd> in the box below to attach screenshots directly from your clipboard.
+                <p className="mt-1.5 max-w-[260px] text-[11px] leading-relaxed text-muted-foreground">
+                  Ask across your notes, tasks &amp; habits, plan tasks into Dexie, or press{' '}
+                  <kbd className="rounded border border-white/15 bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-foreground/85">
+                    Ctrl+V
+                  </kbd>{' '}
+                  to attach a screenshot.
                 </p>
               </div>
             ) : (
               messages.map((msg) => {
                 const isUser = msg.role === 'user';
+                const parsedPlan = !isUser
+                  ? parseTaskPlanFromMessage(msg.text)
+                  : null;
+
                 return (
                   <div
                     key={msg.id}
@@ -613,31 +685,70 @@ export function QuickAiChatWidget({
                   >
                     <div
                       className={cn(
-                        'max-w-[88%] rounded-2xl px-3 py-2 text-[13px]',
+                        'max-w-[90%] rounded-2xl px-3.5 py-2.5 text-[13px]',
                         isUser
-                          ? 'bg-primary text-primary-foreground'
-                          : 'border border-border bg-muted/45 text-foreground',
+                          ? 'bg-[#e07a5f] text-white shadow-sm'
+                          : 'w-full border border-white/10 bg-white/[0.04] text-foreground',
                       )}
                     >
                       {msg.imageDataUrl ? (
                         <img
                           src={msg.imageDataUrl}
                           alt="Attached prompt image"
-                          className="mb-2 max-h-44 w-auto rounded-lg border border-black/15 object-contain"
+                          className="mb-2 max-h-44 w-auto rounded-lg border border-black/20 object-contain"
                         />
                       ) : null}
+
                       {isUser ? (
                         msg.text ? (
                           <p className="whitespace-pre-wrap break-words leading-relaxed">
                             {msg.text}
                           </p>
                         ) : null
-                      ) : msg.text ? (
-                        <QuickChatMarkdown content={msg.text} />
+                      ) : msg.text && parsedPlan ? (
+                        <>
+                          {parsedPlan.displayText ? (
+                            <QuickChatMarkdown content={parsedPlan.displayText} />
+                          ) : null}
+                          {parsedPlan.isStreamingPlanBlock ? (
+                            <span className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                              <Loader2
+                                className="h-3 w-3 animate-spin text-[#e07a5f]"
+                                aria-hidden="true"
+                              />
+                              <span>Đang tạo kế hoạch Task…</span>
+                            </span>
+                          ) : null}
+                          {parsedPlan.tasks.length > 0 ? (
+                            <TaskPlanCard
+                              tasks={parsedPlan.tasks}
+                              linkedNoteId={activeNoteId}
+                            />
+                          ) : null}
+                          {msg.actions && msg.actions.length > 0 ? (
+                            <AgentActionCard actions={msg.actions} />
+                          ) : null}
+                        </>
+                      ) : msg.actions && msg.actions.length > 0 ? (
+                        <>
+                          <AgentActionCard actions={msg.actions} />
+                          {streaming ? (
+                            <span className="mt-2 inline-flex items-center gap-2 text-xs text-muted-foreground">
+                              <Loader2
+                                className="h-3.5 w-3.5 animate-spin text-[#e07a5f]"
+                                aria-hidden="true"
+                              />
+                              <span>{toolActivity || 'Thinking…'}</span>
+                            </span>
+                          ) : null}
+                        </>
                       ) : (
-                        <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                          <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                          <span>Thinking…</span>
+                        <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                          <Loader2
+                            className="h-3.5 w-3.5 animate-spin text-[#e07a5f]"
+                            aria-hidden="true"
+                          />
+                          <span>{toolActivity || 'Thinking…'}</span>
                         </span>
                       )}
                     </div>
@@ -652,7 +763,7 @@ export function QuickAiChatWidget({
           {error ? (
             <div
               role="alert"
-              className="mx-3 mb-2 flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-[11px] text-foreground"
+              className="mx-3.5 mb-2 flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-[11px] text-foreground"
             >
               <AlertCircle
                 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive"
@@ -670,13 +781,13 @@ export function QuickAiChatWidget({
             </div>
           ) : null}
 
-          {/* Composer */}
-          <div className="shrink-0 border-t border-border bg-card p-2.5">
-            {/* One-Tap Quick Action Chips */}
+          {/* Composer & Quick Action Chips */}
+          <div className="shrink-0 border-t border-white/10 bg-[#121514]/80 px-3.5 pt-2.5 pb-3">
+            {/* Quick Action Chips (Hidden Scrollbar) */}
             <div
               role="group"
               aria-label="Quick AI Actions"
-              className="mb-2 flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              className="mb-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
               <button
                 type="button"
@@ -688,9 +799,12 @@ export function QuickAiChatWidget({
                 }
                 title="Summarize Today"
                 data-testid="quick-chip-summarize-today"
-                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-muted/45 px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary disabled:opacity-40 cursor-pointer"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-foreground/90 transition-all hover:border-[#e07a5f]/45 hover:bg-[#e07a5f]/12 hover:text-[#f29b82] disabled:opacity-40 cursor-pointer"
               >
-                <CalendarCheck2 className="h-3 w-3 text-primary" aria-hidden="true" />
+                <CalendarCheck2
+                  className="h-3 w-3 text-[#e07a5f]"
+                  aria-hidden="true"
+                />
                 <span>Tóm tắt hôm nay</span>
               </button>
 
@@ -704,9 +818,12 @@ export function QuickAiChatWidget({
                 }
                 title="Scan Recent Notes"
                 data-testid="quick-chip-scan-notes"
-                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-muted/45 px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary disabled:opacity-40 cursor-pointer"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-foreground/90 transition-all hover:border-[#e07a5f]/45 hover:bg-[#e07a5f]/12 hover:text-[#f29b82] disabled:opacity-40 cursor-pointer"
               >
-                <NotebookText className="h-3 w-3 text-primary" aria-hidden="true" />
+                <NotebookText
+                  className="h-3 w-3 text-[#e07a5f]"
+                  aria-hidden="true"
+                />
                 <span>Đọc qua Note gần đây</span>
               </button>
 
@@ -720,10 +837,32 @@ export function QuickAiChatWidget({
                 }
                 title="Ask About Current View"
                 data-testid="quick-chip-current-view"
-                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-muted/45 px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary disabled:opacity-40 cursor-pointer"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-foreground/90 transition-all hover:border-[#e07a5f]/45 hover:bg-[#e07a5f]/12 hover:text-[#f29b82] disabled:opacity-40 cursor-pointer"
               >
-                <Compass className="h-3 w-3 text-primary" aria-hidden="true" />
+                <Compass
+                  className="h-3 w-3 text-[#e07a5f]"
+                  aria-hidden="true"
+                />
                 <span>Hỏi về trang hiện tại</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={streaming || processingImage}
+                onClick={() =>
+                  handleQuickAction(
+                    getTaskPlannerPrompt(pathname, Boolean(activeNoteId)),
+                  )
+                }
+                title="Plan Tasks with AI"
+                data-testid="quick-chip-plan-tasks"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-foreground/90 transition-all hover:border-[#e07a5f]/45 hover:bg-[#e07a5f]/12 hover:text-[#f29b82] disabled:opacity-40 cursor-pointer"
+              >
+                <ListTodo
+                  className="h-3 w-3 text-[#e07a5f]"
+                  aria-hidden="true"
+                />
+                <span>Lên kế hoạch Task</span>
               </button>
             </div>
 
@@ -733,13 +872,13 @@ export function QuickAiChatWidget({
                   <img
                     src={pendingImage}
                     alt="Image preview"
-                    className="h-14 w-14 rounded-lg border border-border object-cover"
+                    className="h-14 w-14 rounded-xl border border-white/15 object-cover"
                   />
                   <button
                     type="button"
                     onClick={() => setPendingImage(null)}
                     aria-label="Remove attached image"
-                    className="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-sm hover:bg-destructive hover:text-destructive-foreground cursor-pointer"
+                    className="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-white/15 bg-[#121514] text-foreground shadow-sm hover:bg-destructive hover:text-destructive-foreground cursor-pointer"
                   >
                     <X className="h-3 w-3" aria-hidden="true" />
                   </button>
@@ -750,7 +889,8 @@ export function QuickAiChatWidget({
               </div>
             ) : null}
 
-            <div className="flex items-end gap-1.5 rounded-xl border border-border bg-background p-1.5 focus-within:border-primary/60">
+            {/* Unified Pill Composer */}
+            <div className="flex items-end gap-1.5 rounded-2xl border border-white/10 bg-white/[0.03] px-2 py-1.5 transition-colors focus-within:border-[#e07a5f]/55 focus-within:bg-white/[0.045]">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -766,7 +906,7 @@ export function QuickAiChatWidget({
                 disabled={processingImage || streaming}
                 title="Attach image"
                 aria-label="Attach image"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40 cursor-pointer"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-white/[0.07] hover:text-foreground disabled:opacity-40 cursor-pointer"
               >
                 {processingImage ? (
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -782,10 +922,14 @@ export function QuickAiChatWidget({
                 onChange={(e) => setInput(e.target.value)}
                 onPaste={handlePaste}
                 onKeyDown={handleKeyDown}
-                placeholder="Ask Nexus AI… (Ctrl+V for image)"
+                placeholder="Ask Nexus AI or plan tasks… (Ctrl+V image)"
                 aria-label="Chat message"
-                className="max-h-28 min-h-[32px] flex-1 resize-none bg-transparent py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+                className="max-h-28 min-h-[32px] flex-1 resize-none bg-transparent py-1.5 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
               />
+
+              <span className="hidden pb-2 font-mono text-[10px] text-muted-foreground/50 sm:inline">
+                Enter ↵
+              </span>
 
               {streaming ? (
                 <button
@@ -793,7 +937,7 @@ export function QuickAiChatWidget({
                   onClick={handleStopStreaming}
                   aria-label="Stop response"
                   title="Stop response"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-destructive text-destructive-foreground transition-opacity hover:opacity-90 cursor-pointer"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-destructive text-destructive-foreground transition-opacity hover:opacity-90 cursor-pointer"
                 >
                   <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
                 </button>
@@ -804,7 +948,7 @@ export function QuickAiChatWidget({
                   disabled={processingImage || (!input.trim() && !pendingImage)}
                   aria-label="Send message"
                   title="Send message"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40 cursor-pointer"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#e07a5f] text-white shadow-sm transition-all hover:bg-[#e07a5f]/90 active:scale-95 disabled:opacity-35 cursor-pointer"
                 >
                   <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -814,23 +958,36 @@ export function QuickAiChatWidget({
         </section>
       ) : null}
 
-      {/* Floating Action Button */}
+      {/* Sleek Dark-Glass Floating Action Button */}
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
-        aria-label={open ? 'Close Quick AI Chat' : 'Open Quick AI Chat'}
+        aria-label={open ? 'Close Nexus AI Chat' : 'Open Nexus AI Chat'}
         data-testid="quick-ai-chat-fab"
         className={cn(
-          'fixed flex h-11 w-11 items-center justify-center rounded-full border border-border bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-105 active:scale-95 cursor-pointer',
+          'group fixed flex h-12 w-12 items-center justify-center rounded-full border bg-[#121514]/90 backdrop-blur-xl transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer',
+          open
+            ? 'border-[#e07a5f]/50 text-foreground shadow-[0_0_24px_rgba(224,122,95,0.28)]'
+            : 'border-white/15 text-[#e07a5f] shadow-[0_12px_32px_rgba(0,0,0,0.55)] hover:border-[#e07a5f]/45 hover:shadow-[0_0_26px_rgba(224,122,95,0.3)]',
           fabBottomClass,
         )}
       >
-        {open ? (
-          <X className="h-5 w-5" aria-hidden="true" />
-        ) : (
-          <Sparkles className="h-5 w-5" aria-hidden="true" />
-        )}
+        <X
+          className={cn(
+            'absolute h-5 w-5 transition-all duration-200',
+            open ? 'scale-100 rotate-0 opacity-100' : 'scale-50 -rotate-45 opacity-0',
+          )}
+          aria-hidden="true"
+        />
+        <AndromedaIcon
+          className={cn(
+            'h-6 w-6 transition-all duration-300',
+            open
+              ? 'scale-50 rotate-45 opacity-0'
+              : 'scale-100 rotate-0 opacity-100 group-hover:rotate-12',
+          )}
+        />
       </button>
     </>
   );

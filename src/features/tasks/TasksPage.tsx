@@ -13,10 +13,12 @@ import { EmptyState } from '@/components/common/EmptyState';
 import { LoadingState } from '@/components/common/LoadingState';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Button } from '@/components/ui/button';
+import { AndromedaIcon } from '@/features/ai-chat/components/AndromedaIcon';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
 import { useSkillStore } from '@/features/skills/useSkillStore';
 import { useKeyboardShortcut } from '@/hooks/useKeyboardShortcut';
 import type { TaskStatus } from '@/services';
+import { useAppStore } from '@/stores/useAppStore';
 import {
   TaskBoardView,
   type BoardColumnId,
@@ -478,6 +480,25 @@ export function TasksPage() {
                 </>
               )}
             </span>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                useAppStore
+                  .getState()
+                  .triggerAiPrompt(
+                    'Hãy kiểm tra lịch trống hôm nay và ngày mai qua get_calendar_events, đối chiếu với các task ưu tiên cao/đến hạn qua get_tasks, rồi tự động sắp xếp các khung giờ học/làm việc phù hợp vào Calendar giúp tôi.',
+                  )
+              }
+              title="Nexus AI: Auto-schedule priority tasks into free calendar slots"
+              data-testid="tasks-ai-autoschedule"
+              className="border-[#e07a5f]/30 text-foreground hover:border-[#e07a5f]/60 hover:bg-[#e07a5f]/10"
+            >
+              <AndromedaIcon className="h-3.5 w-3.5 text-[#e07a5f]" />
+              <span>Auto-Schedule Free Slots</span>
+            </Button>
 
             <Button
               type="button"

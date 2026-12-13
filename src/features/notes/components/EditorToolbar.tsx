@@ -19,6 +19,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { Separator } from '@/components/ui/separator';
+import { AndromedaIcon } from '@/features/ai-chat/components/AndromedaIcon';
+import { useAppStore } from '@/stores/useAppStore';
 import { cn } from '@/utils/cn';
 import type { FormatAction } from './MarkdownEditor';
 
@@ -191,6 +193,44 @@ export function EditorToolbar({
         icon={Paperclip}
         onClick={() => fileInputRef.current?.click()}
       />
+
+      <Separator orientation="vertical" className="mx-1.5 h-4 shrink-0" />
+
+      <button
+        type="button"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() =>
+          useAppStore
+            .getState()
+            .triggerAiPrompt(
+              'Hãy đọc note đang mở hiện tại, rút ra các đầu việc cần làm và tạo trực tiếp các task vào Nexus Tasks giúp tôi.',
+            )
+        }
+        title="Nexus AI: Extract tasks from this note into Dexie Tasks"
+        data-testid="toolbar-ai-extract-tasks"
+        className="inline-flex h-7 shrink-0 items-center gap-1 rounded px-2 text-[11px] font-medium text-[#e07a5f] transition-colors hover:bg-[#e07a5f]/12 cursor-pointer"
+      >
+        <AndromedaIcon className="h-3.5 w-3.5" />
+        <span>Extract Tasks</span>
+      </button>
+
+      <button
+        type="button"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() =>
+          useAppStore
+            .getState()
+            .triggerAiPrompt(
+              'Hãy đọc note đang mở hiện tại, tóm tắt gọn các ý chính và đề xuất cấu trúc Markdown/KaTeX rõ ràng hơn (nếu cần hãy cập nhật/bổ sung mục tóm tắt vào cuối note).',
+            )
+        }
+        title="Nexus AI: Summarize or format this note"
+        data-testid="toolbar-ai-summarize-note"
+        className="inline-flex h-7 shrink-0 items-center gap-1 rounded px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground cursor-pointer"
+      >
+        <AndromedaIcon className="h-3.5 w-3.5 text-[#e07a5f]" />
+        <span>Summarize / Format</span>
+      </button>
     </div>
   );
 }

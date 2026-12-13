@@ -16,10 +16,12 @@ import {
 } from 'lucide-react';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Button } from '@/components/ui/button';
+import { AndromedaIcon } from '@/features/ai-chat/components/AndromedaIcon';
 import type {
   CalendarSaveStatus,
   CalendarViewMode,
 } from '@/features/calendar/stores/useCalendarStore';
+import { useAppStore } from '@/stores/useAppStore';
 import {
   formatDayHeaderLabel,
   formatMonthYearLabel,
@@ -220,6 +222,25 @@ export function CalendarHeader({
                 </span>
               </Button>
             ) : null}
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                useAppStore
+                  .getState()
+                  .triggerAiPrompt(
+                    `Hãy kiểm tra lịch trống từ ${selectedDate} trong 2 ngày tới bằng get_calendar_events và xem các task chưa xong bằng get_tasks, sau đó tự động lên lịch các block làm việc/học tập vào khung giờ trống giúp tôi.`,
+                  )
+              }
+              title="Nexus AI: Auto-schedule tasks into free calendar slots"
+              data-testid="calendar-ai-autoschedule"
+              className="border-[#e07a5f]/30 text-foreground hover:border-[#e07a5f]/60 hover:bg-[#e07a5f]/10"
+            >
+              <AndromedaIcon className="h-3.5 w-3.5 text-[#e07a5f]" />
+              <span>Auto-Schedule Free Slots</span>
+            </Button>
 
             <Button type="button" size="sm" onClick={onNewEvent}>
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />

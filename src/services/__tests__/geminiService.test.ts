@@ -13,6 +13,19 @@ const mockState = vi.hoisted(() => ({
   habits: [] as HabitRecord[],
   habitLogs: [] as HabitLogRecord[],
   calendarEvents: [] as CalendarEventRecord[],
+  enqueuedChanges: [] as Array<{ entityType: string; entityId: string; op: string }>,
+  uuidCounter: 0,
+}));
+
+vi.mock('@/services/sync/syncQueue', () => ({
+  enqueueSyncChangeInTx: async (
+    entityType: string,
+    entityId: string,
+    op: string,
+  ) => {
+    mockState.enqueuedChanges.push({ entityType, entityId, op });
+  },
+  notifySyncQueueMutated: vi.fn(),
 }));
 
 vi.mock('@/services/storage/db', () => {
@@ -24,8 +37,17 @@ vi.mock('@/services/storage/db', () => {
   });
 
   return {
+    createUuid: () => {
+      mockState.uuidCounter += 1;
+      return `uuid-${mockState.uuidCounter}`;
+    },
     db: {
-      tasks: makeTable(() => mockState.tasks),
+      tasks: {
+        ...makeTable(() => mockState.tasks),
+        bulkAdd: async (records: TaskRecord[]) => {
+          mockState.tasks.push(...records);
+        },
+      },
       notes: makeTable(() => mockState.notes),
       habits: makeTable(() => mockState.habits),
       habit_logs: {
@@ -40,6 +62,12 @@ vi.mock('@/services/storage/db', () => {
         }),
       },
       calendar_events: makeTable(() => mockState.calendarEvents),
+      sync_changes: {},
+      transaction: async (
+        _mode: string,
+        _tables: unknown,
+        fn: () => Promise<void>,
+      ) => fn(),
       skills: { get: async () => undefined },
       skill_topics: {
         where: () => ({
@@ -56,6 +84,7 @@ vi.mock('@/services/storage/db', () => {
 
 import {
   buildNexusContext,
+  bulkAddPlannedTasksToDexie,
   DEFAULT_GEMINI_MODEL,
   GEMINI_API_KEY_STORAGE_KEY,
   GEMINI_MODEL_OPTIONS,
@@ -65,6 +94,7 @@ import {
   getStoredGeminiApiKey,
   getStoredGeminiModel,
   isPresetGeminiModel,
+  parseTaskPlanFromMessage,
   saveGeminiApiKey,
   saveGeminiModel,
   streamGeminiChat,
@@ -425,5 +455,102 @@ describe('Gemini REST client', () => {
     expect(fetchMock.mock.calls[1]?.[0]).toBe(
       'https://generativelanguage.googleapis.com/v1beta/models/gemma-4-31b-it:generateContent',
     );
+  });
+});
+
+describe('AI Task Planner parsing & Dexie bulkAdd', () => {
+  beforeEach(() => {
+    mockState.tasks = [];
+    mockState.enqueuedChanges = [];
+    mockState.uuidCounter = 0;
+  });
+
+  it('extracts nexus-tasks blocks, hides partial streaming blocks, and strips them from displayText', () => {
+    const completeRaw = [
+      'Dưới đây là kế hoạch học:',
+      '',
+      '```nexus-tasks',
+      JSON.stringify([
+        {
+          title: 'Ôn lại định luật Gauss',
+          description: 'Đọc lại phần mặt cầu đối xứng',
+          dueDate: '2026-12-14',
+          dueTime: '19:30',
+          priority: 'HIGH',
+          category: 'Physics',
+          tags: ['Physics', 'physics', 'Exam'],
+        },
+        {
+          title: '   ',
+          priority: 'low',
+        },
+      ]),
+      '```',
+    ].join('\n');
+
+    const parsed = parseTaskPlanFromMessage(completeRaw);
+    expect(parsed.displayText).toBe('Dưới đây là kế hoạch học:');
+    expect(parsed.isStreamingPlanBlock).toBe(false);
+    expect(parsed.tasks).toEqual([
+      {
+        title: 'Ôn lại định luật Gauss',
+        description: 'Đọc lại phần mặt cầu đối xứng',
+        dueDate: '2026-12-14',
+        dueTime: '19:30',
+        priority: 'high',
+        status: 'todo',
+        category: 'Physics',
+        tags: ['physics', 'exam'],
+      },
+    ]);
+
+    const streamingRaw =
+      'Đang lập kế hoạch:\n```nexus-tasks\n[{"title":"Task 1"';
+    const streamingParsed = parseTaskPlanFromMessage(streamingRaw);
+    expect(streamingParsed.displayText).toBe('Đang lập kế hoạch:');
+    expect(streamingParsed.isStreamingPlanBlock).toBe(true);
+    expect(streamingParsed.tasks).toEqual([]);
+  });
+
+  it('bulk-adds selected tasks directly into Dexie and enqueues sync changes', async () => {
+    const created = await bulkAddPlannedTasksToDexie(
+      [
+        {
+          title: 'Giải 5 bài tập Gauss',
+          dueDate: '2026-12-14',
+          priority: 'high',
+          status: 'todo',
+          tags: ['Physics'],
+        },
+        {
+          title: 'Tổng hợp công thức',
+          priority: 'low',
+          status: 'todo',
+        },
+      ],
+      { userId: 'user-1', linkedNoteId: 'note-1' },
+    );
+
+    expect(created).toHaveLength(2);
+    expect(mockState.tasks).toHaveLength(2);
+    expect(mockState.tasks[0]).toMatchObject({
+      id: 'uuid-1',
+      userId: 'user-1',
+      title: 'Giải 5 bài tập Gauss',
+      dueDate: '2026-12-14',
+      priority: 'high',
+      status: 'todo',
+      isBacklog: false,
+      linkedNoteIds: ['note-1'],
+    });
+    expect(mockState.tasks[1]).toMatchObject({
+      id: 'uuid-2',
+      isBacklog: true,
+      priority: 'low',
+    });
+    expect(mockState.enqueuedChanges).toEqual([
+      { entityType: 'task', entityId: 'uuid-1', op: 'create' },
+      { entityType: 'task', entityId: 'uuid-2', op: 'create' },
+    ]);
   });
 });
