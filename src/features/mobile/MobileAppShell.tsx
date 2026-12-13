@@ -17,6 +17,7 @@ import {
   SYNC_BADGE_DOT_CLASS,
 } from '@/components/navigation/syncBadge';
 import { FloatingFocusMiniBar } from '@/features/focus/components/FloatingFocusMiniBar';
+import { QuickAiChatWidget } from '@/features/ai-chat/components/QuickAiChatWidget';
 import { FocusPage } from '@/features/focus/FocusPage';
 import { useFocusStore } from '@/features/focus/stores/useFocusStore';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
@@ -214,6 +215,7 @@ export function MobileAppShell() {
       </main>
 
       <FloatingFocusMiniBar variant="mobile" />
+      <QuickAiChatWidget variant="mobile" />
 
       {/* Floating Quick-Capture Button (+) */}
       {!isSettingsRoute && !isFocusRoute && !activeSkillId && (

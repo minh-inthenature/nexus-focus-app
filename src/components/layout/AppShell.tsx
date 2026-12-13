@@ -6,6 +6,7 @@ import { CommandPalette } from '@/components/navigation/CommandPalette';
 import { Sidebar } from '@/components/navigation/Sidebar';
 import { SyncConflictsDialog } from '@/components/navigation/SyncConflictsDialog';
 import { FloatingFocusMiniBar } from '@/features/focus/components/FloatingFocusMiniBar';
+import { QuickAiChatWidget } from '@/features/ai-chat/components/QuickAiChatWidget';
 import { useFocusAudio } from '@/hooks/useFocusAudio';
 import { useIsMobileShell } from '@/hooks/useIsMobileShell';
 import { useKeyboardShortcut } from '@/hooks/useKeyboardShortcut';
@@ -65,6 +66,7 @@ export function AppShell() {
       <CommandPalette />
       <SyncConflictsDialog />
       <FloatingFocusMiniBar />
+      <QuickAiChatWidget variant="desktop" />
       <NotificationPromptBanner />
     </div>
   );
