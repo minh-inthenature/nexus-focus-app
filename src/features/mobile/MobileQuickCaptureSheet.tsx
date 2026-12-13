@@ -64,8 +64,9 @@ export function MobileQuickCaptureSheet({
 
   useEffect(() => {
     if (!open) return;
-    if (selectedFolderFilterId) {
-      setNoteFolderId(selectedFolderFilterId);
+    const targetFolderId = useNotesStore.getState().getCurrentTargetFolderId();
+    if (targetFolderId) {
+      setNoteFolderId(targetFolderId);
     } else {
       const inboxFolder = folders.find(
         (f) => f.name.trim().toLowerCase() === 'inbox',

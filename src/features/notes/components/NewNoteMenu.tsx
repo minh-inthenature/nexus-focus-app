@@ -26,7 +26,7 @@ export interface NewNoteMenuProps {
  * dedicated Code File in the chosen language (C++, Python, C, TypeScript, JS).
  */
 export function NewNoteMenu({
-  folderId = null,
+  folderId,
   onCreateNote,
   variant = 'icon',
   align = 'left',
@@ -57,15 +57,17 @@ export function NewNoteMenu({
     };
   }, [open]);
 
+  const folderField = folderId !== undefined ? { folderId } : {};
+
   const handleCreateMarkdown = () => {
     setOpen(false);
-    void onCreateNote({ folderId, type: 'markdown' });
+    void onCreateNote({ ...folderField, type: 'markdown' });
   };
 
   const handleCreateText = () => {
     setOpen(false);
     void onCreateNote({
-      folderId,
+      ...folderField,
       type: 'text',
       title: 'Untitled.txt',
       content: '',
@@ -75,7 +77,7 @@ export function NewNoteMenu({
   const handleCreateCanvas = () => {
     setOpen(false);
     void onCreateNote({
-      folderId,
+      ...folderField,
       type: 'canvas',
       title: 'untitled.canvas',
       content: serializeCanvasScene(createEmptyCanvasScene()),
@@ -86,7 +88,7 @@ export function NewNoteMenu({
     setOpen(false);
     const meta = getCodeLanguageMeta(language);
     void onCreateNote({
-      folderId,
+      ...folderField,
       type: 'code',
       language,
       title: meta.defaultTitle,

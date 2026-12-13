@@ -12,7 +12,7 @@ import type {
 
 export interface SearchHit {
   readonly id: string;
-  readonly type: 'note' | 'task' | 'event';
+  readonly type: 'folder' | 'note' | 'task' | 'event';
   readonly entityId: string;
   readonly title: string;
   readonly context: string;
@@ -21,6 +21,7 @@ export interface SearchHit {
 }
 
 export interface GroupedWorkspaceSearchResults {
+  readonly folders: readonly SearchHit[];
   readonly notes: readonly SearchHit[];
   readonly tasks: readonly SearchHit[];
   readonly events: readonly SearchHit[];
@@ -90,8 +91,23 @@ export interface SearchWorkspaceInput {
   readonly maxPerGroup?: number;
 }
 
+function buildFolderBreadcrumb(
+  folder: FolderRecord,
+  byId: ReadonlyMap<string, FolderRecord>,
+): string {
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  let cursor: FolderRecord | undefined = folder;
+  while (cursor && !seen.has(cursor.id)) {
+    seen.add(cursor.id);
+    parts.push(cursor.name);
+    cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined;
+  }
+  return parts.reverse().join(' / ');
+}
+
 /**
- * Searches offline across local Notes (title, Markdown content, tags),
+ * Searches offline across local Folders, Notes (title, Markdown content, tags),
  * Tasks (title, description, tags, category), and Calendar Events
  * (title, description, location). Never leaves the user's device.
  */
@@ -106,10 +122,39 @@ export function searchWorkspace({
 }: SearchWorkspaceInput): GroupedWorkspaceSearchResults {
   const normalized = query.trim().toLowerCase();
   if (!normalized) {
-    return { notes: [], tasks: [], events: [], totalCount: 0 };
+    return { folders: [], notes: [], tasks: [], events: [], totalCount: 0 };
   }
 
-  const folderNameMap = new Map(folders.map((f) => [f.id, f.name]));
+  const activeFolders = folders.filter((f) => !f.deletedAt);
+  const folderById = new Map(activeFolders.map((f) => [f.id, f]));
+  const folderNameMap = new Map(activeFolders.map((f) => [f.id, f.name]));
+
+  // 0. Folders
+  const folderHits: SearchHit[] = [];
+  for (const folder of activeFolders) {
+    const nameLower = folder.name.toLowerCase();
+    const breadcrumb = buildFolderBreadcrumb(folder, folderById);
+    const breadcrumbLower = breadcrumb.toLowerCase();
+
+    const nameMatched = nameLower.includes(normalized);
+    const pathMatched = breadcrumbLower.includes(normalized);
+    if (!nameMatched && !pathMatched) continue;
+
+    let score = 0;
+    if (nameLower === normalized) score += 100;
+    else if (nameMatched) score += 60;
+    else if (pathMatched) score += 35;
+
+    folderHits.push({
+      id: `folder-${folder.id}`,
+      type: 'folder',
+      entityId: folder.id,
+      title: folder.name,
+      context: folder.parentId ? breadcrumb : 'Vault folder',
+      to: '/notes',
+      score,
+    });
+  }
 
   // 1. Notes
   const noteHits: SearchHit[] = [];
@@ -249,15 +294,20 @@ export function searchWorkspace({
   const sortAndSlice = (hits: SearchHit[]) =>
     hits.sort((a, b) => b.score - a.score).slice(0, maxPerGroup);
 
+  const groupedFolders = sortAndSlice(folderHits);
   const groupedNotes = sortAndSlice(noteHits);
   const groupedTasks = sortAndSlice(taskHits);
   const groupedEvents = sortAndSlice(eventHits);
 
   return {
+    folders: groupedFolders,
     notes: groupedNotes,
     tasks: groupedTasks,
     events: groupedEvents,
     totalCount:
-      groupedNotes.length + groupedTasks.length + groupedEvents.length,
+      groupedFolders.length +
+      groupedNotes.length +
+      groupedTasks.length +
+      groupedEvents.length,
   };
 }

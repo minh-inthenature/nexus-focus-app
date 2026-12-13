@@ -37,6 +37,91 @@ export interface WikiLinkResolution {
   readonly ambiguousMatches: readonly NoteRecord[];
 }
 
+export const ISOLATED_FOLDER_STORAGE_KEY = 'nexus_vault_isolated_folder_id';
+
+function loadIsolatedFolderId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.sessionStorage.getItem(ISOLATED_FOLDER_STORAGE_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function saveIsolatedFolderId(folderId: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (folderId) {
+      window.sessionStorage.setItem(ISOLATED_FOLDER_STORAGE_KEY, folderId);
+    } else {
+      window.sessionStorage.removeItem(ISOLATED_FOLDER_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function collectFolderAndAncestors(
+  folders: readonly FolderRecord[],
+  folderId: string,
+): string[] {
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  let cursor = byId.get(folderId);
+  while (cursor && !seen.has(cursor.id)) {
+    seen.add(cursor.id);
+    ids.push(cursor.id);
+    cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined;
+  }
+  return ids;
+}
+
+export interface TargetFolderResolutionState {
+  readonly isolatedFolderId: string | null;
+  readonly selectedFolderFilterId: string | null;
+  readonly activeNoteId: string | null;
+  readonly secondaryNoteId: string | null;
+  readonly splitViewOpen: boolean;
+  readonly activePane: EditorPane;
+  readonly notes: readonly NoteRecord[];
+  readonly folders: readonly FolderRecord[];
+}
+
+/**
+ * Resolves the target folder for a new note in strict priority order:
+ * 1. Currently isolated folder in the Vault sidebar (`isolatedFolderId`)
+ * 2. Active folder filter dropdown (`selectedFolderFilterId`)
+ * 3. Folder of the currently open note (`activeNote?.folderId`)
+ * 4. `null` (`Uncategorized`)
+ */
+export function resolveTargetFolderId(
+  state: TargetFolderResolutionState,
+): string | null {
+  const folderExists = (id: string | null | undefined): id is string =>
+    Boolean(id && state.folders.some((f) => f.id === id));
+
+  if (folderExists(state.isolatedFolderId)) {
+    return state.isolatedFolderId;
+  }
+  if (folderExists(state.selectedFolderFilterId)) {
+    return state.selectedFolderFilterId;
+  }
+
+  const currentNoteId =
+    state.splitViewOpen && state.activePane === 'right' && state.secondaryNoteId
+      ? state.secondaryNoteId
+      : state.activeNoteId;
+  if (currentNoteId) {
+    const activeNote = state.notes.find((n) => n.id === currentNoteId);
+    if (folderExists(activeNote?.folderId)) {
+      return activeNote.folderId;
+    }
+  }
+
+  return null;
+}
+
 interface NotesStoreState {
   notes: NoteRecord[];
   folders: FolderRecord[];
@@ -55,6 +140,7 @@ interface NotesStoreState {
   mobileExplorerOpen: boolean;
   metadataPanelCollapsed: boolean;
   expandedFolderIds: string[];
+  isolatedFolderId: string | null;
   searchQuery: string;
   selectedTag: string | null;
   selectedFolderFilterId: string | null;
@@ -82,6 +168,8 @@ interface NotesStoreState {
   setMetadataPanelCollapsed: (collapsed: boolean) => void;
   toggleFolderExpanded: (folderId: string) => void;
   expandFolder: (folderId: string) => void;
+  setIsolatedFolderId: (folderId: string | null) => void;
+  getCurrentTargetFolderId: () => string | null;
   setSearchQuery: (query: string) => void;
   setSelectedTag: (tag: string | null) => void;
   setSelectedFolderFilterId: (folderId: string | null) => void;
@@ -132,6 +220,7 @@ export const useNotesStore = create<NotesStoreState>()(
       mobileExplorerOpen: false,
       metadataPanelCollapsed: false,
       expandedFolderIds: [],
+      isolatedFolderId: loadIsolatedFolderId(),
       searchQuery: '',
       selectedTag: null,
       selectedFolderFilterId: null,
@@ -182,6 +271,22 @@ export const useNotesStore = create<NotesStoreState>()(
           ? await getBacklinks(resolvedActiveId)
           : [];
 
+        const currentIsolatedId = get().isolatedFolderId;
+        const isolatedExists =
+          currentIsolatedId && folders.some((f) => f.id === currentIsolatedId);
+        let nextIsolatedId = currentIsolatedId;
+        if (currentIsolatedId && folders.length > 0 && !isolatedExists) {
+          nextIsolatedId = null;
+          saveIsolatedFolderId(null);
+        }
+
+        const nextExpanded = new Set(get().expandedFolderIds);
+        if (nextIsolatedId && isolatedExists) {
+          for (const id of collectFolderAndAncestors(folders, nextIsolatedId)) {
+            nextExpanded.add(id);
+          }
+        }
+
         set({
           notes,
           folders,
@@ -193,6 +298,8 @@ export const useNotesStore = create<NotesStoreState>()(
             ? {}
             : { splitViewOpen: false, activePane: 'left' as const }),
           backlinks,
+          isolatedFolderId: nextIsolatedId,
+          expandedFolderIds: Array.from(nextExpanded),
         });
       },
 
@@ -308,11 +415,30 @@ export const useNotesStore = create<NotesStoreState>()(
         })),
 
       expandFolder: (folderId) =>
-        set((state) =>
-          state.expandedFolderIds.includes(folderId)
+        set((state) => {
+          const toAdd = collectFolderAndAncestors(state.folders, folderId);
+          const merged = new Set([...state.expandedFolderIds, folderId, ...toAdd]);
+          return merged.size === state.expandedFolderIds.length
             ? state
-            : { expandedFolderIds: [...state.expandedFolderIds, folderId] },
-        ),
+            : { expandedFolderIds: Array.from(merged) };
+        }),
+
+      setIsolatedFolderId: (folderId) => {
+        saveIsolatedFolderId(folderId);
+        set((state) => {
+          if (!folderId) {
+            return { isolatedFolderId: null };
+          }
+          const toAdd = collectFolderAndAncestors(state.folders, folderId);
+          const merged = new Set([...state.expandedFolderIds, folderId, ...toAdd]);
+          return {
+            isolatedFolderId: folderId,
+            expandedFolderIds: Array.from(merged),
+          };
+        });
+      },
+
+      getCurrentTargetFolderId: () => resolveTargetFolderId(get()),
 
       setSearchQuery: (query) => set({ searchQuery: query }),
 
@@ -322,7 +448,14 @@ export const useNotesStore = create<NotesStoreState>()(
         set({ selectedFolderFilterId: folderId }),
 
       createNote: async (input) => {
-        const created = await repoCreateNote(input);
+        const resolvedFolderId =
+          input?.folderId !== undefined
+            ? input.folderId
+            : get().getCurrentTargetFolderId();
+        const created = await repoCreateNote({
+          ...input,
+          folderId: resolvedFolderId,
+        });
         if (created.folderId) {
           get().expandFolder(created.folderId);
         }

@@ -53,28 +53,6 @@ import { NewNoteMenu } from './NewNoteMenu';
 
 type ExplorerTab = 'files' | 'tags' | 'recent' | 'favorites';
 
-const ISOLATED_FOLDER_STORAGE_KEY = 'nexus_vault_isolated_folder_id';
-
-function loadIsolatedFolderId(): string | null {
-  try {
-    return window.sessionStorage.getItem(ISOLATED_FOLDER_STORAGE_KEY) || null;
-  } catch {
-    return null;
-  }
-}
-
-function saveIsolatedFolderId(folderId: string | null): void {
-  try {
-    if (folderId) {
-      window.sessionStorage.setItem(ISOLATED_FOLDER_STORAGE_KEY, folderId);
-    } else {
-      window.sessionStorage.removeItem(ISOLATED_FOLDER_STORAGE_KEY);
-    }
-  } catch {
-    // ignore storage errors
-  }
-}
-
 export interface NotesExplorerProps {
   onBeforeSelectNote: () => Promise<void>;
   onCloseMobile?: () => void;
@@ -119,12 +97,15 @@ export function NotesExplorer({
     noteTagsMap,
     activeNoteId,
     expandedFolderIds,
+    isolatedFolderId,
     searchQuery,
     selectedTag,
     selectedFolderFilterId,
     openNoteInActivePane,
     openInSplitView,
     toggleFolderExpanded,
+    setIsolatedFolderId,
+    getCurrentTargetFolderId,
     setSearchQuery,
     setSelectedTag,
     setSelectedFolderFilterId,
@@ -142,9 +123,6 @@ export function NotesExplorer({
   } = useNotesStore();
 
   const [activeTab, setActiveTab] = useState<ExplorerTab>('files');
-  const [isolatedFolderId, setIsolatedFolderIdState] = useState<string | null>(
-    loadIsolatedFolderId,
-  );
   const [creatingRootFolder, setCreatingRootFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [folderToDelete, setFolderToDelete] = useState<FolderRecord | null>(
@@ -171,13 +149,21 @@ export function NotesExplorer({
     };
   }, []);
 
-  const setIsolatedFolder = useCallback((folderId: string | null) => {
-    setIsolatedFolderIdState(folderId);
-    saveIsolatedFolderId(folderId);
-    if (folderId) {
+  const setIsolatedFolder = useCallback(
+    (folderId: string | null) => {
+      setIsolatedFolderId(folderId);
+      if (folderId) {
+        setActiveTab('files');
+      }
+    },
+    [setIsolatedFolderId],
+  );
+
+  useEffect(() => {
+    if (isolatedFolderId) {
       setActiveTab('files');
     }
-  }, []);
+  }, [isolatedFolderId]);
 
   const folderPathMap = useMemo(() => buildFolderPathMap(folders), [folders]);
 
@@ -202,13 +188,6 @@ export function NotesExplorer({
     }
     return chain.reverse();
   }, [folders, isolatedFolder]);
-
-  useEffect(() => {
-    if (isolatedFolderId && folders.length > 0 && !isolatedFolder) {
-      setIsolatedFolderIdState(null);
-      saveIsolatedFolderId(null);
-    }
-  }, [isolatedFolderId, folders.length, isolatedFolder]);
 
   const isFiltering =
     searchQuery.trim().length > 0 ||
@@ -282,10 +261,13 @@ export function NotesExplorer({
   const handleCreateNote = useCallback(
     async (inputOrFolderId: CreateNoteInput | string | null = null) => {
       await onBeforeSelectNote();
-      if (typeof inputOrFolderId === 'string' || inputOrFolderId === null) {
-        await createNote({
-          folderId: inputOrFolderId ?? isolatedFolder?.id ?? null,
-        });
+      if (typeof inputOrFolderId === 'string') {
+        await createNote({ folderId: inputOrFolderId });
+        onCloseMobile?.();
+        return;
+      }
+      if (inputOrFolderId === null) {
+        await createNote({ folderId: getCurrentTargetFolderId() });
         onCloseMobile?.();
         return;
       }
@@ -294,11 +276,11 @@ export function NotesExplorer({
         folderId:
           inputOrFolderId.folderId !== undefined
             ? inputOrFolderId.folderId
-            : (isolatedFolder?.id ?? null),
+            : getCurrentTargetFolderId(),
       });
       onCloseMobile?.();
     },
-    [onBeforeSelectNote, createNote, onCloseMobile, isolatedFolder],
+    [onBeforeSelectNote, createNote, getCurrentTargetFolderId, onCloseMobile],
   );
 
   const handleTreeCreateNote = useCallback(

@@ -373,6 +373,238 @@ export const FolderTree = memo(function FolderTree({
     );
   };
 
+  const renderFolderNode = (
+    folder: FolderRecord,
+    depth: number,
+    index: number,
+    showEmptyHint = false,
+  ) => {
+    const isExpanded = expandedFolderIds.includes(folder.id);
+    const isRenaming =
+      editing?.kind === 'rename-folder' && editing.id === folder.id;
+    const isAddingSubfolder =
+      editing?.kind === 'new-subfolder' && editing.parentId === folder.id;
+    const isDragTarget = dragOverFolderId === folder.id;
+
+    return (
+      <div
+        key={folder.id}
+        style={depth === 0 && index > 0 ? { marginTop: '0.5rem' } : undefined}
+      >
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOverFolderId(folder.id);
+          }}
+          onDragLeave={() => {
+            if (dragOverFolderId === folder.id) setDragOverFolderId(null);
+          }}
+          onDrop={(e) => void handleDropOnFolder(e, folder.id)}
+          onContextMenu={(e) => {
+            if (isRenaming) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setFolderMenu({
+              folder,
+              x: e.clientX,
+              y: e.clientY,
+              view: 'actions',
+            });
+          }}
+          style={{ paddingLeft: `${depth * 14 + 4}px` }}
+          className={cn(
+            'group flex items-start justify-between gap-1 rounded-md py-1.5 pr-1 transition-colors hover:bg-accent/60',
+            isDragTarget && 'bg-accent ring-1 ring-ring',
+          )}
+        >
+          {isRenaming ? (
+            <input
+              type="text"
+              value={editing.value}
+              onChange={(e) =>
+                setEditing({ ...editing, value: e.target.value })
+              }
+              onKeyDown={handleEditKeyDown}
+              onBlur={() => void commitEditing()}
+              autoFocus
+              aria-label="Rename folder"
+              className="h-6 w-full rounded border border-ring bg-background px-1.5 text-xs text-foreground focus:outline-none"
+            />
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => onToggleFolder(folder.id)}
+                aria-expanded={isExpanded}
+                className="flex min-w-0 flex-1 items-start gap-1.5 text-left cursor-pointer"
+              >
+                {isExpanded ? (
+                  <ChevronDown
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground [.forest_&]:text-[#6E7D76]"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <ChevronRight
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground [.forest_&]:text-[#6E7D76]"
+                    aria-hidden="true"
+                  />
+                )}
+                {isExpanded ? (
+                  <FolderOpen
+                    className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground [.forest_&]:text-[#6E9E88]"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Folder
+                    className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground [.forest_&]:text-[#6E9E88]/85"
+                    aria-hidden="true"
+                  />
+                )}
+                <span
+                  className={cn(
+                    'min-w-0 flex-1 whitespace-normal break-words leading-snug',
+                    depth === 0
+                      ? 'text-[14px] font-semibold tracking-[-0.01em] text-foreground [.forest_&]:text-[#F0F4F2]'
+                      : 'text-[13.5px] font-medium text-sidebar-foreground/90 [.forest_&]:text-[#D5DDD9]',
+                  )}
+                >
+                  {folder.name}
+                </span>
+                {folder.skill_id
+                  ? (() => {
+                      const linkedSkill = skills.find(
+                        (s) => s.id === folder.skill_id,
+                      );
+                      if (!linkedSkill) return null;
+                      const colorMeta = getSkillColorMeta(linkedSkill.color);
+                      return (
+                        <span
+                          title={`Linked to skill: ${linkedSkill.name}`}
+                          className={cn(
+                            'mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full',
+                            colorMeta.dotClass,
+                          )}
+                        />
+                      );
+                    })()
+                  : null}
+              </button>
+
+              <div className="mt-0.5 hidden shrink-0 items-center gap-0.5 group-hover:flex">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setFolderMenu({
+                      folder,
+                      x: rect.left,
+                      y: rect.bottom + 4,
+                      view: 'link-skill',
+                    });
+                  }}
+                  title="Link to Skill"
+                  aria-label={`Link ${folder.name} to Skill`}
+                  className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-background/60 hover:text-[#6E9E88] cursor-pointer"
+                >
+                  <GraduationCap className="h-3 w-3" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onCreateNote(folder.id)}
+                  title="New note in folder"
+                  aria-label={`New note in ${folder.name}`}
+                  className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-background/60 hover:text-foreground cursor-pointer"
+                >
+                  <FilePlus2 className="h-3 w-3" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isExpanded) onToggleFolder(folder.id);
+                    setEditing({
+                      kind: 'new-subfolder',
+                      parentId: folder.id,
+                      value: '',
+                    });
+                  }}
+                  title="New subfolder"
+                  aria-label={`New subfolder in ${folder.name}`}
+                  className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-background/60 hover:text-foreground cursor-pointer"
+                >
+                  <FolderPlus className="h-3 w-3" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditing({
+                      kind: 'rename-folder',
+                      id: folder.id,
+                      value: folder.name,
+                    })
+                  }
+                  title="Rename folder"
+                  aria-label={`Rename ${folder.name}`}
+                  className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-background/60 hover:text-foreground cursor-pointer"
+                >
+                  <Pencil className="h-3 w-3" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onRequestDeleteFolder(folder)}
+                  title="Delete folder"
+                  aria-label={`Delete ${folder.name}`}
+                  className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-background/60 hover:text-destructive cursor-pointer"
+                >
+                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+
+        {isExpanded ? (
+          <div className="relative">
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 border-l border-border [.forest_&]:border-[#1E2623]"
+              style={{ left: `${depth * 14 + 18}px` }}
+            />
+            {isAddingSubfolder ? (
+              <div
+                style={{ paddingLeft: `${(depth + 1) * 14 + 8}px` }}
+                className="py-1 pr-1"
+              >
+                <input
+                  type="text"
+                  value={editing.value}
+                  placeholder="Subfolder name…"
+                  onChange={(e) =>
+                    setEditing({ ...editing, value: e.target.value })
+                  }
+                  onKeyDown={handleEditKeyDown}
+                  onBlur={() => void commitEditing()}
+                  autoFocus
+                  aria-label="New subfolder name"
+                  className="h-6 w-full rounded border border-ring bg-background px-1.5 text-xs text-foreground focus:outline-none"
+                />
+              </div>
+            ) : null}
+            {showEmptyHint && !isAddingSubfolder ? (
+              <p
+                style={{ paddingLeft: `${(depth + 1) * 14 + 8}px` }}
+                className="py-1.5 text-xs text-muted-foreground"
+              >
+                This folder is empty.
+              </p>
+            ) : null}
+            {renderBranch(folder.id, depth + 1)}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
   const renderBranch = (parentId: string | null, depth: number) => {
     const childFolders = sortByName(
       folders.filter((f) => f.parentId === parentId),
@@ -383,238 +615,23 @@ export const FolderTree = memo(function FolderTree({
 
     return (
       <>
-        {childFolders.map((folder, index) => {
-          const isExpanded = expandedFolderIds.includes(folder.id);
-          const isRenaming =
-            editing?.kind === 'rename-folder' && editing.id === folder.id;
-          const isAddingSubfolder =
-            editing?.kind === 'new-subfolder' &&
-            editing.parentId === folder.id;
-          const isDragTarget = dragOverFolderId === folder.id;
-
-          return (
-            <div
-              key={folder.id}
-              style={
-                depth === 0 && index > 0 ? { marginTop: '0.5rem' } : undefined
-              }
-            >
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragOverFolderId(folder.id);
-                }}
-                onDragLeave={() => {
-                  if (dragOverFolderId === folder.id) setDragOverFolderId(null);
-                }}
-                onDrop={(e) => void handleDropOnFolder(e, folder.id)}
-                onContextMenu={(e) => {
-                  if (isRenaming) return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setFolderMenu({
-                    folder,
-                    x: e.clientX,
-                    y: e.clientY,
-                    view: 'actions',
-                  });
-                }}
-                style={{ paddingLeft: `${depth * 14 + 4}px` }}
-                className={cn(
-                  'group flex items-start justify-between gap-1 rounded-md py-1.5 pr-1 transition-colors hover:bg-accent/60',
-                  isDragTarget && 'bg-accent ring-1 ring-ring',
-                )}
-              >
-                {isRenaming ? (
-                  <input
-                    type="text"
-                    value={editing.value}
-                    onChange={(e) =>
-                      setEditing({ ...editing, value: e.target.value })
-                    }
-                    onKeyDown={handleEditKeyDown}
-                    onBlur={() => void commitEditing()}
-                    autoFocus
-                    aria-label="Rename folder"
-                    className="h-6 w-full rounded border border-ring bg-background px-1.5 text-xs text-foreground focus:outline-none"
-                  />
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => onToggleFolder(folder.id)}
-                      aria-expanded={isExpanded}
-                      className="flex min-w-0 flex-1 items-start gap-1.5 text-left cursor-pointer"
-                    >
-                      {isExpanded ? (
-                        <ChevronDown
-                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground [.forest_&]:text-[#6E7D76]"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <ChevronRight
-                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground [.forest_&]:text-[#6E7D76]"
-                          aria-hidden="true"
-                        />
-                      )}
-                      {isExpanded ? (
-                        <FolderOpen
-                          className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground [.forest_&]:text-[#6E9E88]"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <Folder
-                          className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground [.forest_&]:text-[#6E9E88]/85"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span
-                        className={cn(
-                          'min-w-0 flex-1 whitespace-normal break-words leading-snug',
-                          depth === 0
-                            ? 'text-[14px] font-semibold tracking-[-0.01em] text-foreground [.forest_&]:text-[#F0F4F2]'
-                            : 'text-[13.5px] font-medium text-sidebar-foreground/90 [.forest_&]:text-[#D5DDD9]',
-                        )}
-                      >
-                        {folder.name}
-                      </span>
-                      {folder.skill_id ? (() => {
-                        const linkedSkill = skills.find(
-                          (s) => s.id === folder.skill_id,
-                        );
-                        if (!linkedSkill) return null;
-                        const colorMeta = getSkillColorMeta(linkedSkill.color);
-                        return (
-                          <span
-                            title={`Linked to skill: ${linkedSkill.name}`}
-                            className={cn(
-                              'mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full',
-                              colorMeta.dotClass,
-                            )}
-                          />
-                        );
-                      })() : null}
-                    </button>
-
-                    <div className="mt-0.5 hidden shrink-0 items-center gap-0.5 group-hover:flex">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const rect = e.currentTarget.getBoundingClientRect();
-                          setFolderMenu({
-                            folder,
-                            x: rect.left,
-                            y: rect.bottom + 4,
-                            view: 'link-skill',
-                          });
-                        }}
-                        title="Link to Skill"
-                        aria-label={`Link ${folder.name} to Skill`}
-                        className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-background/60 hover:text-[#6E9E88] cursor-pointer"
-                      >
-                        <GraduationCap className="h-3 w-3" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onCreateNote(folder.id)}
-                        title="New note in folder"
-                        aria-label={`New note in ${folder.name}`}
-                        className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-background/60 hover:text-foreground cursor-pointer"
-                      >
-                        <FilePlus2 className="h-3 w-3" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!isExpanded) onToggleFolder(folder.id);
-                          setEditing({
-                            kind: 'new-subfolder',
-                            parentId: folder.id,
-                            value: '',
-                          });
-                        }}
-                        title="New subfolder"
-                        aria-label={`New subfolder in ${folder.name}`}
-                        className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-background/60 hover:text-foreground cursor-pointer"
-                      >
-                        <FolderPlus className="h-3 w-3" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEditing({
-                            kind: 'rename-folder',
-                            id: folder.id,
-                            value: folder.name,
-                          })
-                        }
-                        title="Rename folder"
-                        aria-label={`Rename ${folder.name}`}
-                        className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-background/60 hover:text-foreground cursor-pointer"
-                      >
-                        <Pencil className="h-3 w-3" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onRequestDeleteFolder(folder)}
-                        title="Delete folder"
-                        aria-label={`Delete ${folder.name}`}
-                        className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-background/60 hover:text-destructive cursor-pointer"
-                      >
-                        <Trash2 className="h-3 w-3" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-
-              {isExpanded ? (
-                <div className="relative">
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0 border-l border-border [.forest_&]:border-[#1E2623]"
-                    style={{ left: `${depth * 14 + 18}px` }}
-                  />
-                  {isAddingSubfolder ? (
-                    <div
-                      style={{ paddingLeft: `${(depth + 1) * 14 + 8}px` }}
-                      className="py-1 pr-1"
-                    >
-                      <input
-                        type="text"
-                        value={editing.value}
-                        placeholder="Subfolder name…"
-                        onChange={(e) =>
-                          setEditing({ ...editing, value: e.target.value })
-                        }
-                        onKeyDown={handleEditKeyDown}
-                        onBlur={() => void commitEditing()}
-                        autoFocus
-                        aria-label="New subfolder name"
-                        className="h-6 w-full rounded border border-ring bg-background px-1.5 text-xs text-foreground focus:outline-none"
-                      />
-                    </div>
-                  ) : null}
-                  {renderBranch(folder.id, depth + 1)}
-                </div>
-              ) : null}
-            </div>
-          );
-        })}
+        {childFolders.map((folder, index) =>
+          renderFolderNode(folder, depth, index),
+        )}
 
         {childNotes.map((note) => renderNoteRow(note, depth))}
       </>
     );
   };
 
-  const rootParentId =
-    isolatedFolderId && folders.some((f) => f.id === isolatedFolderId)
-      ? isolatedFolderId
-      : null;
-  const hasVisibleRootItems =
-    folders.some((f) => f.parentId === rootParentId) ||
-    notes.some((n) => n.folderId === rootParentId);
+  const isolatedFolder = isolatedFolderId
+    ? folders.find((f) => f.id === isolatedFolderId) ?? null
+    : null;
+  const rootParentId = isolatedFolder ? isolatedFolder.id : null;
+  const hasVisibleRootItems = isolatedFolder
+    ? true
+    : folders.some((f) => f.parentId === null) ||
+      notes.some((n) => n.folderId === null);
 
   return (
     <div
@@ -633,12 +650,18 @@ export const FolderTree = memo(function FolderTree({
     >
       {!hasVisibleRootItems ? (
         <p className="px-2 py-4 text-xs text-muted-foreground">
-          {rootParentId !== null
-            ? 'This folder is empty.'
-            : 'No notes or folders yet.'}
+          No notes or folders yet.
         </p>
+      ) : isolatedFolder ? (
+        renderFolderNode(
+          isolatedFolder,
+          0,
+          0,
+          !folders.some((f) => f.parentId === isolatedFolder.id) &&
+            !notes.some((n) => n.folderId === isolatedFolder.id),
+        )
       ) : (
-        renderBranch(rootParentId, 0)
+        renderBranch(null, 0)
       )}
 
       <NoteContextMenu

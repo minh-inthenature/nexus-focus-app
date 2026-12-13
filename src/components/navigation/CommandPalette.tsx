@@ -6,6 +6,7 @@ import {
   CheckSquare,
   FilePlus2,
   FileText,
+  Folder,
   GraduationCap,
   Home,
   Monitor,
@@ -41,6 +42,7 @@ interface PaletteOption {
   readonly label: string;
   readonly subtitle?: string;
   readonly group:
+    | 'Folder'
     | 'Notes'
     | 'Tasks'
     | 'Skills'
@@ -96,6 +98,17 @@ export function CommandPalette() {
   const initializeNotes = useNotesStore((state) => state.initialize);
   const createNote = useNotesStore((state) => state.createNote);
   const openDailyNote = useNotesStore((state) => state.openDailyNote);
+  const setIsolatedFolderId = useNotesStore(
+    (state) => state.setIsolatedFolderId,
+  );
+  const setSelectedFolderFilterId = useNotesStore(
+    (state) => state.setSelectedFolderFilterId,
+  );
+  const setVaultSearchQuery = useNotesStore((state) => state.setSearchQuery);
+  const setVaultSelectedTag = useNotesStore((state) => state.setSelectedTag);
+  const setExplorerCollapsed = useNotesStore(
+    (state) => state.setExplorerCollapsed,
+  );
 
   const tasks = useTasksStore((state) => state.tasks);
   const initializeTasks = useTasksStore((state) => state.initialize);
@@ -144,7 +157,12 @@ export function CommandPalette() {
         keywords: 'create new markdown note',
         icon: FilePlus2,
         run: () => {
-          void createNote().then((note) => navigate(`/notes/${note.id}`));
+          const targetFolderId = useNotesStore
+            .getState()
+            .getCurrentTargetFolderId();
+          void createNote({ folderId: targetFolderId }).then((note) =>
+            navigate(`/notes/${note.id}`),
+          );
         },
       },
       {
@@ -293,6 +311,22 @@ export function CommandPalette() {
       maxPerGroup: 6,
     });
 
+    const folderOptions: PaletteOption[] = searchRes.folders.map((hit) => ({
+      id: hit.id,
+      label: hit.title,
+      subtitle: hit.context,
+      group: 'Folder',
+      icon: Folder,
+      run: () => {
+        setIsolatedFolderId(hit.entityId);
+        setSelectedFolderFilterId(null);
+        setVaultSearchQuery('');
+        setVaultSelectedTag(null);
+        setExplorerCollapsed(false);
+        navigate('/notes');
+      },
+    }));
+
     const noteOptions: PaletteOption[] = searchRes.notes.map((hit) => ({
       id: hit.id,
       label: hit.title,
@@ -371,6 +405,12 @@ export function CommandPalette() {
 
     const sections: { heading: string; items: readonly PaletteOption[] }[] =
       [];
+    if (folderOptions.length > 0) {
+      sections.push({
+        heading: `Folders (${folderOptions.length})`,
+        items: folderOptions,
+      });
+    }
     if (noteOptions.length > 0) {
       sections.push({ heading: `Notes (${noteOptions.length})`, items: noteOptions });
     }
@@ -407,6 +447,11 @@ export function CommandPalette() {
     skills,
     skillTopics,
     navigate,
+    setIsolatedFolderId,
+    setSelectedFolderFilterId,
+    setVaultSearchQuery,
+    setVaultSelectedTag,
+    setExplorerCollapsed,
   ]);
 
   const flatItems = useMemo(
@@ -463,7 +508,7 @@ export function CommandPalette() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Search notes, tasks, events, or type a command…"
+            placeholder="Search folders, notes, tasks, events, or type a command…"
             aria-label="Search workspace"
             autoFocus
             className="h-7 w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
