@@ -1,10 +1,13 @@
 import {
+  addDays,
   eventOccursOnDate,
   formatEventTimeRangeLabel,
+  getEventDateRange,
   getLocalTimezone,
   getTodayDateKey,
   parseDateKeyToLocal,
 } from '@/features/calendar/utils/calendarDateUtils';
+import { expandRecurringEventsForWindow } from '@/features/calendar/utils/recurrence';
 import { isHabitScheduledOnDate } from '@/features/habits/utils/habitUtils';
 import { normalizeTaskTags } from '@/features/tasks/utils/taskFilters';
 import {
@@ -415,21 +418,58 @@ function buildNotesSection(
 function buildCalendarSection(
   events: readonly CalendarEventRecord[],
   todayKey: string,
-): string | null {
-  const todayEvents = events
+): string {
+  const upcomingEndKey = addDays(todayKey, 7);
+  const expanded = expandRecurringEventsForWindow(events, todayKey, upcomingEndKey);
+
+  const todayEvents = expanded
     .filter((ev) => eventOccursOnDate(ev, todayKey))
-    .sort((a, b) => a.startAt.localeCompare(b.startAt))
+    .sort((a, b) => {
+      if (a.allDay !== b.allDay) return a.allDay ? -1 : 1;
+      return Date.parse(a.startAt) - Date.parse(b.startAt);
+    })
+    .slice(0, 15);
+
+  const upcomingEvents = expanded
+    .filter((ev) => {
+      const { startDateKey } = getEventDateRange(ev);
+      return startDateKey > todayKey && startDateKey <= upcomingEndKey;
+    })
+    .sort((a, b) => {
+      const aDate = getEventDateRange(a).startDateKey;
+      const bDate = getEventDateRange(b).startDateKey;
+      if (aDate !== bDate) return aDate.localeCompare(bDate);
+      if (a.allDay !== b.allDay) return a.allDay ? -1 : 1;
+      return Date.parse(a.startAt) - Date.parse(b.startAt);
+    })
     .slice(0, 10);
 
-  if (todayEvents.length === 0) return null;
+  const todayLines =
+    todayEvents.length > 0
+      ? todayEvents.map((ev) => {
+          const timeLabel = formatEventTimeRangeLabel(ev);
+          const location = ev.location ? ` @ ${ev.location}` : '';
+          return `- ${timeLabel} | ${ev.title} (${ev.category}${location})`;
+        })
+      : ['- No events scheduled for today.'];
 
-  const lines = todayEvents.map((ev) => {
-    const timeLabel = formatEventTimeRangeLabel(ev);
-    const location = ev.location ? ` @ ${ev.location}` : '';
-    return `- ${ev.title} (${timeLabel}, ${ev.category}${location})`;
-  });
+  const sections = [
+    `### Today’s Calendar Events (${todayEvents.length})\n${todayLines.join('\n')}`,
+  ];
 
-  return `### Today’s Calendar Events (${todayEvents.length})\n${lines.join('\n')}`;
+  if (upcomingEvents.length > 0) {
+    const upcomingLines = upcomingEvents.map((ev) => {
+      const { startDateKey } = getEventDateRange(ev);
+      const timeLabel = formatEventTimeRangeLabel(ev);
+      const location = ev.location ? ` @ ${ev.location}` : '';
+      return `- ${startDateKey} ${timeLabel} | ${ev.title} (${ev.category}${location})`;
+    });
+    sections.push(
+      `### Upcoming Calendar Events (Next 7 Days: ${upcomingEvents.length})\n${upcomingLines.join('\n')}`,
+    );
+  }
+
+  return sections.join('\n');
 }
 
 function buildSkillSection(

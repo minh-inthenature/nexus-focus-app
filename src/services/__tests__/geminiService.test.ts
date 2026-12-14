@@ -312,7 +312,60 @@ describe('buildNexusContext', () => {
     expect(sys).toContain('[Excalidraw canvas note]');
     expect(sys).toContain('[Done] Morning Reading');
     expect(sys).toContain('[Pending] Workout');
+    expect(sys).toContain('### Today’s Calendar Events (0)');
+    expect(sys).toContain('- No events scheduled for today.');
     expect(sys).not.toContain(LONG_NOTE_CONTENT);
+  });
+
+  it('expands recurring events for today and includes upcoming local-time events in context', async () => {
+    mockState.calendarEvents = [
+      {
+        id: 'ev-rec-class',
+        userId: 'u1',
+        title: 'Calculus II Class',
+        location: 'Room B204',
+        startAt: new Date(2026, 10, 30, 8, 30, 0).toISOString(),
+        endAt: new Date(2026, 10, 30, 10, 15, 0).toISOString(),
+        allDay: false,
+        category: 'study',
+        rrule: 'FREQ=WEEKLY;BYDAY=MO',
+        linkedNoteIds: [],
+        linkedTaskIds: [],
+        createdAt: '2026-11-30T00:00:00.000Z',
+        updatedAt: '2026-11-30T00:00:00.000Z',
+        revision: 1,
+      },
+      {
+        id: 'ev-upcoming',
+        userId: 'u1',
+        title: 'Project Sync',
+        startAt: new Date(2026, 11, 16, 14, 0, 0).toISOString(),
+        endAt: new Date(2026, 11, 16, 15, 0, 0).toISOString(),
+        allDay: false,
+        category: 'meeting',
+        linkedNoteIds: [],
+        linkedTaskIds: [],
+        createdAt: '2026-12-10T00:00:00.000Z',
+        updatedAt: '2026-12-10T00:00:00.000Z',
+        revision: 1,
+      },
+    ];
+
+    const snapshot = await buildNexusContext({
+      pathname: '/calendar',
+      todayKey: '2026-12-14',
+    });
+
+    const sys = snapshot.systemInstruction;
+    expect(sys).toContain('### Today’s Calendar Events (1)');
+    expect(sys).toContain(
+      '- 08:30 – 10:15 | Calculus II Class (study @ Room B204)',
+    );
+    expect(sys).toContain('### Upcoming Calendar Events (Next 7 Days: 2)');
+    expect(sys).toContain('- 2026-12-16 14:00 – 15:00 | Project Sync (meeting)');
+    expect(sys).toContain(
+      '- 2026-12-21 08:30 – 10:15 | Calculus II Class (study @ Room B204)',
+    );
   });
 });
 

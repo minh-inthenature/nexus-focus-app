@@ -1,10 +1,13 @@
 import {
+  addDays,
   buildAllDayRange,
   eventOccursOnDate,
+  formatEventTimeRangeLabel,
+  getEventDateRange,
   getTodayDateKey,
   parseDateKeyToLocal,
-  addDays,
 } from '@/features/calendar/utils/calendarDateUtils';
+import { expandRecurringEventsForWindow } from '@/features/calendar/utils/recurrence';
 import { useCalendarStore } from '@/features/calendar/stores/useCalendarStore';
 import { useHabitsStore } from '@/features/habits/stores/useHabitsStore';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
@@ -452,6 +455,11 @@ export async function executeNexusAgentTool(
       const allEvents = await db.calendar_events
         .filter((e) => !e.deletedAt)
         .toArray();
+      const expandedEvents = expandRecurringEventsForWindow(
+        allEvents,
+        startDate,
+        endDate,
+      );
 
       const days: string[] = [];
       let cursor = startDate;
@@ -461,24 +469,31 @@ export async function executeNexusAgentTool(
         cursor = addDays(cursor, 1);
       }
 
-      const matchedEventIds = new Set<string>();
+      const matchedOccurrences = new Set<CalendarEventRecord>();
       const freeSlotsByDate: Record<string, string[]> = {};
       for (const day of days) {
-        for (const ev of allEvents) {
+        for (const ev of expandedEvents) {
           if (eventOccursOnDate(ev, day)) {
-            matchedEventIds.add(ev.id);
+            matchedOccurrences.add(ev);
           }
         }
-        freeSlotsByDate[day] = computeFreeSlotsForDay(allEvents, day);
+        freeSlotsByDate[day] = computeFreeSlotsForDay(expandedEvents, day);
       }
 
-      const matchedEvents = allEvents
-        .filter((ev) => matchedEventIds.has(ev.id))
-        .sort((a, b) => a.startAt.localeCompare(b.startAt))
+      const matchedEvents = Array.from(matchedOccurrences)
+        .sort((a, b) => {
+          const aDate = getEventDateRange(a).startDateKey;
+          const bDate = getEventDateRange(b).startDateKey;
+          if (aDate !== bDate) return aDate.localeCompare(bDate);
+          if (a.allDay !== b.allDay) return a.allDay ? -1 : 1;
+          return Date.parse(a.startAt) - Date.parse(b.startAt);
+        })
         .slice(0, 40)
         .map((ev) => ({
           id: ev.id,
           title: ev.title,
+          date: getEventDateRange(ev).startDateKey,
+          localTime: formatEventTimeRangeLabel(ev),
           startAt: ev.startAt,
           endAt: ev.endAt,
           allDay: ev.allDay,

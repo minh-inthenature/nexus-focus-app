@@ -481,4 +481,55 @@ describe('NEXUS_AGENT_TOOL_DECLARATIONS & executor', () => {
     expect(state.calendarEvents).toHaveLength(2);
     expect(activities[activities.length - 1]).toBeNull();
   });
+
+  it('expands recurring events in get_calendar_events and excludes their hours from freeSlotsByDate', async () => {
+    state.calendarEvents.push({
+      id: 'ev-weekly-lab',
+      userId: 'u1',
+      title: 'Physics Lab',
+      location: 'Lab 3',
+      startAt: new Date(2026, 10, 30, 14, 0, 0).toISOString(),
+      endAt: new Date(2026, 10, 30, 16, 0, 0).toISOString(),
+      allDay: false,
+      category: 'study',
+      rrule: 'FREQ=WEEKLY;BYDAY=MO',
+      linkedNoteIds: [],
+      linkedTaskIds: [],
+      createdAt: '2026-11-30T00:00:00.000Z',
+      updatedAt: '2026-11-30T00:00:00.000Z',
+      revision: 1,
+    });
+
+    const res = await executeNexusAgentTool('get_calendar_events', {
+      startDate: '2026-12-14',
+      endDate: '2026-12-15',
+    });
+
+    const events = res.response.events as Array<{
+      id: string;
+      title: string;
+      date: string;
+      localTime: string;
+      location?: string;
+    }>;
+
+    expect(events.map((e) => e.title)).toEqual([
+      'Morning Lecture',
+      'Physics Lab',
+    ]);
+    expect(events[1]).toMatchObject({
+      id: 'ev-weekly-lab',
+      title: 'Physics Lab',
+      date: '2026-12-14',
+      localTime: '14:00 – 16:00',
+      location: 'Lab 3',
+    });
+
+    const freeSlots = res.response.freeSlotsByDate as Record<string, string[]>;
+    expect(freeSlots['2026-12-14']).toEqual([
+      '08:00-09:00',
+      '11:00-14:00',
+      '16:00-22:00',
+    ]);
+  });
 });
