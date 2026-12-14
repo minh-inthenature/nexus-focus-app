@@ -1264,7 +1264,7 @@ export async function bulkAddPlannedTasksToDexie(
     tags: normalizeTaskTags(item.tags ?? []),
     ...(item.category ? { category: item.category } : {}),
     ...(item.group ? { group: item.group } : {}),
-    isBacklog: !item.dueDate,
+    isBacklog: false,
     isStarred: false,
     linkedNoteIds,
     createdAt: now,

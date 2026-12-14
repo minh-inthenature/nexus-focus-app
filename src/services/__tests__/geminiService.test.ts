@@ -598,7 +598,7 @@ describe('AI Task Planner parsing & Dexie bulkAdd', () => {
     });
     expect(mockState.tasks[1]).toMatchObject({
       id: 'uuid-2',
-      isBacklog: true,
+      isBacklog: false,
       priority: 'low',
     });
     expect(mockState.enqueuedChanges).toEqual([

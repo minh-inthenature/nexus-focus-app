@@ -196,7 +196,7 @@ describe('Today focus grouping', () => {
         makeTask({ id: 'in-progress', status: 'in_progress', dueDate: TOMORROW }),
         makeTask({ id: 'active', dueDate: TOMORROW }),
         makeTask({ id: 'done', status: 'done', dueDate: TODAY }),
-        makeTask({ id: 'backlog' }),
+        makeTask({ id: 'backlog', isBacklog: true }),
       ],
       TODAY,
     );

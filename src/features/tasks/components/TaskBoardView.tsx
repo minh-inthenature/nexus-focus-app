@@ -456,26 +456,26 @@ export const TaskBoardView = memo(function TaskBoardView({
           </div>
 
           <div className="flex items-center gap-1">
+            {!isDone && !task.dueDate ? (
+              <button
+                type="button"
+                onClick={() => void onScheduleToday(task.id)}
+                title="Schedule for Today"
+                className="inline-flex h-6 items-center gap-0.5 rounded border border-primary/40 bg-primary/10 px-1.5 text-[10px] font-medium text-primary hover:bg-primary/20 cursor-pointer"
+              >
+                Today
+              </button>
+            ) : null}
             {inBacklog ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void onScheduleToday(task.id)}
-                  title="Schedule for Today"
-                  className="inline-flex h-6 items-center gap-0.5 rounded border border-primary/40 bg-primary/10 px-1.5 text-[10px] font-medium text-primary hover:bg-primary/20 cursor-pointer"
-                >
-                  Today
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void onMoveToActive(task.id)}
-                  title="Move to To do"
-                  aria-label={`Move "${task.title}" to To do`}
-                  className="inline-flex h-6 items-center justify-center rounded border border-border bg-background px-1.5 text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
-                >
-                  <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => void onMoveToActive(task.id)}
+                title="Move to To do"
+                aria-label={`Move "${task.title}" to To do`}
+                className="inline-flex h-6 items-center justify-center rounded border border-border bg-background px-1.5 text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
+              >
+                <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+              </button>
             ) : null}
 
             {/* Accessible status/column move alternative to drag-and-drop */}

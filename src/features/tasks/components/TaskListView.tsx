@@ -181,28 +181,32 @@ export const TaskListView = memo(function TaskListView({
           </div>
         </div>
 
-        {/* Right: Quick Backlog Actions, Linked Notes, Priority, Due Date, Status, Edit */}
+        {/* Right: Quick Schedule & Backlog Actions, Linked Notes, Priority, Due Date, Status, Edit */}
         <div className="flex shrink-0 flex-wrap items-center gap-2 pl-6 md:pl-0">
-          {inBacklog ? (
+          {(!isDone && !task.dueDate) || inBacklog ? (
             <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => void onScheduleToday(task.id)}
-                title="Schedule for Today and move out of Backlog"
-                className="inline-flex h-6 items-center gap-1 rounded border border-primary/40 bg-primary/10 px-2 text-[11px] font-medium text-primary transition-colors hover:bg-primary/20 cursor-pointer"
-              >
-                <Calendar className="h-2.5 w-2.5" aria-hidden="true" />
-                <span>Today</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void onMoveToActive(task.id)}
-                title="Move to Active tasks"
-                className="inline-flex h-6 items-center gap-1 rounded border border-border bg-background px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
-              >
-                <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-                <span>Move to Active</span>
-              </button>
+              {!isDone && !task.dueDate ? (
+                <button
+                  type="button"
+                  onClick={() => void onScheduleToday(task.id)}
+                  title="Schedule for Today"
+                  className="inline-flex h-6 items-center gap-1 rounded border border-primary/40 bg-primary/10 px-2 text-[11px] font-medium text-primary transition-colors hover:bg-primary/20 cursor-pointer"
+                >
+                  <Calendar className="h-2.5 w-2.5" aria-hidden="true" />
+                  <span>Today</span>
+                </button>
+              ) : null}
+              {inBacklog ? (
+                <button
+                  type="button"
+                  onClick={() => void onMoveToActive(task.id)}
+                  title="Move to Active tasks"
+                  className="inline-flex h-6 items-center gap-1 rounded border border-border bg-background px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+                >
+                  <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                  <span>Move to Active</span>
+                </button>
+              ) : null}
             </div>
           ) : null}
 

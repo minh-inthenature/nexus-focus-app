@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   extendTaskDeadline,
   filterAndSortTasks,
@@ -15,12 +15,47 @@ import {
   validateTaskDates,
 } from '@/features/tasks/utils/taskFilters';
 import type { TaskRecord } from '@/services/storage/db';
+import { createTask, updateTask } from '@/services/storage/tasks.repository';
 import {
   mapRemoteTaskToLocal,
   upsertTaskRowToSupabase,
 } from '../conflictResolver';
 import { buildSyncPlan } from '../syncPlanner';
 import type { RemoteTaskMetadata, SyncChange } from '../syncTypes';
+
+const mockRepoState = vi.hoisted(() => ({
+  tasks: new Map<string, TaskRecord>(),
+  uuidCounter: 0,
+}));
+
+vi.mock('@/services/sync/syncQueue', () => ({
+  enqueueSyncChangeInTx: vi.fn().mockResolvedValue('queued'),
+  notifySyncQueueMutated: vi.fn(),
+}));
+
+vi.mock('@/services/storage/db', () => ({
+  createUuid: () => {
+    mockRepoState.uuidCounter += 1;
+    return `repo-task-${mockRepoState.uuidCounter}`;
+  },
+  db: {
+    tasks: {
+      add: async (record: TaskRecord) => {
+        mockRepoState.tasks.set(record.id, record);
+      },
+      get: async (id: string) => mockRepoState.tasks.get(id),
+      put: async (record: TaskRecord) => {
+        mockRepoState.tasks.set(record.id, record);
+      },
+    },
+    sync_changes: {},
+    transaction: async (
+      _mode: string,
+      _tables: unknown,
+      fn: () => Promise<unknown>,
+    ) => fn(),
+  },
+}));
 
 const TODAY = '2026-11-25';
 const YESTERDAY = '2026-11-24';
@@ -253,14 +288,14 @@ describe('Task validation, tags, and filter/sort helpers', () => {
       }),
     ];
 
-    expect(isTaskInBacklog(tasks[0]!)).toBe(true);
+    expect(isTaskInBacklog(tasks[0]!)).toBe(false);
     expect(isTaskInBacklog(tasks[1]!)).toBe(true);
     expect(isTaskInBacklog(tasks[2]!)).toBe(false);
     expect(isTaskInBacklog(tasks[3]!)).toBe(false);
 
     expect(
       filterAndSortTasks(tasks, { ...base, preset: 'backlog' }).map((t) => t.id),
-    ).toEqual(['backlog-explicit', 'backlog-unscheduled']);
+    ).toEqual(['backlog-explicit']);
 
     expect(
       filterAndSortTasks(tasks, { ...base, preset: 'today' }).map((t) => t.id),
@@ -268,7 +303,7 @@ describe('Task validation, tags, and filter/sort helpers', () => {
 
     expect(
       filterAndSortTasks(tasks, { ...base, preset: 'active' }).map((t) => t.id),
-    ).toEqual(['scheduled-today', 'active-no-date']);
+    ).toEqual(['scheduled-today', 'backlog-unscheduled', 'active-no-date']);
 
     expect(
       filterAndSortTasks(tasks, { ...base, preset: 'all' }),
@@ -633,8 +668,128 @@ describe('buildSyncPlan for Tasks (Supabase Hybrid Sync)', () => {
       status: 'todo',
       isBacklog: false,
     });
+    const unscheduledDefault = makeTask({
+      id: 'unscheduled-default',
+      status: 'todo',
+    });
 
     expect(isTaskInBacklog(movedToBacklog)).toBe(true);
     expect(isTaskInBacklog(movedOutOfBacklog)).toBe(false);
+    expect(isTaskInBacklog(unscheduledDefault)).toBe(false);
+  });
+});
+
+describe('Task repository & sync decoupling from dueDate', () => {
+  beforeEach(() => {
+    mockRepoState.tasks.clear();
+    mockRepoState.uuidCounter = 0;
+  });
+
+  it('creates unscheduled tasks as active TO DO by default and only sets backlog when explicitly requested', async () => {
+    const unscheduledTodo = await createTask({
+      title: 'Unscheduled To Do',
+      userId: 'user-1',
+    });
+    const explicitBacklog = await createTask({
+      title: 'Explicit Backlog',
+      userId: 'user-1',
+      isBacklog: true,
+    });
+
+    expect(unscheduledTodo.status).toBe('todo');
+    expect(unscheduledTodo.dueDate).toBeUndefined();
+    expect(unscheduledTodo.isBacklog).toBe(false);
+    expect(isTaskInBacklog(unscheduledTodo)).toBe(false);
+
+    expect(explicitBacklog.status).toBe('todo');
+    expect(explicitBacklog.isBacklog).toBe(true);
+    expect(isTaskInBacklog(explicitBacklog)).toBe(true);
+  });
+
+  it('keeps a task moved from Backlog to TO DO in TO DO across updates even without a dueDate', async () => {
+    const task = await createTask({
+      title: 'Backlog Item',
+      userId: 'user-1',
+      isBacklog: true,
+    });
+    expect(isTaskInBacklog(task)).toBe(true);
+
+    const movedToTodo = await updateTask(task.id, {
+      status: 'todo',
+      isBacklog: false,
+    });
+    expect(movedToTodo.status).toBe('todo');
+    expect(movedToTodo.dueDate).toBeUndefined();
+    expect(movedToTodo.isBacklog).toBe(false);
+    expect(isTaskInBacklog(movedToTodo)).toBe(false);
+
+    const updatedWithoutDate = await updateTask(task.id, {
+      title: 'Still To Do',
+      dueDate: null,
+    });
+    expect(updatedWithoutDate.status).toBe('todo');
+    expect(updatedWithoutDate.isBacklog).toBe(false);
+    expect(isTaskInBacklog(updatedWithoutDate)).toBe(false);
+  });
+
+  it('preserves status todo and non-backlog classification across Supabase upsert and remote mapping without dueDate', async () => {
+    const upsertCalls: Record<string, unknown>[] = [];
+    const mockClient = {
+      from: vi.fn().mockImplementation(() => ({
+        upsert: (payload: Record<string, unknown>) => {
+          upsertCalls.push(payload);
+          return {
+            select: () => ({
+              single: async () => ({
+                data: { updated_at: NOW_ISO, revision: 1 },
+                error: null,
+              }),
+            }),
+          };
+        },
+      })),
+    };
+
+    const unscheduledTodo = makeTask({
+      id: 'sync-todo-no-date',
+      status: 'todo',
+      isBacklog: false,
+    });
+
+    await upsertTaskRowToSupabase(
+      mockClient as never,
+      unscheduledTodo,
+      'user-1',
+    );
+    expect(upsertCalls[0]).toMatchObject({
+      id: 'sync-todo-no-date',
+      status: 'todo',
+      due_date: null,
+      is_backlog: false,
+    });
+
+    const mappedExplicitFalse = mapRemoteTaskToLocal(
+      makeRemoteTask({
+        id: 'sync-todo-no-date',
+        status: 'todo',
+        dueDate: null,
+        isBacklog: false,
+      }),
+      'user-1',
+    );
+    expect(mappedExplicitFalse.status).toBe('todo');
+    expect(mappedExplicitFalse.isBacklog).toBe(false);
+    expect(isTaskInBacklog(mappedExplicitFalse)).toBe(false);
+
+    const mappedOmittedBacklog = mapRemoteTaskToLocal(
+      makeRemoteTask({
+        id: 'sync-todo-omitted',
+        status: 'todo',
+        dueDate: null,
+      }),
+      'user-1',
+    );
+    expect(mappedOmittedBacklog.status).toBe('todo');
+    expect(isTaskInBacklog(mappedOmittedBacklog)).toBe(false);
   });
 });

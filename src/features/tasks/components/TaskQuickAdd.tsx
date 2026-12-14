@@ -38,7 +38,7 @@ export function TaskQuickAdd({
 
     setSubmitting(true);
     try {
-      const isBacklog = defaultBacklog || !dueDate;
+      const isBacklog = defaultBacklog;
       await onCreate({
         title: parsed.title,
         priority,

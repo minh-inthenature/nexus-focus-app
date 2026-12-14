@@ -99,12 +99,11 @@ export function normalizeTaskTags(tags: readonly string[]): string[] {
 }
 
 /**
- * Returns true when an uncompleted task is unscheduled or explicitly marked as Backlog.
+ * Returns true when an uncompleted task is explicitly marked as Backlog.
  */
 export function isTaskInBacklog(task: TaskRecord): boolean {
   if (task.status === 'done') return false;
-  if (task.isBacklog === true) return true;
-  return !task.dueDate && task.isBacklog !== false;
+  return task.isBacklog === true;
 }
 
 export function isTaskOverdue(

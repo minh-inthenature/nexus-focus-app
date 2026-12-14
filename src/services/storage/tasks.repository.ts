@@ -126,8 +126,7 @@ export async function createTask(input: CreateTaskInput): Promise<TaskRecord> {
   const description = input.description?.trim() || undefined;
   const category = input.category?.trim() || undefined;
   const group = input.group?.trim() || undefined;
-  const isBacklog =
-    input.isBacklog !== undefined ? Boolean(input.isBacklog) : !dueDate;
+  const isBacklog = Boolean(input.isBacklog);
   const isStarred = Boolean(input.isStarred);
   const skillId = input.skill_id ?? undefined;
   const topicId = input.topic_id ?? undefined;
@@ -250,13 +249,7 @@ export async function updateTask(
       const nextIsBacklog =
         patch.isBacklog !== undefined
           ? Boolean(patch.isBacklog)
-          : patch.dueDate !== undefined
-            ? !nextDueDate
-              ? existing.isBacklog ?? true
-              : !existing.dueDate && nextDueDate
-                ? false
-                : existing.isBacklog
-            : existing.isBacklog;
+          : existing.isBacklog ?? false;
 
       const nextIsStarred =
         patch.isStarred !== undefined

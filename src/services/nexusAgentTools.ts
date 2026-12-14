@@ -689,7 +689,7 @@ export async function executeNexusAgentTool(
           tags: normalizeTaskTags([]),
           ...(category ? { category } : {}),
           ...(group ? { group } : {}),
-          isBacklog: !dueDate,
+          isBacklog: false,
           isStarred: false,
           linkedNoteIds,
           ...(skillId ? { skill_id: skillId } : {}),

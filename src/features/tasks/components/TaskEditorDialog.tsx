@@ -137,10 +137,7 @@ export function TaskEditorDialog({
       setGroup(task.group ?? '');
       setSkillId(task.skill_id ?? '');
       setTopicId(task.topic_id ?? '');
-      setIsBacklog(
-        task.status !== 'done' &&
-          (Boolean(task.isBacklog) || (!task.dueDate && task.isBacklog !== false)),
-      );
+      setIsBacklog(task.status !== 'done' && task.isBacklog === true);
       setIsStarred(Boolean(task.isStarred));
       setTags([...task.tags]);
       setLinkedNoteIds([...task.linkedNoteIds]);
@@ -158,7 +155,7 @@ export function TaskEditorDialog({
       setGroup(prefillGroup ?? '');
       setSkillId('');
       setTopicId('');
-      setIsBacklog(prefillBacklog || !prefillDueDate);
+      setIsBacklog(prefillBacklog);
       setIsStarred(false);
       setTags([]);
       setLinkedNoteIds([...prefillLinkedNoteIds]);
@@ -496,7 +493,9 @@ export function TaskEditorDialog({
                       type="button"
                       onClick={() => {
                         setDueDate(preset.value);
-                        setIsBacklog(preset.value === '');
+                        if (preset.value) {
+                          setIsBacklog(false);
+                        }
                       }}
                       aria-pressed={active}
                       className={cn(
