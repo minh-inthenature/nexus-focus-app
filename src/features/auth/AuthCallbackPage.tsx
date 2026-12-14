@@ -35,17 +35,40 @@ export function AuthCallbackPage() {
     }
 
     const code = searchParams.get('code');
+    const consumePostLoginRedirect = () => {
+      try {
+        const stored = sessionStorage.getItem('nexus_post_login_redirect');
+        if (stored && stored.startsWith('/') && !stored.startsWith('//')) {
+          sessionStorage.removeItem('nexus_post_login_redirect');
+          return stored;
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      return '/';
+    };
+
     void completeOAuthCallback(code).then(() => {
       const nextStatus = useAuthStore.getState().status;
       if (nextStatus === 'authenticated') {
-        navigate('/', { replace: true });
+        navigate(consumePostLoginRedirect(), { replace: true });
       }
     });
   }, [searchParams, completeOAuthCallback, navigate]);
 
   useEffect(() => {
     if (status === 'authenticated') {
-      navigate('/', { replace: true });
+      let target = '/';
+      try {
+        const stored = sessionStorage.getItem('nexus_post_login_redirect');
+        if (stored && stored.startsWith('/') && !stored.startsWith('//')) {
+          sessionStorage.removeItem('nexus_post_login_redirect');
+          target = stored;
+        }
+      } catch {
+        target = '/';
+      }
+      navigate(target, { replace: true });
     }
   }, [status, navigate]);
 

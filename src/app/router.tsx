@@ -26,6 +26,11 @@ const GoogleCalendarCallbackPage = lazy(() =>
     default: m.GoogleCalendarCallbackPage,
   })),
 );
+const OAuthConsentPage = lazy(() =>
+  import('@/features/auth/OAuthConsentPage').then((m) => ({
+    default: m.OAuthConsentPage,
+  })),
+);
 const NotesPage = lazy(() =>
   import('@/features/notes/NotesPage').then((m) => ({ default: m.NotesPage })),
 );
@@ -116,6 +121,14 @@ export const router = createBrowserRouter([
     element: (
       <LazyRoute label="Connecting Google Calendar…">
         <GoogleCalendarCallbackPage />
+      </LazyRoute>
+    ),
+  },
+  {
+    path: '/oauth/consent',
+    element: (
+      <LazyRoute label="Loading authorization…">
+        <OAuthConsentPage />
       </LazyRoute>
     ),
   },

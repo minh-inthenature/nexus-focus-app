@@ -57,8 +57,22 @@ export function LoginPage() {
   const enterLocalMode = useAuthStore((state) => state.enterLocalMode);
 
   const fromState = (location.state as { from?: string } | null)?.from;
+  let storedRedirect: string | null = null;
+  try {
+    storedRedirect = sessionStorage.getItem('nexus_post_login_redirect');
+  } catch {
+    storedRedirect = null;
+  }
+  const safeStored =
+    storedRedirect && storedRedirect.startsWith('/') && !storedRedirect.startsWith('//')
+      ? storedRedirect
+      : null;
   const destination =
-    fromState && fromState !== '/login' ? fromState : '/';
+    fromState && fromState !== '/login'
+      ? fromState
+      : safeStored && safeStored !== '/login'
+        ? safeStored
+        : '/';
 
   if (status === 'loading') {
     return (
@@ -68,7 +82,18 @@ export function LoginPage() {
     );
   }
 
-  if (status === 'authenticated' || localMode) {
+  if (status === 'authenticated') {
+    if (safeStored) {
+      try {
+        sessionStorage.removeItem('nexus_post_login_redirect');
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    return <Navigate to={destination} replace />;
+  }
+
+  if (localMode && !destination.startsWith('/oauth/consent')) {
     return <Navigate to={destination} replace />;
   }
 
