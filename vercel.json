@@ -30,7 +30,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!assets/|icons/|sw\\.js|manifest\\.webmanifest|favicon\\.svg).*)",
+      "source": "/((?!assets/|icons/|sw\\.js|manifest\\.webmanifest|favicon\\.svg|[^/]+\\.wasm).*)",
       "destination": "/index.html"
     }
   ]

@@ -20,15 +20,17 @@ let sqlJsPromise: Promise<SqlJsStatic> | null = null;
 function getSqlJs(): Promise<SqlJsStatic> {
   if (!sqlJsPromise) {
     sqlJsPromise = import('sql.js')
-      .then((mod) => {
+      .then(async (mod) => {
         const initSqlJs = (mod.default ?? mod) as (config?: {
           locateFile?: (file: string) => string;
         }) => Promise<SqlJsStatic>;
 
         if (typeof window !== 'undefined') {
-          const base = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
+          const { default: wasmUrl } = await import(
+            'sql.js/dist/sql-wasm-browser.wasm?url'
+          );
           return initSqlJs({
-            locateFile: (file: string) => `${base}${file}`,
+            locateFile: () => wasmUrl,
           });
         }
 
