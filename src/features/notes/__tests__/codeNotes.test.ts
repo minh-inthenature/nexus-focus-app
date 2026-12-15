@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { analyzeCodeDiagnostics } from '@/features/notes/utils/codeDiagnostics';
 import {
   countLinesAndChars,
@@ -8,6 +8,11 @@ import {
   swapCodeTitleExtension,
 } from '@/features/notes/utils/codeNote';
 import { runSqlInSandbox } from '@/features/notes/utils/sqlRunner';
+import {
+  isCompiledRunnableLanguage,
+  PISTON_EXECUTE_URL,
+  runCompiledCode,
+} from '@/features/notes/utils/codeRunner';
 
 describe('codeNote utilities', () => {
   it('detects supported code languages from note titles and extensions', () => {
@@ -188,5 +193,162 @@ describe('runSqlInSandbox', () => {
     expect(first.ok).toBe(true);
     expect(second.ok).toBe(true);
     expect(second.tables[0]?.rows).toEqual([[42]]);
+  });
+});
+
+describe('runCompiledCode (Piston API)', () => {
+  it('recognizes C++ and C as compiled runnable languages', () => {
+    expect(isCompiledRunnableLanguage('cpp')).toBe(true);
+    expect(isCompiledRunnableLanguage('c')).toBe(true);
+    expect(isCompiledRunnableLanguage('sql')).toBe(false);
+    expect(isCompiledRunnableLanguage('python')).toBe(false);
+  });
+
+  it('sends C++ payload with stdin and returns stdout on success', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          language: 'c++',
+          version: '10.2.0',
+          compile: { code: 0, stdout: '', stderr: '' },
+          run: { code: 0, stdout: 'Sum: 15\n', stderr: '' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const res = await runCompiledCode({
+      language: 'cpp',
+      code: '#include <iostream>\nint main(){int a,b;std::cin>>a>>b;std::cout<<"Sum: "<<a+b<<"\\n";}',
+      stdin: '7 8\n',
+      fileName: 'sum.cpp',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(PISTON_EXECUTE_URL);
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      language: 'c++',
+      version: '*',
+      stdin: '7 8\n',
+      files: [{ name: 'sum.cpp' }],
+    });
+    expect(res).toMatchObject({
+      ok: true,
+      stage: 'run',
+      stdout: 'Sum: 15\n',
+      stderr: '',
+      exitCode: 0,
+      languageVersion: '10.2.0',
+    });
+  });
+
+  it('sends C payload with language "c" and forwards stdin', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          language: 'c',
+          version: '10.2.0',
+          run: { code: 0, stdout: '42\n', stderr: '' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const res = await runCompiledCode({
+      language: 'c',
+      code: '#include <stdio.h>\nint main(void){int x;scanf("%d",&x);printf("%d\\n",x);return 0;}',
+      stdin: '42\n',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      language: 'c',
+      version: '*',
+      stdin: '42\n',
+      files: [{ name: 'main.c' }],
+    });
+    expect(res.ok).toBe(true);
+    expect(res.stdout).toBe('42\n');
+  });
+
+  it('reports compile stage errors when compilation fails', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          language: 'c++',
+          version: '10.2.0',
+          compile: {
+            code: 1,
+            stdout: '',
+            stderr: "main.cpp:4:3: error: expected ';' before 'return'",
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const res = await runCompiledCode({
+      language: 'cpp',
+      code: 'int main() { int x = 1 return 0; }',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    expect(res.ok).toBe(false);
+    expect(res.stage).toBe('compile');
+    expect(res.exitCode).toBe(1);
+    expect(res.stderr).toContain("expected ';'");
+  });
+
+  it('reports runtime errors while preserving stdout and stderr', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          language: 'c++',
+          version: '10.2.0',
+          compile: { code: 0, stdout: '', stderr: '' },
+          run: {
+            code: 139,
+            signal: 'SIGSEGV',
+            stdout: 'partial\n',
+            stderr: 'Segmentation fault',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const res = await runCompiledCode({
+      language: 'cpp',
+      code: 'int main() { return 0; }',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    expect(res.ok).toBe(false);
+    expect(res.stage).toBe('run');
+    expect(res.stdout).toBe('partial\n');
+    expect(res.stderr).toBe('Segmentation fault');
+    expect(res.signal).toBe('SIGSEGV');
+  });
+
+  it('reports network stage errors when Piston returns non-2xx HTTP status', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ message: 'Rate limit exceeded' }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    const res = await runCompiledCode({
+      language: 'cpp',
+      code: 'int main() { return 0; }',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    expect(res.ok).toBe(false);
+    expect(res.stage).toBe('network');
+    expect(res.error).toBe('Rate limit exceeded');
   });
 });

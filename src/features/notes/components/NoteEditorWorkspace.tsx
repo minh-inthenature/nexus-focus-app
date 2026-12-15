@@ -30,6 +30,11 @@ import {
   type SqlExecutionResult,
 } from '@/features/notes/utils/sqlRunner';
 import {
+  isCompiledRunnableLanguage,
+  runCompiledCode,
+  type CodeExecutionResult,
+} from '@/features/notes/utils/codeRunner';
+import {
   countWordsAndChars,
   extractAttachmentIds,
   extractTags,
@@ -57,6 +62,7 @@ import { MarkdownEditor, type MarkdownEditorHandle } from './MarkdownEditor';
 import { MarkdownPreview } from './MarkdownPreview';
 import { NoteTopBar } from './NoteTopBar';
 import { SqlOutputPanel } from './SqlOutputPanel';
+import { CodeOutputPanel } from './CodeOutputPanel';
 
 const LazyCodeNoteEditor = lazy(() =>
   import('./CodeNoteEditor').then((m) => ({ default: m.CodeNoteEditor })),
@@ -159,6 +165,9 @@ export function NoteEditorWorkspace({
   );
   const [sqlRunning, setSqlRunning] = useState(false);
   const [sqlResult, setSqlResult] = useState<SqlExecutionResult | null>(null);
+  const [codeRunning, setCodeRunning] = useState(false);
+  const [codeResult, setCodeResult] = useState<CodeExecutionResult | null>(null);
+  const [codeStdin, setCodeStdin] = useState('');
   const [editingDiagram, setEditingDiagram] =
     useState<EditingDiagramState | null>(null);
   const [ambiguousLink, setAmbiguousLink] = useState<{
@@ -362,18 +371,42 @@ export function NoteEditorWorkspace({
 
   useEffect(() => {
     setSqlResult(null);
+    setCodeResult(null);
   }, [note.id, codeLanguage]);
 
-  const handleRunSql = useCallback(async () => {
-    if (sqlRunning) return;
-    setSqlRunning(true);
-    try {
-      const res = await runSqlInSandbox(draftContent);
-      setSqlResult(res);
-    } finally {
-      setSqlRunning(false);
+  useEffect(() => {
+    setCodeStdin('');
+  }, [note.id]);
+
+  const handleRunCode = useCallback(async () => {
+    if (codeLanguage === 'sql') {
+      if (sqlRunning) return;
+      setSqlRunning(true);
+      try {
+        const res = await runSqlInSandbox(draftContent);
+        setSqlResult(res);
+      } finally {
+        setSqlRunning(false);
+      }
+      return;
     }
-  }, [draftContent, sqlRunning]);
+
+    if (isCompiledRunnableLanguage(codeLanguage)) {
+      if (codeRunning) return;
+      setCodeRunning(true);
+      try {
+        const res = await runCompiledCode({
+          language: codeLanguage,
+          code: draftContent,
+          stdin: codeStdin,
+          fileName: note.title,
+        });
+        setCodeResult(res);
+      } finally {
+        setCodeRunning(false);
+      }
+    }
+  }, [codeLanguage, draftContent, sqlRunning, codeRunning, codeStdin, note.title]);
 
   const handleEditorChange = useCallback(
     (nextValue: string) => {
@@ -560,10 +593,12 @@ export function NoteEditorWorkspace({
           onJumpToLocation={(line, column) =>
             codeEditorRef.current?.jumpToLocation(line, column)
           }
-          onRunSql={
-            codeLanguage === 'sql' ? () => void handleRunSql() : undefined
+          onRunCode={
+            codeLanguage === 'sql' || isCompiledRunnableLanguage(codeLanguage)
+              ? () => void handleRunCode()
+              : undefined
           }
-          sqlRunning={sqlRunning}
+          codeRunning={sqlRunning || codeRunning}
         />
       ) : textMode ? null : editorMode === 'edit' ? (
         <EditorToolbar
@@ -660,6 +695,15 @@ export function NoteEditorWorkspace({
                   running={sqlRunning}
                   result={sqlResult}
                   onClear={() => setSqlResult(null)}
+                />
+              ) : isCompiledRunnableLanguage(codeLanguage) ? (
+                <CodeOutputPanel
+                  language={codeLanguage}
+                  stdin={codeStdin}
+                  onChangeStdin={setCodeStdin}
+                  running={codeRunning}
+                  result={codeResult}
+                  onClearOutput={() => setCodeResult(null)}
                 />
               ) : null}
             </>

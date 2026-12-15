@@ -20,8 +20,8 @@ export interface CodeToolbarProps {
   diagnostics: CodeDiagnosticsSummary;
   onChangeLanguage: (language: CodeLanguage) => void;
   onJumpToLocation: (line: number, column: number) => void;
-  onRunSql?: () => void;
-  sqlRunning?: boolean;
+  onRunCode?: () => void;
+  codeRunning?: boolean;
 }
 
 /**
@@ -35,8 +35,8 @@ export function CodeToolbar({
   diagnostics,
   onChangeLanguage,
   onJumpToLocation,
-  onRunSql,
-  sqlRunning = false,
+  onRunCode,
+  codeRunning = false,
 }: CodeToolbarProps) {
   const [copied, setCopied] = useState(false);
   const [issuesOpen, setIssuesOpen] = useState(false);
@@ -227,21 +227,26 @@ export function CodeToolbar({
           )}
         </button>
 
-        {language === 'sql' && onRunSql ? (
+        {(language === 'sql' || language === 'cpp' || language === 'c') &&
+        onRunCode ? (
           <button
             type="button"
-            onClick={onRunSql}
-            disabled={sqlRunning}
-            data-testid="run-sql-button"
-            aria-label={sqlRunning ? 'Running SQL' : 'Run SQL'}
+            onClick={onRunCode}
+            disabled={codeRunning}
+            data-testid="run-code-button"
+            aria-label={
+              codeRunning
+                ? `Running ${language.toUpperCase()}`
+                : `Run ${language.toUpperCase()}`
+            }
             className="inline-flex h-7 items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 text-xs font-medium text-emerald-500 transition-colors hover:bg-emerald-500/25 disabled:opacity-60 cursor-pointer"
           >
-            {sqlRunning ? (
+            {codeRunning ? (
               <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
             ) : (
               <Play className="h-3 w-3 fill-current" aria-hidden="true" />
             )}
-            <span>{sqlRunning ? 'Running…' : 'Run'}</span>
+            <span>{codeRunning ? 'Running…' : 'Run'}</span>
           </button>
         ) : null}
       </div>
