@@ -85,6 +85,31 @@ int main(void) {
 }
 `,
   },
+  {
+    id: 'sql',
+    label: 'SQL',
+    badge: 'SQL',
+    ext: '.sql',
+    defaultTitle: 'untitled.sql',
+    monacoId: 'sql',
+    starterCode: `-- SQLite In-Memory Sandbox
+CREATE TABLE students (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  major TEXT NOT NULL,
+  gpa REAL NOT NULL
+);
+
+INSERT INTO students (name, major, gpa) VALUES
+  ('Alice', 'Computer Science', 3.9),
+  ('Bob', 'Mathematics', 3.7),
+  ('Charlie', 'Physics', 3.85);
+
+SELECT id, name, major, gpa
+FROM students
+ORDER BY gpa DESC;
+`,
+  },
 ] as const;
 
 const LANGUAGE_MAP: ReadonlyMap<CodeLanguage, CodeLanguageMeta> = new Map(
@@ -110,6 +135,7 @@ const CODE_EXTENSION_MAP: Readonly<Record<string, CodeLanguage>> = {
   jsx: 'javascript',
   mjs: 'javascript',
   cjs: 'javascript',
+  sql: 'sql',
 };
 
 const C_PREPROCESSOR_KEYWORDS = new Set<string>([

@@ -24,7 +24,8 @@ export type CodeLanguage =
   | 'python'
   | 'c'
   | 'typescript'
-  | 'javascript';
+  | 'javascript'
+  | 'sql';
 
 export interface NoteRecord {
   readonly id: EntityId;

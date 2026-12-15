@@ -26,6 +26,10 @@ import {
   isCodeNote,
 } from '@/features/notes/utils/codeNote';
 import {
+  runSqlInSandbox,
+  type SqlExecutionResult,
+} from '@/features/notes/utils/sqlRunner';
+import {
   countWordsAndChars,
   extractAttachmentIds,
   extractTags,
@@ -52,6 +56,7 @@ import { LinkedTasksPanel } from './LinkedTasksPanel';
 import { MarkdownEditor, type MarkdownEditorHandle } from './MarkdownEditor';
 import { MarkdownPreview } from './MarkdownPreview';
 import { NoteTopBar } from './NoteTopBar';
+import { SqlOutputPanel } from './SqlOutputPanel';
 
 const LazyCodeNoteEditor = lazy(() =>
   import('./CodeNoteEditor').then((m) => ({ default: m.CodeNoteEditor })),
@@ -152,6 +157,8 @@ export function NoteEditorWorkspace({
   const [codeDiagnostics, setCodeDiagnostics] = useState<CodeDiagnosticsSummary>(
     INITIAL_DIAGNOSTICS,
   );
+  const [sqlRunning, setSqlRunning] = useState(false);
+  const [sqlResult, setSqlResult] = useState<SqlExecutionResult | null>(null);
   const [editingDiagram, setEditingDiagram] =
     useState<EditingDiagramState | null>(null);
   const [ambiguousLink, setAmbiguousLink] = useState<{
@@ -353,6 +360,21 @@ export function NoteEditorWorkspace({
     [codeLanguage],
   );
 
+  useEffect(() => {
+    setSqlResult(null);
+  }, [note.id, codeLanguage]);
+
+  const handleRunSql = useCallback(async () => {
+    if (sqlRunning) return;
+    setSqlRunning(true);
+    try {
+      const res = await runSqlInSandbox(draftContent);
+      setSqlResult(res);
+    } finally {
+      setSqlRunning(false);
+    }
+  }, [draftContent, sqlRunning]);
+
   const handleEditorChange = useCallback(
     (nextValue: string) => {
       setDraftContent(nextValue);
@@ -538,6 +560,10 @@ export function NoteEditorWorkspace({
           onJumpToLocation={(line, column) =>
             codeEditorRef.current?.jumpToLocation(line, column)
           }
+          onRunSql={
+            codeLanguage === 'sql' ? () => void handleRunSql() : undefined
+          }
+          sqlRunning={sqlRunning}
         />
       ) : textMode ? null : editorMode === 'edit' ? (
         <EditorToolbar
@@ -612,6 +638,7 @@ export function NoteEditorWorkspace({
                 onCreateTaskFromSelection={handleCreateTaskFromSelection}
               />
             ) : codeMode ? (
+              <>
               <Suspense
                 fallback={
                   <div className="flex h-[460px] items-center justify-center rounded-lg border border-border/60 bg-[#111614] text-xs text-[#7E8B85]">
@@ -628,6 +655,14 @@ export function NoteEditorWorkspace({
                   onDiagnosticsChange={setCodeDiagnostics}
                 />
               </Suspense>
+              {codeLanguage === 'sql' ? (
+                <SqlOutputPanel
+                  running={sqlRunning}
+                  result={sqlResult}
+                  onClear={() => setSqlResult(null)}
+                />
+              ) : null}
+            </>
             ) : editorMode === 'edit' ? (
               <MarkdownEditor
                 ref={editorRef}

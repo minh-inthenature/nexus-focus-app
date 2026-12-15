@@ -4,8 +4,10 @@ import {
   countLinesAndChars,
   detectCodeLanguageFromTitle,
   extractCodeTags,
+  getCodeLanguageMeta,
   swapCodeTitleExtension,
 } from '@/features/notes/utils/codeNote';
+import { runSqlInSandbox } from '@/features/notes/utils/sqlRunner';
 
 describe('codeNote utilities', () => {
   it('detects supported code languages from note titles and extensions', () => {
@@ -15,6 +17,7 @@ describe('codeNote utilities', () => {
     expect(detectCodeLanguageFromTitle('kernel.c')).toBe('c');
     expect(detectCodeLanguageFromTitle('solver.ts')).toBe('typescript');
     expect(detectCodeLanguageFromTitle('helper.jsx')).toBe('javascript');
+    expect(detectCodeLanguageFromTitle('schema.sql')).toBe('sql');
     expect(detectCodeLanguageFromTitle('architecture.md')).toBeNull();
     expect(detectCodeLanguageFromTitle('Plain Note Title')).toBeNull();
   });
@@ -26,6 +29,13 @@ describe('codeNote utilities', () => {
     expect(swapCodeTitleExtension('Notes Without Ext', 'typescript')).toBe(
       'Notes Without Ext',
     );
+    expect(swapCodeTitleExtension('query.py', 'sql')).toBe('query.sql');
+    expect(getCodeLanguageMeta('sql')).toMatchObject({
+      id: 'sql',
+      ext: '.sql',
+      monacoId: 'sql',
+      defaultTitle: 'untitled.sql',
+    });
   });
 
   it('computes line and character counts accurately', () => {
@@ -97,5 +107,86 @@ int main(void) {
       [],
     );
     expect(analyzeCodeDiagnostics('const x = (;', 'javascript')).toEqual([]);
+    expect(
+      analyzeCodeDiagnostics(
+        "SELECT * FROM users WHERE name = 'unclosed; -- comment",
+        'sql',
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe('runSqlInSandbox', () => {
+  it('executes the SQL starter template and returns a result table', async () => {
+    const starter = getCodeLanguageMeta('sql').starterCode;
+    const res = await runSqlInSandbox(starter);
+
+    expect(res.ok).toBe(true);
+    expect(res.error).toBeUndefined();
+    expect(res.tables).toHaveLength(1);
+    expect(res.tables[0]?.columns).toEqual(['id', 'name', 'major', 'gpa']);
+    expect(res.tables[0]?.rows).toEqual([
+      [1, 'Alice', 'Computer Science', 3.9],
+      [3, 'Charlie', 'Physics', 3.85],
+      [2, 'Bob', 'Mathematics', 3.7],
+    ]);
+  });
+
+  it('supports multiple SELECT statements returning multiple tables in order', async () => {
+    const res = await runSqlInSandbox(`
+      CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT);
+      INSERT INTO items (label) VALUES ('alpha'), ('beta');
+      SELECT id, label FROM items ORDER BY id ASC;
+      SELECT COUNT(*) AS total FROM items;
+    `);
+
+    expect(res.ok).toBe(true);
+    expect(res.tables).toHaveLength(2);
+    expect(res.tables[0]).toEqual({
+      columns: ['id', 'label'],
+      rows: [
+        [1, 'alpha'],
+        [2, 'beta'],
+      ],
+    });
+    expect(res.tables[1]).toEqual({
+      columns: ['total'],
+      rows: [[2]],
+    });
+  });
+
+  it('returns a success message for non-returning DDL/DML statements', async () => {
+    const res = await runSqlInSandbox(`
+      CREATE TABLE logs (id INTEGER PRIMARY KEY, note TEXT);
+      INSERT INTO logs (note) VALUES ('first');
+      UPDATE logs SET note = 'updated' WHERE id = 1;
+      DELETE FROM logs WHERE id = 1;
+    `);
+
+    expect(res.ok).toBe(true);
+    expect(res.tables).toEqual([]);
+    expect(res.message).toBe('Query executed successfully');
+  });
+
+  it('returns a clear error message on SQL syntax or runtime errors', async () => {
+    const res = await runSqlInSandbox('SELEC * FROM missing_table;');
+
+    expect(res.ok).toBe(false);
+    expect(res.tables).toEqual([]);
+    expect(res.error).toBeTruthy();
+  });
+
+  it('uses a fresh in-memory database on each run', async () => {
+    const script = `
+      CREATE TABLE session_test (id INTEGER PRIMARY KEY);
+      INSERT INTO session_test (id) VALUES (42);
+      SELECT id FROM session_test;
+    `;
+    const first = await runSqlInSandbox(script);
+    const second = await runSqlInSandbox(script);
+
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    expect(second.tables[0]?.rows).toEqual([[42]]);
   });
 });

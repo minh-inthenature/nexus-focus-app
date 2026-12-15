@@ -7,6 +7,7 @@ import {
   Code2,
   Copy,
   Loader2,
+  Play,
 } from 'lucide-react';
 import type { CodeDiagnosticsSummary } from '@/features/notes/hooks/useCodeDiagnostics';
 import { CODE_LANGUAGES } from '@/features/notes/utils/codeNote';
@@ -19,6 +20,8 @@ export interface CodeToolbarProps {
   diagnostics: CodeDiagnosticsSummary;
   onChangeLanguage: (language: CodeLanguage) => void;
   onJumpToLocation: (line: number, column: number) => void;
+  onRunSql?: () => void;
+  sqlRunning?: boolean;
 }
 
 /**
@@ -32,6 +35,8 @@ export function CodeToolbar({
   diagnostics,
   onChangeLanguage,
   onJumpToLocation,
+  onRunSql,
+  sqlRunning = false,
 }: CodeToolbarProps) {
   const [copied, setCopied] = useState(false);
   const [issuesOpen, setIssuesOpen] = useState(false);
@@ -221,6 +226,24 @@ export function CodeToolbar({
             </>
           )}
         </button>
+
+        {language === 'sql' && onRunSql ? (
+          <button
+            type="button"
+            onClick={onRunSql}
+            disabled={sqlRunning}
+            data-testid="run-sql-button"
+            aria-label={sqlRunning ? 'Running SQL' : 'Run SQL'}
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 text-xs font-medium text-emerald-500 transition-colors hover:bg-emerald-500/25 disabled:opacity-60 cursor-pointer"
+          >
+            {sqlRunning ? (
+              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+            ) : (
+              <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+            )}
+            <span>{sqlRunning ? 'Running…' : 'Run'}</span>
+          </button>
+        ) : null}
       </div>
     </div>
   );

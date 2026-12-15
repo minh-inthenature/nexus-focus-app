@@ -302,7 +302,7 @@ export async function createNote(
           : noteType === 'text'
             ? 'Untitled.txt'
             : noteType === 'code'
-              ? `untitled.${noteLanguage === 'cpp' ? 'cpp' : noteLanguage === 'python' ? 'py' : noteLanguage === 'typescript' ? 'ts' : noteLanguage === 'javascript' ? 'js' : 'c'}`
+              ? `untitled.${noteLanguage === 'cpp' ? 'cpp' : noteLanguage === 'python' ? 'py' : noteLanguage === 'typescript' ? 'ts' : noteLanguage === 'javascript' ? 'js' : noteLanguage === 'sql' ? 'sql' : 'c'}`
               : 'Untitled Note';
       const resolvedContent =
         noteType === 'canvas' && !input.content?.trim()

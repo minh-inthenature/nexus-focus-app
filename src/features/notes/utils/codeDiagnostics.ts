@@ -96,7 +96,11 @@ export function analyzeCodeDiagnostics(
   code: string,
   language: CodeLanguage,
 ): CodeDiagnostic[] {
-  if (language === 'typescript' || language === 'javascript') {
+  if (
+    language === 'typescript' ||
+    language === 'javascript' ||
+    language === 'sql'
+  ) {
     return [];
   }
 
