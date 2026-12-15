@@ -22,25 +22,21 @@ export interface RunCompiledCodeOptions {
   readonly fetchImpl?: typeof fetch;
 }
 
-interface PistonStageOutput {
-  readonly stdout?: string;
-  readonly stderr?: string;
-  readonly output?: string;
-  readonly code?: number | null;
-  readonly signal?: string | null;
-}
-
-interface PistonExecuteResponse {
-  readonly language?: string;
-  readonly version?: string;
-  readonly compile?: PistonStageOutput;
-  readonly run?: PistonStageOutput;
+interface WandboxCompileResponse {
+  readonly status?: string | number;
+  readonly signal?: string;
+  readonly compiler_output?: string;
+  readonly compiler_error?: string;
+  readonly compiler_message?: string;
+  readonly program_output?: string;
+  readonly program_error?: string;
+  readonly program_message?: string;
   readonly message?: string;
 }
 
-export const PISTON_EXECUTE_URL =
-  (import.meta.env.VITE_PISTON_API_URL as string | undefined) ||
-  'https://emkc.org/api/v2/piston/execute';
+export const WANDBOX_COMPILE_URL =
+  (import.meta.env.VITE_WANDBOX_API_URL as string | undefined) ||
+  'https://wandbox.org/api/compile.json';
 
 const REQUEST_TIMEOUT_MS = 20_000;
 
@@ -51,7 +47,7 @@ export function isCompiledRunnableLanguage(
 }
 
 /**
- * Compiles and executes C++ or C source code remotely via the Piston API,
+ * Compiles and executes C++ or C source code remotely via the keyless Wandbox API,
  * returning structured compile/runtime stdout, stderr, exit code, and timing.
  */
 export async function runCompiledCode(
@@ -70,6 +66,7 @@ export async function runCompiledCode(
   }
 
   const fetchFn = options.fetchImpl ?? fetch;
+  const compiler = options.language === 'cpp' ? 'gcc-head' : 'gcc-head-c';
   const start = performance.now();
   const controller = new AbortController();
   const timer = globalThis.setTimeout(
@@ -78,26 +75,16 @@ export async function runCompiledCode(
   );
 
   try {
-    const response = await fetchFn(PISTON_EXECUTE_URL, {
+    const response = await fetchFn(WANDBOX_COMPILE_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
       signal: controller.signal,
       body: JSON.stringify({
-        language: options.language === 'cpp' ? 'c++' : 'c',
-        version: '*',
-        files: [
-          {
-            name:
-              options.fileName?.trim() ||
-              (options.language === 'cpp' ? 'main.cpp' : 'main.c'),
-            content: options.code,
-          },
-        ],
+        code: options.code,
+        compiler,
         stdin: options.stdin ?? '',
-        compile_timeout: 10000,
-        run_timeout: 5000,
       }),
     });
 
@@ -124,40 +111,49 @@ export async function runCompiledCode(
       };
     }
 
-    const data = (await response.json()) as PistonExecuteResponse;
-    const compile = data.compile;
+    const data = (await response.json()) as WandboxCompileResponse;
+    const rawStatus = data.status;
+    const exitCode =
+      rawStatus !== undefined &&
+      rawStatus !== '' &&
+      Number.isFinite(Number(rawStatus))
+        ? Number(rawStatus)
+        : null;
+    const signal = data.signal || null;
+    const compilerError = (
+      data.compiler_error ||
+      data.compiler_message ||
+      ''
+    ).trim();
+    const stdout = data.program_output ?? '';
+    const stderr = data.program_error ?? '';
 
     if (
-      compile &&
-      ((typeof compile.code === 'number' && compile.code !== 0) ||
-        Boolean(compile.signal))
+      compilerError &&
+      (exitCode !== 0 || Boolean(signal)) &&
+      !stdout &&
+      !stderr
     ) {
-      const compileStderr =
-        compile.stderr || compile.output || 'Compilation failed.';
       return {
         ok: false,
         stage: 'compile',
-        stdout: compile.stdout ?? '',
-        stderr: compileStderr,
-        exitCode: compile.code ?? 1,
-        signal: compile.signal ?? null,
+        stdout: data.compiler_output ?? '',
+        stderr: compilerError,
+        exitCode: exitCode ?? 1,
+        signal,
         durationMs,
-        ...(data.version ? { languageVersion: data.version } : {}),
-        error: compileStderr,
+        languageVersion: compiler,
+        error: compilerError,
       };
     }
 
-    const run = data.run;
-    const exitCode = run?.code ?? 0;
-    const signal = run?.signal ?? null;
-    const stdout = run?.stdout ?? '';
-    const stderr = run?.stderr ?? '';
     const ok = exitCode === 0 && !signal;
     const error = !ok
       ? stderr ||
+        compilerError ||
         (signal
           ? `Process terminated by signal ${signal}`
-          : `Process exited with code ${exitCode}`)
+          : `Process exited with code ${exitCode ?? 'unknown'}`)
       : undefined;
 
     return {
@@ -168,7 +164,7 @@ export async function runCompiledCode(
       exitCode,
       signal,
       durationMs,
-      ...(data.version ? { languageVersion: data.version } : {}),
+      languageVersion: compiler,
       ...(error !== undefined ? { error } : {}),
     };
   } catch (err) {
