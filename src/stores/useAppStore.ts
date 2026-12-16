@@ -10,12 +10,10 @@ export interface PendingAiPrompt {
 
 interface AppState {
   sidebarCollapsed: boolean;
-  mobileSidebarOpen: boolean;
   commandPaletteOpen: boolean;
   pendingAiPrompt: PendingAiPrompt | null;
   toggleSidebar: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
-  setMobileSidebarOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   toggleCommandPalette: () => void;
   triggerAiPrompt: (prompt: string) => void;
@@ -25,14 +23,12 @@ interface AppState {
 export const useAppStore = create<AppState>()(
   persist(
     (set) => ({
-      sidebarCollapsed: false,
-      mobileSidebarOpen: false,
+      sidebarCollapsed: true,
       commandPaletteOpen: false,
       pendingAiPrompt: null,
       toggleSidebar: () =>
         set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
       setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
-      setMobileSidebarOpen: (open) => set({ mobileSidebarOpen: open }),
       setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
       toggleCommandPalette: () =>
         set((state) => ({ commandPaletteOpen: !state.commandPaletteOpen })),

@@ -144,15 +144,7 @@ export const router = createBrowserRouter([
             element: <HomePage />,
           },
           {
-            path: 'notes',
-            element: (
-              <LazyRoute label="Loading Notes…">
-                <NotesPage />
-              </LazyRoute>
-            ),
-          },
-          {
-            path: 'notes/:noteId',
+            path: 'notes/:noteId?',
             element: (
               <LazyRoute label="Loading Notes…">
                 <NotesPage />

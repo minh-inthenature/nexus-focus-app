@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   CalendarClock,
   Clock,
@@ -39,6 +39,7 @@ import { cn } from '@/utils/cn';
 
 export interface TaskEditorDialogProps {
   open: boolean;
+  editingTaskId?: string | null;
   task: TaskRecord | null;
   prefillLinkedNoteIds: readonly string[];
   prefillDueDate?: string;
@@ -64,7 +65,7 @@ export interface TaskEditorDialogProps {
     linkedNoteIds: string[];
     skill_id: string | null;
     topic_id: string | null;
-  }) => Promise<void>;
+  }, originalTask: TaskRecord | null) => Promise<void>;
   onDelete?: (taskId: string) => Promise<void>;
   onClose: () => void;
 }
@@ -76,6 +77,7 @@ export interface TaskEditorDialogProps {
 export function TaskEditorDialog({
   open,
   task,
+  editingTaskId = task?.id ?? null,
   prefillLinkedNoteIds,
   prefillDueDate = '',
   prefillGroup = null,
@@ -114,8 +116,16 @@ export function TaskEditorDialog({
   const allSkillTopics = useSkillStore((s) => s.topics);
   const loadSkills = useSkillStore((s) => s.loadSkills);
 
+  const originalTask = useRef<TaskRecord | null>(null);
+  const editingSession = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      editingSession.current = undefined;
+      return;
+    }
+    if (editingSession.current === editingTaskId) return;
+    editingSession.current = editingTaskId;
+    originalTask.current = task;
     void loadSkills();
     setValidationError(null);
     setConfirmDelete(false);
@@ -160,7 +170,7 @@ export function TaskEditorDialog({
       setTags([]);
       setLinkedNoteIds([...prefillLinkedNoteIds]);
     }
-  }, [open, task, prefillLinkedNoteIds, prefillDueDate, prefillGroup, prefillBacklog, loadSkills]);
+  }, [open, editingTaskId, task, prefillLinkedNoteIds, prefillDueDate, prefillGroup, prefillBacklog, loadSkills]);
 
   const topicsForSelectedSkill = useMemo(
     () =>
@@ -278,7 +288,7 @@ export function TaskEditorDialog({
         linkedNoteIds,
         skill_id: skillId || null,
         topic_id: skillId ? topicId || null : null,
-      });
+      }, originalTask.current);
       onClose();
     } catch (err) {
       setValidationError(

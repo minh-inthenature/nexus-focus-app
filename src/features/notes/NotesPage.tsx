@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
@@ -12,9 +13,11 @@ import {
   PanelLeftOpen,
 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useShallow } from 'zustand/react/shallow';
 import { EmptyState } from '@/components/common/EmptyState';
 import { LoadingState } from '@/components/common/LoadingState';
 import { Button } from '@/components/ui/button';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { cn } from '@/utils/cn';
 import { NewNoteMenu } from './components/NewNoteMenu';
 import { NoteEditorWorkspace } from './components/NoteEditorWorkspace';
@@ -60,6 +63,7 @@ function saveVaultWidth(width: number): void {
 export function NotesPage() {
   const { noteId: routeNoteId } = useParams<{ noteId?: string }>();
   const navigate = useNavigate();
+  const compact = useMediaQuery('(width < 1024px)');
 
   const {
     notes,
@@ -82,7 +86,28 @@ export function NotesPage() {
     setMobileExplorerOpen,
     createNote,
     openDailyNote,
-  } = useNotesStore();
+  } = useNotesStore(useShallow((state) => ({
+    notes: state.notes,
+    activeNoteId: state.activeNoteId,
+    splitViewOpen: state.splitViewOpen,
+    secondaryNoteId: state.secondaryNoteId,
+    activePane: state.activePane,
+    explorerCollapsed: state.explorerCollapsed,
+    mobileExplorerOpen: state.mobileExplorerOpen,
+    isFullscreen: state.isFullscreen,
+    initialized: state.initialized,
+    loading: state.loading,
+    initialize: state.initialize,
+    setActiveNoteId: state.setActiveNoteId,
+    setActivePane: state.setActivePane,
+    toggleSplitView: state.toggleSplitView,
+    closePane: state.closePane,
+    toggleExplorer: state.toggleExplorer,
+    toggleMobileExplorer: state.toggleMobileExplorer,
+    setMobileExplorerOpen: state.setMobileExplorerOpen,
+    createNote: state.createNote,
+    openDailyNote: state.openDailyNote,
+  })));
 
   const [vaultWidth, setVaultWidth] = useState<number>(loadVaultWidth);
   const [isResizingVault, setIsResizingVault] = useState(false);
@@ -93,9 +118,7 @@ export function NotesPage() {
   const secondaryFlushSignalRef = useRef<(() => Promise<void>) | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const splitResizeCleanupRef = useRef<(() => void) | null>(null);
-  const prevRouteNoteIdRef = useRef<string | undefined>(routeNoteId);
-  const prevActiveNoteIdRef = useRef<string | null>(activeNoteId);
-  const didInitialSyncRef = useRef(false);
+  const previousRoute = useRef<string | null | undefined>(undefined);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -207,86 +230,37 @@ export function NotesPage() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [mobileExplorerOpen, setMobileExplorerOpen]);
 
-  // Bidirectional sync between URL `/notes/:noteId` and store `activeNoteId`
   useEffect(() => {
-    if (!initialized) return;
+    setMobileExplorerOpen(false);
+    if (compact) setActivePane('left');
+  }, [compact, setActivePane, setMobileExplorerOpen]);
 
-    if (!didInitialSyncRef.current) {
-      didInitialSyncRef.current = true;
-      prevRouteNoteIdRef.current = routeNoteId;
-      prevActiveNoteIdRef.current = activeNoteId;
-
-      if (routeNoteId) {
-        const exists = notes.some((n) => n.id === routeNoteId);
-        if (exists) {
-          if (routeNoteId !== activeNoteId) {
-            prevActiveNoteIdRef.current = routeNoteId;
-            void setActiveNoteId(routeNoteId);
-          }
-        } else {
-          prevRouteNoteIdRef.current = undefined;
-          prevActiveNoteIdRef.current = null;
-          void setActiveNoteId(null);
-          navigate('/notes', { replace: true });
-        }
-      } else if (activeNoteId && notes.some((n) => n.id === activeNoteId)) {
-        prevRouteNoteIdRef.current = activeNoteId;
-        navigate(`/notes/${activeNoteId}`, { replace: true });
+  // The URL owns the primary editor. Existing vault commands select via the store.
+  useLayoutEffect(() => {
+    const routeId = routeNoteId ?? null;
+    if (previousRoute.current !== routeId) {
+      previousRoute.current = routeId;
+      if (useNotesStore.getState().activeNoteId !== routeId) {
+        void setActiveNoteId(routeId);
       }
       return;
     }
 
-    if (routeNoteId !== prevRouteNoteIdRef.current) {
-      prevRouteNoteIdRef.current = routeNoteId;
-      if (routeNoteId) {
-        const exists = notes.some((n) => n.id === routeNoteId);
-        if (exists && routeNoteId !== activeNoteId) {
-          prevActiveNoteIdRef.current = routeNoteId;
-          void flushActiveSave().then(() => setActiveNoteId(routeNoteId));
-        } else if (!exists) {
-          prevRouteNoteIdRef.current = undefined;
-          prevActiveNoteIdRef.current = null;
-          navigate('/notes', { replace: true });
-        }
-      } else if (activeNoteId !== null) {
-        prevActiveNoteIdRef.current = null;
-        void flushActiveSave().then(() => setActiveNoteId(null));
-      }
-      return;
+    if (activeNoteId === useNotesStore.getState().activeNoteId && activeNoteId !== routeId) {
+      navigate(activeNoteId ? `/notes/${encodeURIComponent(activeNoteId)}` : '/notes');
     }
+  }, [activeNoteId, navigate, routeNoteId, setActiveNoteId]);
 
-    if (activeNoteId !== prevActiveNoteIdRef.current) {
-      prevActiveNoteIdRef.current = activeNoteId;
-      if (activeNoteId && routeNoteId !== activeNoteId) {
-        prevRouteNoteIdRef.current = activeNoteId;
-        navigate(`/notes/${activeNoteId}`, { replace: true });
-      } else if (!activeNoteId && routeNoteId) {
-        prevRouteNoteIdRef.current = undefined;
-        navigate('/notes', { replace: true });
-      }
-    }
-  }, [
-    initialized,
-    routeNoteId,
-    activeNoteId,
-    notes,
-    setActiveNoteId,
-    navigate,
-    flushActiveSave,
-  ]);
-
-  if (loading && !initialized) {
+  if (!initialized && (loading || routeNoteId)) {
     return <LoadingState label="Loading notes vault…" className="h-full" />;
   }
 
-  const activeNote = activeNoteId
-    ? notes.find((n) => n.id === activeNoteId) ?? null
-    : null;
+  const activeNote = notes.find((note) => note.id === routeNoteId);
   const secondaryNote =
     splitViewOpen && secondaryNoteId
       ? notes.find((n) => n.id === secondaryNoteId) ?? null
       : null;
-  const showDualPane = Boolean(activeNote && secondaryNote && splitViewOpen);
+  const showDualPane = Boolean(!compact && activeNote && secondaryNote && splitViewOpen);
 
   return (
     <div
@@ -296,10 +270,10 @@ export function NotesPage() {
       )}
     >
       {/* Desktop persistent collapsible & resizable Vault sidebar */}
-      {!explorerCollapsed && !isFullscreen ? (
+      {!compact && !explorerCollapsed && !isFullscreen ? (
         <>
           <div
-            className="hidden h-full shrink-0 md:flex"
+            className="flex h-full shrink-0"
             style={{ width: `${vaultWidth}px` }}
           >
             <NotesExplorer
@@ -319,35 +293,23 @@ export function NotesPage() {
             onMouseDown={handleVaultResizeMouseDown}
             onDoubleClick={handleVaultResizeDoubleClick}
             className={cn(
-              'hidden h-full w-1 shrink-0 cursor-col-resize border-r border-border transition-colors hover:bg-[#6E9E88]/50 md:block [.forest_&]:border-[#1E2623]',
+              'h-full w-1 shrink-0 cursor-col-resize border-r border-border transition-colors hover:bg-[#6E9E88]/50 [.forest_&]:border-[#1E2623]',
               isResizingVault && 'bg-[#6E9E88]/50',
             )}
           />
         </>
       ) : null}
 
-      {/* Mobile slide-over Vault sidebar drawer (< 768px) */}
-      {!isFullscreen ? (
-        <div
-          className={cn(
-            'fixed inset-0 z-40 flex transition-opacity duration-200 md:hidden',
-            mobileExplorerOpen
-              ? 'pointer-events-auto opacity-100'
-              : 'pointer-events-none opacity-0',
-          )}
-          aria-hidden={!mobileExplorerOpen}
-        >
+      {compact && mobileExplorerOpen && !isFullscreen ? (
+        <div className="absolute inset-0 z-40 flex" role="dialog" aria-label="Notes explorer">
           <div
             role="presentation"
             onClick={() => setMobileExplorerOpen(false)}
-            className="fixed inset-0 bg-black/60 backdrop-blur-[1px]"
+            className="absolute inset-0 bg-black/60 backdrop-blur-[1px]"
           />
           <div
             data-testid="mobile-vault-drawer"
-            className={cn(
-              'relative z-10 h-full w-72 max-w-[85vw] transform bg-background shadow-2xl transition-transform duration-200 ease-out pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]',
-              mobileExplorerOpen ? 'translate-x-0' : '-translate-x-full',
-            )}
+            className="relative z-10 h-full w-72 max-w-[85%] bg-background shadow-2xl"
           >
             <NotesExplorer
               onBeforeSelectNote={flushActiveSave}
@@ -360,93 +322,94 @@ export function NotesPage() {
 
       <div ref={splitContainerRef} className="flex min-w-0 flex-1 flex-row overflow-hidden">
         {activeNote ? (
-          showDualPane && secondaryNote ? (
-            <>
-              <div
-                onMouseDown={() => setActivePane('left')}
-                style={{ width: `${splitRatio}%` }}
-                data-testid="split-pane-left"
-                className={cn(
-                  'flex h-full min-w-0 flex-1 flex-col md:flex-none border-t-2 transition-colors',
-                  activePane === 'left'
-                    ? 'border-t-[#6E9E88]/70'
-                    : 'border-t-transparent',
-                )}
-              >
-                <NoteEditorWorkspace
-                  key={`left-${activeNote.id}`}
-                  note={activeNote}
-                  flushSignalRef={flushSignalRef}
-                  pane="left"
-                  splitViewOpen
-                  onToggleSplitView={toggleSplitView}
-                  onClosePane={() => closePane('left')}
-                />
-              </div>
-
-              <div
-                role="separator"
-                aria-orientation="vertical"
-                aria-label="Resize split view panes"
-                aria-valuemin={25}
-                aria-valuemax={75}
-                aria-valuenow={Math.round(splitRatio)}
-                data-testid="split-view-resize-handle"
-                title="Drag to resize · Double-click to reset 50/50"
-                onMouseDown={handleSplitResizeMouseDown}
-                onDoubleClick={() => setSplitRatio(50)}
-                className={cn(
-                  'hidden h-full w-1 shrink-0 cursor-col-resize border-x border-border transition-colors hover:bg-[#6E9E88]/50 md:block [.forest_&]:border-[#1E2623]',
-                  isResizingSplit && 'bg-[#6E9E88]/50',
-                )}
+          <>
+            <div
+              onMouseDown={() => setActivePane('left')}
+              style={showDualPane ? { width: `${splitRatio}%` } : undefined}
+              data-testid="split-pane-left"
+              className={cn(
+                'flex h-full min-w-0 flex-col',
+                showDualPane ? 'shrink-0 border-t-2' : 'flex-1',
+                showDualPane && (activePane === 'left' ? 'border-t-[#6E9E88]/70' : 'border-t-transparent'),
+              )}
+            >
+              <NoteEditorWorkspace
+                key={activeNote.id}
+                note={activeNote}
+                flushSignalRef={flushSignalRef}
+                pane="left"
+                splitViewOpen={showDualPane}
+                onToggleSplitView={compact ? undefined : toggleSplitView}
+                onClosePane={showDualPane ? () => closePane('left') : undefined}
               />
+            </div>
 
-              <div
-                onMouseDown={() => setActivePane('right')}
-                data-testid="split-pane-right"
-                className={cn(
-                  'hidden h-full min-w-0 flex-1 flex-col md:flex border-t-2 transition-colors',
-                  activePane === 'right'
-                    ? 'border-t-[#6E9E88]/70'
-                    : 'border-t-transparent',
-                )}
-              >
-                <NoteEditorWorkspace
-                  key={`right-${secondaryNote.id}`}
-                  note={secondaryNote}
-                  flushSignalRef={secondaryFlushSignalRef}
-                  pane="right"
-                  initialEditorMode={
-                    secondaryNote.id === activeNote.id ? 'preview' : 'edit'
-                  }
-                  splitViewOpen
-                  onClosePane={() => closePane('right')}
+            {showDualPane && secondaryNote ? (
+              <>
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="Resize split view panes"
+                  aria-valuemin={25}
+                  aria-valuemax={75}
+                  aria-valuenow={Math.round(splitRatio)}
+                  data-testid="split-view-resize-handle"
+                  title="Drag to resize · Double-click to reset 50/50"
+                  onMouseDown={handleSplitResizeMouseDown}
+                  onDoubleClick={() => setSplitRatio(50)}
+                  className={cn(
+                    'h-full w-1 shrink-0 cursor-col-resize border-x border-border transition-colors hover:bg-[#6E9E88]/50 [.forest_&]:border-[#1E2623]',
+                    isResizingSplit && 'bg-[#6E9E88]/50',
+                  )}
                 />
-              </div>
-            </>
-          ) : (
-            <NoteEditorWorkspace
-              key={activeNote.id}
-              note={activeNote}
-              flushSignalRef={flushSignalRef}
-              pane="left"
-              splitViewOpen={false}
-              onToggleSplitView={toggleSplitView}
+
+                <div
+                  onMouseDown={() => setActivePane('right')}
+                  data-testid="split-pane-right"
+                  className={cn(
+                    'flex h-full min-w-0 flex-1 flex-col border-t-2 transition-colors',
+                    activePane === 'right'
+                      ? 'border-t-[#6E9E88]/70'
+                      : 'border-t-transparent',
+                  )}
+                >
+                  <NoteEditorWorkspace
+                    key={`right-${secondaryNote.id}`}
+                    note={secondaryNote}
+                    flushSignalRef={secondaryFlushSignalRef}
+                    pane="right"
+                    initialEditorMode={
+                      secondaryNote.id === activeNote.id ? 'preview' : 'edit'
+                    }
+                    splitViewOpen
+                    onClosePane={() => closePane('right')}
+                  />
+                </div>
+              </>
+            ) : null}
+          </>
+        ) : routeNoteId ? (
+          <div className="flex flex-1 items-center justify-center p-6">
+            <EmptyState
+              icon={FileText}
+              title="This note is unavailable"
+              description="It may have been deleted or moved out of this vault."
+              action={<Button onClick={() => navigate('/notes')}>Back to notes</Button>}
             />
-          )
+          </div>
         ) : (
           <div className="flex h-full w-full min-w-0 flex-1 flex-col">
             <div
               className={cn(
-                'border-b border-border px-3 py-2 md:px-4 md:py-2.5',
-                explorerCollapsed ? 'block' : 'md:hidden',
+                'border-b border-border px-3 py-2',
+                compact || explorerCollapsed ? 'block' : 'hidden',
               )}
             >
               <button
                 type="button"
                 onClick={toggleMobileExplorer}
                 aria-label="Open vault sidebar"
-                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer md:hidden"
+                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer lg:hidden"
               >
                 <Menu className="h-4 w-4" aria-hidden="true" />
                 <span>Vault files</span>
@@ -456,7 +419,7 @@ export function NotesPage() {
                   type="button"
                   onClick={toggleExplorer}
                   aria-label="Show notes explorer"
-                  className="hidden items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer md:inline-flex"
+                  className="hidden items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer lg:inline-flex"
                 >
                   <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
                   <span>Show explorer</span>

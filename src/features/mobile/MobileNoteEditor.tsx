@@ -1,6 +1,14 @@
+import { readEditorSelection, saveEditorSelection, useEditorScroll } from '@/features/notes/hooks/useEditorPosition';
+import { useNoteDraft } from '@/features/notes/hooks/useNoteDraft';
+import { useNoteSearchJump } from '@/features/notes/hooks/useNoteSearchJump';
+import { useTextareaSearchJump } from '@/features/notes/hooks/useTextareaSearchJump';
+import { NoteSearchPill } from '@/features/notes/components/NoteSearchPill';
+import { NoteDraftConflict } from '@/features/notes/components/NoteDraftConflict';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  PanelLeftOpen,
+  PanelLeftClose,
   Bold,
   Check,
   CheckSquare,
@@ -39,6 +47,8 @@ import { cn } from '@/utils/cn';
 import { MobileFolderPickerSheet } from './MobileFolderPickerSheet';
 
 export interface MobileNoteEditorProps {
+  noteListOpen: boolean;
+  onToggleNoteList: () => void;
   note: NoteRecord;
   onBack: () => void;
   onSelectNote: (noteId: string) => void;
@@ -54,18 +64,17 @@ export function MobileNoteEditor({
   onBack,
   onSelectNote,
   onFilterByTag,
+  noteListOpen,
+  onToggleNoteList,
 }: MobileNoteEditorProps) {
   const folders = useNotesStore((s) => s.folders);
   const moveNote = useNotesStore((s) => s.moveNote);
-  const saveNoteContent = useNotesStore((s) => s.saveNoteContent);
-  const renameNote = useNotesStore((s) => s.renameNote);
   const toggleFavorite = useNotesStore((s) => s.toggleFavorite);
-  const saveStatus = useNotesStore((s) => s.saveStatus);
-  const setSaveStatus = useNotesStore((s) => s.setSaveStatus);
   const resolveWikiLinkTargets = useNotesStore((s) => s.resolveWikiLinkTargets);
 
-  const [titleDraft, setTitleDraft] = useState(note.title);
-  const [contentDraft, setContentDraft] = useState(note.content);
+  const title = useNoteDraft(note, 'left', null, 'title');
+  const draft = useNoteDraft(note, 'left', 600);
+  const { content: contentDraft, status: saveStatus, flush: flushContentSave, change: handleContentChange } = draft;
   const [mode, setMode] = useState<'edit' | 'preview'>(
     isCanvasNote(note) ? 'preview' : 'edit',
   );
@@ -78,39 +87,47 @@ export function MobileNoteEditor({
       ? folders.find((f) => f.id === note.folderId)?.name
       : null) ?? 'Uncategorized';
 
+  const positionKey = `${note.id}:left`;
+  const bodyScrollRef = useEditorScroll(positionKey);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const saveTimerRef = useRef<number | null>(null);
+  const searchJump = useNoteSearchJump(!isCanvasNote(note), mode);
+  useTextareaSearchJump(textareaRef, contentDraft, searchJump.request);
+  const textareaScrollRef = useEditorScroll(`${positionKey}:textarea`);
+  const attachTextarea = useCallback((element: HTMLTextAreaElement | null) => {
+    textareaRef.current = element;
+    if (!element) return;
+    const { start, end } = readEditorSelection(positionKey);
+    element.setSelectionRange(start, end);
+    const detachScroll = textareaScrollRef(element);
+    const saveSelection = () => saveEditorSelection(positionKey, element.selectionStart, element.selectionEnd);
+    element.addEventListener('selectionchange', saveSelection);
+    return () => {
+      detachScroll?.();
+      element.removeEventListener('selectionchange', saveSelection);
+      textareaRef.current = null;
+    };
+  }, [positionKey, textareaScrollRef]);
   const copyTimerRef = useRef<number | null>(null);
-  const lastSavedContentRef = useRef(note.content);
-  const latestContentRef = useRef(note.content);
-  const noteIdRef = useRef(note.id);
   const selectionSnapshotRef = useRef<{ start: number; end: number }>({
     start: 0,
     end: 0,
   });
   const pendingPasteRef = useRef(false);
 
-  const { canUndo, canRedo, recordChange, undo, redo } = useNoteHistory({
+  const { canUndo, canRedo, recordChange, undo, redo, syncExternal } = useNoteHistory({
     noteId: note.id,
-    initialContent: note.content,
+    initialContent: contentDraft,
   });
 
-  // Keep local draft synced when opening a different note
   useEffect(() => {
-    noteIdRef.current = note.id;
-    setTitleDraft(note.title);
-    setContentDraft(note.content);
-    lastSavedContentRef.current = note.content;
-    latestContentRef.current = note.content;
-    selectionSnapshotRef.current = { start: 0, end: 0 };
-    pendingPasteRef.current = false;
-    setMode(isCanvasNote(note) ? 'preview' : 'edit');
-    if (copyTimerRef.current !== null) {
-      window.clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = null;
-    }
-    setCopied(false);
-  }, [note.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    syncExternal(contentDraft);
+  }, [contentDraft, syncExternal]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   // Track visualViewport height so keyboard open/close never clips the toolbar
   useEffect(() => {
@@ -126,48 +143,14 @@ export function MobileNoteEditor({
     };
   }, []);
 
-  const flushContentSave = useCallback(async () => {
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    const targetId = noteIdRef.current;
-    const pending = latestContentRef.current;
-    if (pending === lastSavedContentRef.current) return;
-    lastSavedContentRef.current = pending;
-    await saveNoteContent(targetId, pending);
-  }, [saveNoteContent]);
-
-  useEffect(() => {
-    return () => {
-      if (saveTimerRef.current !== null) {
-        window.clearTimeout(saveTimerRef.current);
-      }
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-    };
-  }, []);
-
-  const handleContentChange = (next: string) => {
-    setContentDraft(next);
-    latestContentRef.current = next;
-    setSaveStatus('unsaved');
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current);
-    }
-    saveTimerRef.current = window.setTimeout(() => {
-      void flushContentSave();
-    }, 600);
-  };
-
   const handleTitleBlur = () => {
-    const trimmed = titleDraft.trim();
-    if (trimmed && trimmed !== note.title) {
-      void renameNote(note.id, trimmed);
-    } else if (!trimmed) {
-      setTitleDraft(note.title);
+    const trimmed = title.content.trim();
+    if (!trimmed) {
+      title.reset();
+      return;
     }
+    if (trimmed !== title.content) title.change(trimmed);
+    void title.flush();
   };
 
   const handleBack = async () => {
@@ -275,8 +258,8 @@ export function MobileNoteEditor({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex flex-col bg-[#111614] text-[#E4E8E6]"
-      style={viewportHeight ? { height: `${viewportHeight}px` } : undefined}
+      className="fixed inset-x-0 top-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-30 flex flex-col bg-[#111614] text-[#E4E8E6]"
+      style={viewportHeight ? { height: `calc(${viewportHeight}px - 3.5rem - env(safe-area-inset-bottom))` } : undefined}
     >
       {/* Top Safe-Area Toolbar */}
       <header className="shrink-0 bg-[#0A0E0C] border-b border-[#1E2623] pt-[env(safe-area-inset-top)]">
@@ -291,10 +274,19 @@ export function MobileNoteEditor({
             <span>Back</span>
           </button>
 
+          <button
+            type="button"
+            aria-label={noteListOpen ? 'Focus View · Hide notes list' : 'Split View · Show notes list'}
+            aria-expanded={noteListOpen}
+            onClick={onToggleNoteList}
+            className="grid size-8 shrink-0 place-items-center rounded-md text-[#8AB8A3] hover:bg-[#18221E]"
+          >
+            {noteListOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
+          </button>
           <input
             type="text"
-            value={titleDraft}
-            onChange={(e) => setTitleDraft(e.target.value)}
+            value={title.content}
+            onChange={(e) => title.change(e.target.value)}
             onBlur={handleTitleBlur}
             aria-label="Note title"
             placeholder="Untitled note"
@@ -373,134 +365,141 @@ export function MobileNoteEditor({
       </header>
 
       {/* Main Content Area */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4">
-        {canvasOnly ? (
-          <div className="rounded-xl border border-[#1E2623] bg-[#0D1210] p-4 text-xs text-[#7E8B85]">
-            Canvas drawings can be viewed and edited on tablet/desktop screens.
-          </div>
-        ) : !textOnly && mode === 'preview' ? (
-          <div className="prose-sm max-w-none text-[#E4E8E6]">
-            <MarkdownPreview
-              content={contentDraft}
-              resolveWikiLink={resolveWikiLinkTargets}
-              onOpenWikiLink={(target) => {
-                const res = resolveWikiLinkTargets(target);
-                const next = res.exactMatch ?? res.ambiguousMatches[0];
-                if (next) {
-                  void flushContentSave().then(() => onSelectNote(next.id));
-                }
-              }}
-              onClickTag={(tagName) => {
-                void flushContentSave().then(() => {
-                  onFilterByTag(tagName);
-                  onBack();
-                });
-              }}
-            />
-          </div>
-        ) : (
-          <textarea
-            ref={textareaRef}
-            value={contentDraft}
-            onPaste={() => {
-              pendingPasteRef.current = true;
-            }}
-            onSelect={(e) => {
-              selectionSnapshotRef.current = {
-                start: e.currentTarget.selectionStart ?? 0,
-                end: e.currentTarget.selectionEnd ?? 0,
-              };
-            }}
-            onChange={(e) => {
-              const el = e.currentTarget;
-              const nextValue = el.value;
-              const nextStart = el.selectionStart ?? nextValue.length;
-              const nextEnd = el.selectionEnd ?? nextValue.length;
-              const wasPaste = pendingPasteRef.current;
-              pendingPasteRef.current = false;
-              recordChange(
-                {
-                  content: nextValue,
-                  selectionStart: nextStart,
-                  selectionEnd: nextEnd,
-                },
-                {
-                  immediate: wasPaste,
-                  prevSelection: selectionSnapshotRef.current,
-                },
-              );
-              selectionSnapshotRef.current = { start: nextStart, end: nextEnd };
-              handleContentChange(nextValue);
-            }}
-            onKeyDown={(e) => {
-              const el = e.currentTarget;
-              const start = el.selectionStart ?? 0;
-              const end = el.selectionEnd ?? 0;
-              selectionSnapshotRef.current = { start, end };
+      <NoteDraftConflict draft={title} />
+      <NoteDraftConflict draft={draft} />
 
-              if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-                const lower = e.key.toLowerCase();
-                if (lower === 'z') {
-                  e.preventDefault();
-                  if (e.shiftKey) {
-                    handleRedo();
-                  } else {
-                    handleUndo();
+      <div className="relative flex min-h-0 flex-1">
+        <NoteSearchPill jump={searchJump} />
+        <div ref={bodyScrollRef} className="min-w-0 flex-1 overflow-y-auto px-4 py-4">
+          {canvasOnly ? (
+            <div className="rounded-xl border border-[#1E2623] bg-[#0D1210] p-4 text-xs text-[#7E8B85]">
+              Canvas drawings can be viewed and edited on tablet/desktop screens.
+            </div>
+          ) : !textOnly && mode === 'preview' ? (
+            <div className="prose-sm max-w-none text-[#E4E8E6]">
+              <MarkdownPreview
+                searchJump={searchJump.request}
+                content={contentDraft}
+                resolveWikiLink={resolveWikiLinkTargets}
+                onOpenWikiLink={(target) => {
+                  const res = resolveWikiLinkTargets(target);
+                  const next = res.exactMatch ?? res.ambiguousMatches[0];
+                  if (next) {
+                    void flushContentSave().then(() => onSelectNote(next.id));
                   }
-                  return;
-                }
-                if (lower === 'y' && !e.shiftKey) {
-                  e.preventDefault();
-                  handleRedo();
-                  return;
-                }
-              }
-
-              if (textOnly) {
-                if (e.key !== 'Tab') return;
-                e.preventDefault();
-                applyPlainEdit(
-                  applyPlainTextTab(contentDraft, start, end, e.shiftKey),
+                }}
+                onClickTag={(tagName) => {
+                  void flushContentSave().then(() => {
+                    onFilterByTag(tagName);
+                    onBack();
+                  });
+                }}
+              />
+            </div>
+          ) : (
+            <textarea
+              ref={attachTextarea}
+              value={contentDraft}
+              onPaste={() => {
+                pendingPasteRef.current = true;
+              }}
+              onSelect={(e) => {
+                selectionSnapshotRef.current = {
+                  start: e.currentTarget.selectionStart ?? 0,
+                  end: e.currentTarget.selectionEnd ?? 0,
+                };
+              }}
+              onChange={(e) => {
+                const el = e.currentTarget;
+                const nextValue = el.value;
+                const nextStart = el.selectionStart ?? nextValue.length;
+                const nextEnd = el.selectionEnd ?? nextValue.length;
+                const wasPaste = pendingPasteRef.current;
+                pendingPasteRef.current = false;
+                recordChange(
+                  {
+                    content: nextValue,
+                    selectionStart: nextStart,
+                    selectionEnd: nextEnd,
+                  },
+                  {
+                    immediate: wasPaste,
+                    prevSelection: selectionSnapshotRef.current,
+                  },
                 );
-                return;
+                selectionSnapshotRef.current = { start: nextStart, end: nextEnd };
+                handleContentChange(nextValue);
+              }}
+              onKeyDown={(e) => {
+                const el = e.currentTarget;
+                const start = el.selectionStart ?? 0;
+                const end = el.selectionEnd ?? 0;
+                selectionSnapshotRef.current = { start, end };
+
+                if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+                  const lower = e.key.toLowerCase();
+                  if (lower === 'z') {
+                    e.preventDefault();
+                    if (e.shiftKey) {
+                      handleRedo();
+                    } else {
+                      handleUndo();
+                    }
+                    return;
+                  }
+                  if (lower === 'y' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleRedo();
+                    return;
+                  }
+                }
+
+                if (textOnly) {
+                  if (e.key !== 'Tab') return;
+                  e.preventDefault();
+                  applyPlainEdit(
+                    applyPlainTextTab(contentDraft, start, end, e.shiftKey),
+                  );
+                  return;
+                }
+
+                if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+                const edit =
+                  e.key === 'Backspace'
+                    ? computeMarkdownDelimiterBackspace(contentDraft, start, end)
+                    : e.key.length === 1
+                      ? computeMarkdownDelimiterInput(
+                          contentDraft,
+                          start,
+                          end,
+                          e.key,
+                        )
+                      : null;
+
+                if (edit) {
+                  e.preventDefault();
+                  applyPlainEdit({
+                    value: applyDelimiterEdit(contentDraft, edit),
+                    selectionStart: edit.selectionStart,
+                    selectionEnd: edit.selectionEnd,
+                  });
+                }
+              }}
+              onBlur={() => void flushContentSave()}
+              placeholder={
+                textOnly
+                  ? 'Write freely — plain text, exact line breaks…'
+                  : 'Start writing…'
               }
-
-              if (e.ctrlKey || e.metaKey || e.altKey) return;
-
-              const edit =
-                e.key === 'Backspace'
-                  ? computeMarkdownDelimiterBackspace(contentDraft, start, end)
-                  : e.key.length === 1
-                    ? computeMarkdownDelimiterInput(
-                        contentDraft,
-                        start,
-                        end,
-                        e.key,
-                      )
-                    : null;
-
-              if (edit) {
-                e.preventDefault();
-                applyPlainEdit({
-                  value: applyDelimiterEdit(contentDraft, edit),
-                  selectionStart: edit.selectionStart,
-                  selectionEnd: edit.selectionEnd,
-                });
-              }
-            }}
-            onBlur={() => void flushContentSave()}
-            placeholder={
-              textOnly
-                ? 'Write freely — plain text, exact line breaks…'
-                : 'Start writing…'
-            }
-            aria-label="Note content"
-            className={cn(
-              'h-full min-h-[240px] w-full resize-none bg-transparent text-[15px] leading-relaxed text-[#E4E8E6] placeholder:text-[#6E7D76] outline-none',
-              textOnly && 'whitespace-pre-wrap break-words font-sans',
-            )}
-          />
-        )}
+              aria-label="Note content"
+              className={cn(
+                'h-full min-h-[240px] w-full resize-none bg-transparent text-[15px] leading-relaxed text-[#E4E8E6] placeholder:text-[#6E7D76] outline-none',
+                textOnly && 'whitespace-pre-wrap break-words font-sans',
+              )}
+            />
+          )}
+        </div>
       </div>
 
       {/* Compact Keyboard-Friendly Formatting Bar */}

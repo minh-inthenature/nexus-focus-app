@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import {
   useCallback,
   useEffect,
@@ -7,6 +8,7 @@ import {
   type ChangeEvent,
   type KeyboardEvent,
 } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   AlignLeft,
   Archive,
@@ -40,6 +42,7 @@ import {
 } from '@/features/notes/utils/codeNote';
 import { isTextNote } from '@/features/notes/utils/textNote';
 import { searchNotes } from '@/features/notes/utils/search';
+import { withNoteSearch } from '@/features/notes/utils/noteSearchJump';
 import {
   buildFolderPathMap,
   exportVaultAsZip,
@@ -90,6 +93,7 @@ export function NotesExplorer({
   onCloseMobile,
   className,
 }: NotesExplorerProps) {
+  const navigate = useNavigate();
   const {
     notes,
     folders,
@@ -120,7 +124,37 @@ export function NotesExplorer({
     deleteFolder,
     openDailyNote,
     importFiles,
-  } = useNotesStore();
+  } = useNotesStore(useShallow((state) => ({
+    notes: state.notes,
+    folders: state.folders,
+    tags: state.tags,
+    noteTagsMap: state.noteTagsMap,
+    activeNoteId: state.activeNoteId,
+    expandedFolderIds: state.expandedFolderIds,
+    isolatedFolderId: state.isolatedFolderId,
+    searchQuery: state.searchQuery,
+    selectedTag: state.selectedTag,
+    selectedFolderFilterId: state.selectedFolderFilterId,
+    openNoteInActivePane: state.openNoteInActivePane,
+    openInSplitView: state.openInSplitView,
+    toggleFolderExpanded: state.toggleFolderExpanded,
+    setIsolatedFolderId: state.setIsolatedFolderId,
+    getCurrentTargetFolderId: state.getCurrentTargetFolderId,
+    setSearchQuery: state.setSearchQuery,
+    setSelectedTag: state.setSelectedTag,
+    setSelectedFolderFilterId: state.setSelectedFolderFilterId,
+    createNote: state.createNote,
+    createFolder: state.createFolder,
+    renameFolder: state.renameFolder,
+    renameNote: state.renameNote,
+    moveNote: state.moveNote,
+    toggleFavorite: state.toggleFavorite,
+    duplicateNote: state.duplicateNote,
+    deleteNote: state.deleteNote,
+    deleteFolder: state.deleteFolder,
+    openDailyNote: state.openDailyNote,
+    importFiles: state.importFiles,
+  })));
 
   const [activeTab, setActiveTab] = useState<ExplorerTab>('files');
   const [creatingRootFolder, setCreatingRootFolder] = useState(false);
@@ -242,12 +276,17 @@ export function NotesExplorer({
   );
 
   const handleSelectNote = useCallback(
-    async (noteId: string) => {
+    async (noteId: string, query = '') => {
       await onBeforeSelectNote();
-      await openNoteInActivePane(noteId);
+      if (query.trim()) {
+        useNotesStore.getState().setActivePane('left');
+        navigate(withNoteSearch(`/notes/${encodeURIComponent(noteId)}`, query));
+      } else {
+        await openNoteInActivePane(noteId);
+      }
       onCloseMobile?.();
     },
-    [onBeforeSelectNote, openNoteInActivePane, onCloseMobile],
+    [navigate, onBeforeSelectNote, openNoteInActivePane, onCloseMobile],
   );
 
   const handleOpenNoteInSplitView = useCallback(
@@ -489,7 +528,7 @@ export function NotesExplorer({
               onClick={onCloseMobile}
               title="Close vault sidebar"
               aria-label="Close vault sidebar"
-              className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground cursor-pointer md:hidden"
+              className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground cursor-pointer"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -713,7 +752,7 @@ export function NotesExplorer({
                   <button
                     key={result.note.id}
                     type="button"
-                    onClick={() => void handleSelectNote(result.note.id)}
+                    onClick={() => void handleSelectNote(result.note.id, searchQuery)}
                     className={cn(
                       'w-full rounded-md border border-transparent px-2.5 py-2 text-left transition-colors cursor-pointer',
                       result.note.id === activeNoteId
@@ -801,7 +840,7 @@ export function NotesExplorer({
               onToggleFolder={toggleFolderExpanded}
               onIsolateFolder={setIsolatedFolder}
               onSelectNote={handleTreeSelectNote}
-              onOpenInSplitView={(noteId) => void handleOpenNoteInSplitView(noteId)}
+              onOpenInSplitView={onCloseMobile ? undefined : (noteId) => void handleOpenNoteInSplitView(noteId)}
               onCreateNote={handleTreeCreateNote}
               onCreateSubfolder={handleTreeCreateSubfolder}
               onRenameFolder={handleTreeRenameFolder}
@@ -893,7 +932,7 @@ export function NotesExplorer({
                     <button
                       type="button"
                       onClick={(e) => {
-                        if (e.altKey || e.ctrlKey || e.metaKey) {
+                        if (!onCloseMobile && (e.altKey || e.ctrlKey || e.metaKey)) {
                           e.preventDefault();
                           void handleOpenNoteInSplitView(note.id);
                           return;
@@ -1016,7 +1055,7 @@ export function NotesExplorer({
                     <button
                       type="button"
                       onClick={(e) => {
-                        if (e.altKey || e.ctrlKey || e.metaKey) {
+                        if (!onCloseMobile && (e.altKey || e.ctrlKey || e.metaKey)) {
                           e.preventDefault();
                           void handleOpenNoteInSplitView(note.id);
                           return;
@@ -1074,7 +1113,7 @@ export function NotesExplorer({
         menu={contextMenu}
         folders={folders}
         onClose={() => setContextMenu(null)}
-        onOpenInSplitView={(note) => void handleOpenNoteInSplitView(note.id)}
+        onOpenInSplitView={onCloseMobile ? undefined : (note) => void handleOpenNoteInSplitView(note.id)}
         onRename={(note) =>
           setRenamingNote({ id: note.id, value: note.title })
         }

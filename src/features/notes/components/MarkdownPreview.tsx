@@ -1,9 +1,11 @@
-import { isValidElement, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { isValidElement, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FileDown, Paperclip } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
+import { useNoteSearchFlash, type NoteSearchRequest } from '../hooks/useNoteSearchJump';
+import { rehypeNoteSearch } from '../utils/noteSearchJump';
 import remarkMath from 'remark-math';
 import { findExcalidrawBlocks } from '@/features/notes/utils/canvasNote';
 import { attachmentService, type NoteRecord } from '@/services';
@@ -12,6 +14,7 @@ import { cn } from '@/utils/cn';
 import { InlineDiagramCard } from './InlineDiagramCard';
 
 export interface MarkdownPreviewProps {
+  searchJump?: NoteSearchRequest;
   content: string;
   resolveWikiLink: (target: string) => WikiLinkResolution;
   onOpenWikiLink: (target: string) => void;
@@ -201,7 +204,23 @@ export function MarkdownPreview({
   onOpenWikiLink,
   onClickTag,
   onEditDiagramBlock,
+  searchJump,
 }: MarkdownPreviewProps) {
+  const previewRef = useRef<HTMLDivElement>(null);
+  const flashing = useNoteSearchFlash(searchJump);
+
+  useLayoutEffect(() => {
+    if (!flashing || !searchJump) return;
+    const marks = previewRef.current?.querySelectorAll<HTMLElement>('mark.nexus-search-flash');
+    const count = marks?.length ?? 0;
+    searchJump.reportMatches(count);
+    const active = count ? marks?.[searchJump.index % count] : undefined;
+    if (!active) return;
+    active.dataset.searchActive = 'true';
+    active.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return () => { delete active.dataset.searchActive; };
+  }, [content, flashing, searchJump]);
+
   const transformed = useMemo(
     () => transformWikiLinksAndTags(content),
     [content],
@@ -216,10 +235,12 @@ export function MarkdownPreview({
   }
 
   return (
-    <div className="nexus-prose py-4">
+    <div ref={previewRef} className="nexus-prose py-4">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkBreaks, remarkMath]}
-        rehypePlugins={[rehypeKatex]}
+        rehypePlugins={flashing && searchJump
+          ? [rehypeKatex, [rehypeNoteSearch, searchJump.term]]
+          : [rehypeKatex]}
         urlTransform={safeUrlTransform}
         components={{
           pre: ({ node, children }) => {

@@ -1,4 +1,10 @@
 import {
+  readEditorScroll,
+  readEditorSelection,
+  saveEditorScroll,
+  saveEditorSelection,
+} from '../hooks/useEditorPosition';
+import {
   forwardRef,
   useCallback,
   useEffect,
@@ -18,6 +24,7 @@ import {
 import type { CodeDiagnostic } from '@/features/notes/utils/codeDiagnostics';
 import { getCodeLanguageMeta } from '@/features/notes/utils/codeNote';
 import { useTheme } from '@/hooks/useTheme';
+import { useNoteSearchFlash, type NoteSearchRequest } from '../hooks/useNoteSearchJump';
 import type { CodeLanguage } from '@/services';
 
 export interface CodeNoteEditorHandle {
@@ -25,7 +32,9 @@ export interface CodeNoteEditorHandle {
 }
 
 export interface CodeNoteEditorProps {
+  searchJump?: NoteSearchRequest;
   noteId: string;
+  positionKey: string;
   value: string;
   language: CodeLanguage;
   onChange: (value: string) => void;
@@ -170,12 +179,32 @@ export const CodeNoteEditor = forwardRef<
   CodeNoteEditorHandle,
   CodeNoteEditorProps
 >(function CodeNoteEditor(
-  { noteId, value, language, onChange, onDiagnosticsChange },
+  { noteId, positionKey, value, language, onChange, onDiagnosticsChange, searchJump },
   ref,
 ) {
   const { resolvedTheme } = useTheme();
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const [model, setModel] = useState<monaco.editor.ITextModel | null>(null);
+  const flashing = useNoteSearchFlash(model ? searchJump : undefined);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor || !model || model.isDisposed() || !searchJump) return;
+    const matches = model.findMatches(searchJump.term, false, false, false, null, false);
+    searchJump.reportMatches(matches.length);
+    const match = matches[searchJump.index] ?? matches[0];
+    if (!flashing || !match) return;
+    const { range } = match;
+    editor.getDomNode()?.scrollIntoView({ block: 'nearest' });
+    editor.revealRangeInCenter(range, monaco.editor.ScrollType.Smooth);
+    const decorations = editor.deltaDecorations([], [{
+      range,
+      options: { inlineClassName: 'nexus-search-flash nexus-search-active' },
+    }]);
+    return () => {
+      if (!model.isDisposed()) editor.deltaDecorations(decorations, []);
+    };
+  }, [flashing, model, searchJump, value]);
   const [isMobileViewport, setIsMobileViewport] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false,
   );
@@ -205,7 +234,7 @@ export const CodeNoteEditor = forwardRef<
   }, []);
 
   const langMeta = useMemo(() => getCodeLanguageMeta(language), [language]);
-  const modelPath = `nexus://notes/${noteId}${langMeta.ext}`;
+  const modelPath = `nexus://notes/${encodeURIComponent(positionKey)}${langMeta.ext}`;
 
   const themeName =
     resolvedTheme === 'light'
@@ -249,6 +278,23 @@ export const CodeNoteEditor = forwardRef<
     editorRef.current = editor;
     setModel(editor.getModel());
 
+    const model = editor.getModel();
+    if (model) {
+      const { start, end } = readEditorSelection(positionKey);
+      const from = model.getPositionAt(start);
+      const to = model.getPositionAt(end);
+      editor.setSelection(new monaco.Range(from.lineNumber, from.column, to.lineNumber, to.column));
+    }
+    const selectionDisp = editor.onDidChangeCursorSelection(({ selection }) => {
+      const currentModel = editor.getModel();
+      if (currentModel) {
+        saveEditorSelection(
+          positionKey,
+          currentModel.getOffsetAt(selection.getStartPosition()),
+          currentModel.getOffsetAt(selection.getEndPosition()),
+        );
+      }
+    });
     const updateHeight = () => {
       const narrow = typeof window !== 'undefined' && window.innerWidth < 768;
       const minH = narrow ? 260 : 460;
@@ -261,16 +307,24 @@ export const CodeNoteEditor = forwardRef<
     updateHeight();
 
     const sizeDisp = editor.onDidContentSizeChange(() => updateHeight());
+    const scrollKey = `${positionKey}:monaco`;
+    const { top, left } = readEditorScroll(scrollKey);
+    editor.setScrollPosition({ scrollTop: top, scrollLeft: left });
+    const scrollDisp = editor.onDidScrollChange(({ scrollTop, scrollLeft }) => {
+      saveEditorScroll(scrollKey, scrollTop, scrollLeft);
+    });
     const modelDisp = editor.onDidChangeModel(() => {
       setModel(editor.getModel());
     });
 
     editor.onDidDispose(() => {
+      selectionDisp.dispose();
+      scrollDisp.dispose();
       sizeDisp.dispose();
       modelDisp.dispose();
       editorRef.current = null;
     });
-  }, []);
+  }, [positionKey]);
 
   const handleValidate = useCallback(
     (markers: monaco.editor.IMarker[]) => {

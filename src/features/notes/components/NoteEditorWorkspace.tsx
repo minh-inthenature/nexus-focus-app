@@ -1,3 +1,9 @@
+import { useEditorScroll } from '../hooks/useEditorPosition';
+import { useNoteSearchJump } from '../hooks/useNoteSearchJump';
+import { NoteSearchPill } from './NoteSearchPill';
+import { useShallow } from 'zustand/react/shallow';
+import { useNoteDraft } from '../hooks/useNoteDraft';
+import { NoteDraftConflict } from './NoteDraftConflict';
 import {
   lazy,
   Suspense,
@@ -127,22 +133,17 @@ export function NoteEditorWorkspace({
     notes,
     folders,
     backlinks,
-    saveStatus,
-    saveError,
     editorMode: storeEditorMode,
     isFullscreen,
     explorerCollapsed,
     mobileExplorerOpen,
     metadataPanelCollapsed,
-    setSaveStatus,
     setEditorMode: setStoreEditorMode,
     toggleEditorMode: toggleStoreEditorMode,
     toggleFullscreen,
     toggleExplorer,
     toggleMobileExplorer,
     toggleMetadataPanel,
-    saveNoteContent,
-    renameNote,
     updateNoteLanguage,
     moveNote,
     toggleFavorite,
@@ -153,9 +154,33 @@ export function NoteEditorWorkspace({
     openDailyNote,
     disambiguateLink,
     resolveWikiLinkTargets,
-  } = useNotesStore();
+  } = useNotesStore(useShallow((state) => ({
+    notes: state.notes,
+    folders: state.folders,
+    backlinks: state.backlinks,
+    editorMode: state.editorMode,
+    isFullscreen: state.isFullscreen,
+    explorerCollapsed: state.explorerCollapsed,
+    mobileExplorerOpen: state.mobileExplorerOpen,
+    metadataPanelCollapsed: state.metadataPanelCollapsed,
+    setEditorMode: state.setEditorMode,
+    toggleEditorMode: state.toggleEditorMode,
+    toggleFullscreen: state.toggleFullscreen,
+    toggleExplorer: state.toggleExplorer,
+    toggleMobileExplorer: state.toggleMobileExplorer,
+    toggleMetadataPanel: state.toggleMetadataPanel,
+    updateNoteLanguage: state.updateNoteLanguage,
+    moveNote: state.moveNote,
+    toggleFavorite: state.toggleFavorite,
+    deleteNote: state.deleteNote,
+    createNote: state.createNote,
+    setActiveNoteId: state.setActiveNoteId,
+    setSelectedTag: state.setSelectedTag,
+    openDailyNote: state.openDailyNote,
+    disambiguateLink: state.disambiguateLink,
+    resolveWikiLinkTargets: state.resolveWikiLinkTargets,
+  })));
 
-  const [draftContent, setDraftContent] = useState(note.content);
   const [noteAttachments, setNoteAttachments] = useState<AttachmentRecord[]>(
     [],
   );
@@ -243,112 +268,28 @@ export function NoteEditorWorkspace({
 
   const editorRef = useRef<MarkdownEditorHandle | null>(null);
   const codeEditorRef = useRef<CodeNoteEditorHandle | null>(null);
-  const debounceTimerRef = useRef<number | null>(null);
   const diagramFlushTimerRef = useRef<number | null>(null);
-  const draftRef = useRef<{
-    noteId: string;
-    content: string;
-    dirty: boolean;
-  }>({
-    noteId: note.id,
-    content: note.content,
-    dirty: false,
-  });
+  const positionKey = `${note.id}:${pane}`;
+  const scrollRef = useEditorScroll(positionKey);
+  const canvasMode = isCanvasNote(note);
+  const draft = useNoteDraft(note, pane, canvasMode ? CANVAS_AUTOSAVE_DEBOUNCE_MS : AUTOSAVE_DEBOUNCE_MS);
+  const {
+    content: draftContent,
+    status: saveStatus,
+    error: saveError,
+    change: handleEditorChange,
+    flush: flushPendingSave,
+  } = draft;
 
-  // Sync content when the same note is updated from the other split pane
   useEffect(() => {
-    if (!draftRef.current.dirty && note.content !== draftRef.current.content) {
-      draftRef.current = {
-        noteId: note.id,
-        content: note.content,
-        dirty: false,
-      };
-      setDraftContent(note.content);
-    }
-  }, [note.id, note.content]);
-
-  const flushPendingSave = useCallback(async () => {
-    if (debounceTimerRef.current !== null) {
-      window.clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
-    }
-
-    const current = draftRef.current;
-    if (!current.dirty) return;
-
-    const noteIdToSave = current.noteId;
-    const contentToSave = current.content;
-    try {
-      await saveNoteContent(noteIdToSave, contentToSave);
-      if (
-        draftRef.current.noteId === noteIdToSave &&
-        draftRef.current.content === contentToSave
-      ) {
-        draftRef.current.dirty = false;
-      }
-    } catch {
-      // Save status & error already updated in store; retain dirty flag so user does not lose data
-    }
-  }, [saveNoteContent]);
-
-  flushSignalRef.current = flushPendingSave;
-
-  // Flush previous note when switching notes and reset local draft cleanly
-  useEffect(() => {
-    if (draftRef.current.noteId !== note.id) {
-      if (draftRef.current.dirty) {
-        void saveNoteContent(
-          draftRef.current.noteId,
-          draftRef.current.content,
-        );
-      }
-      if (debounceTimerRef.current !== null) {
-        window.clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = null;
-      }
-      draftRef.current = {
-        noteId: note.id,
-        content: note.content,
-        dirty: false,
-      };
-      setDraftContent(note.content);
-      setMarkdownHistoryState({ canUndo: false, canRedo: false });
-      setSaveStatus('saved', null);
-    } else if (!draftRef.current.dirty && note.content !== draftRef.current.content) {
-      // Sync external rewrites (e.g., incoming link rewrite on rename)
-      draftRef.current.content = note.content;
-      setDraftContent(note.content);
-    }
-  }, [note.id, note.content, saveNoteContent, setSaveStatus]);
-
-  // Flush on page unload and component unmount
-  useEffect(() => {
-    const handleBeforeUnload = () => {
-      if (draftRef.current.dirty) {
-        void saveNoteContent(
-          draftRef.current.noteId,
-          draftRef.current.content,
-        );
-      }
-    };
-
-    window.addEventListener('beforeunload', handleBeforeUnload);
+    flushSignalRef.current = flushPendingSave;
     return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-      if (debounceTimerRef.current !== null) {
-        window.clearTimeout(debounceTimerRef.current);
-      }
+      if (flushSignalRef.current === flushPendingSave) flushSignalRef.current = null;
       if (diagramFlushTimerRef.current !== null) {
         window.clearTimeout(diagramFlushTimerRef.current);
       }
-      if (draftRef.current.dirty) {
-        void saveNoteContent(
-          draftRef.current.noteId,
-          draftRef.current.content,
-        );
-      }
     };
-  }, [saveNoteContent]);
+  }, [flushPendingSave, flushSignalRef]);
 
   // Load owned attachments for unused-attachment cleanup guard
   const refreshAttachments = useCallback(async () => {
@@ -360,9 +301,12 @@ export function NoteEditorWorkspace({
     void refreshAttachments();
   }, [refreshAttachments]);
 
-  const canvasMode = isCanvasNote(note);
   const codeMode = !canvasMode && isCodeNote(note);
   const textMode = !canvasMode && !codeMode && isTextNote(note);
+  const searchJump = useNoteSearchJump(
+    pane === 'left' && !canvasMode,
+    codeMode ? 'code' : textMode ? 'text' : editorMode,
+  );
   const codeLanguage = getNoteLanguage(note);
   const codeLangMeta = useMemo(
     () => getCodeLanguageMeta(codeLanguage),
@@ -407,33 +351,6 @@ export function NoteEditorWorkspace({
       }
     }
   }, [codeLanguage, draftContent, sqlRunning, codeRunning, codeStdin, note.title]);
-
-  const handleEditorChange = useCallback(
-    (nextValue: string) => {
-      setDraftContent(nextValue);
-      draftRef.current = {
-        noteId: note.id,
-        content: nextValue,
-        dirty: true,
-      };
-      setSaveStatus('unsaved', null);
-
-      if (debounceTimerRef.current !== null) {
-        window.clearTimeout(debounceTimerRef.current);
-      }
-      if (diagramFlushTimerRef.current !== null) {
-        window.clearTimeout(diagramFlushTimerRef.current);
-      }
-      const delay = canvasMode
-        ? CANVAS_AUTOSAVE_DEBOUNCE_MS
-        : AUTOSAVE_DEBOUNCE_MS;
-      debounceTimerRef.current = window.setTimeout(() => {
-        debounceTimerRef.current = null;
-        void flushPendingSave();
-      }, delay);
-    },
-    [note.id, canvasMode, setSaveStatus, flushPendingSave],
-  );
 
   const handleAttachFiles = async (files: FileList) => {
     const snippets: string[] = [];
@@ -543,16 +460,14 @@ export function NoteEditorWorkspace({
         mobileExplorerOpen={mobileExplorerOpen}
         metadataPanelCollapsed={metadataPanelCollapsed}
         hideExplorerToggle={pane === 'right'}
+        pane={pane}
         splitViewOpen={splitViewOpen}
         onToggleSplitView={pane === 'left' ? onToggleSplitView : undefined}
         onClosePane={onClosePane}
         onToggleExplorer={toggleExplorer}
         onToggleMobileExplorer={toggleMobileExplorer}
         onToggleMetadataPanel={toggleMetadataPanel}
-        onRenameNote={async (newTitle) => {
-          await flushPendingSave();
-          await renameNote(note.id, newTitle);
-        }}
+        onBeforeRename={flushPendingSave}
         onMoveNote={async (folderId) => {
           await flushPendingSave();
           await moveNote(note.id, folderId);
@@ -568,10 +483,7 @@ export function NoteEditorWorkspace({
         onOpenDrivePanel={() => setDrivePanelOpen(true)}
         driveConnected={driveConnection.status === 'connected'}
         onDeleteNote={async () => {
-          if (debounceTimerRef.current !== null) {
-            window.clearTimeout(debounceTimerRef.current);
-          }
-          draftRef.current.dirty = false;
+          draft.reset();
           await deleteNote(note.id);
         }}
         onOpenDailyDate={async (dateStr) => {
@@ -579,6 +491,8 @@ export function NoteEditorWorkspace({
           await openDailyNote(dateStr);
         }}
       />
+
+      <NoteDraftConflict draft={draft} />
 
       {canvasMode ? null : codeMode ? (
         <CodeToolbar
@@ -629,113 +543,124 @@ export function NoteEditorWorkspace({
           </Suspense>
         </div>
       ) : (
-        <div
-          className={cn(
-            'min-w-0 max-w-full flex-1 overflow-y-auto overflow-x-hidden',
-            codeMode && '[.dark_&]:bg-[#141414] [.forest_&]:bg-[#111614]',
-          )}
-        >
+        <div className="relative flex min-h-0 min-w-0 flex-1">
+          <NoteSearchPill jump={searchJump} />
           <div
+            ref={scrollRef}
             className={cn(
-              'flex min-h-full w-full min-w-0 flex-col',
-              codeMode
-                ? 'px-2 py-2 pb-24 md:px-4 md:pb-4'
-                : 'max-w-4xl px-4 py-4 pb-24 md:pb-6 md:pl-12 md:pr-16',
+              'min-w-0 max-w-full flex-1 overflow-y-auto overflow-x-hidden',
+              codeMode && '[.dark_&]:bg-[#141414] [.forest_&]:bg-[#111614]',
             )}
           >
-            {noteTags.length > 0 ? (
-              <div
-                aria-label="Note tags"
-                className={cn(
-                  'mb-2 flex flex-wrap items-center gap-1.5',
-                  codeMode && 'px-2 pt-1',
-                )}
-              >
-                {noteTags.map((tag) => (
-                  <button
-                    key={tag}
-                    type="button"
-                    onClick={() => setSelectedTag(tag)}
-                    className="inline-flex items-center gap-0.5 rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
-                  >
-                    <Hash className="h-2.5 w-2.5" aria-hidden="true" />
-                    <span>{tag}</span>
-                  </button>
-                ))}
-              </div>
-            ) : null}
+            <div
+              className={cn(
+                'flex min-h-full w-full min-w-0 flex-col',
+                codeMode
+                  ? 'px-2 py-2 pb-24 md:px-4 md:pb-4'
+                  : 'max-w-4xl px-4 py-4 pb-24 md:pb-6 md:pl-12 md:pr-16',
+              )}
+            >
+              {noteTags.length > 0 ? (
+                <div
+                  aria-label="Note tags"
+                  className={cn(
+                    'mb-2 flex flex-wrap items-center gap-1.5',
+                    codeMode && 'px-2 pt-1',
+                  )}
+                >
+                  {noteTags.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => setSelectedTag(tag)}
+                      className="inline-flex max-w-full items-center gap-0.5 rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+                    >
+                      <Hash className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{tag}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
 
-            {textMode ? (
-              <TextNoteEditor
-                noteId={note.id}
-                value={draftContent}
-                onChange={handleEditorChange}
-                onCreateTaskFromSelection={handleCreateTaskFromSelection}
-              />
-            ) : codeMode ? (
-              <>
-              <Suspense
-                fallback={
-                  <div className="flex h-[460px] items-center justify-center rounded-lg border border-border/60 bg-[#111614] text-xs text-[#7E8B85]">
-                    Loading code editor…
-                  </div>
-                }
-              >
-                <LazyCodeNoteEditor
-                  ref={codeEditorRef}
+              {textMode ? (
+                <TextNoteEditor
+                  searchJump={searchJump.request}
+                  positionKey={positionKey}
                   noteId={note.id}
                   value={draftContent}
-                  language={codeLanguage}
                   onChange={handleEditorChange}
-                  onDiagnosticsChange={setCodeDiagnostics}
+                  onCreateTaskFromSelection={handleCreateTaskFromSelection}
                 />
-              </Suspense>
-              {codeLanguage === 'sql' ? (
-                <SqlOutputPanel
-                  running={sqlRunning}
-                  result={sqlResult}
-                  onClear={() => setSqlResult(null)}
+              ) : codeMode ? (
+                <>
+                <Suspense
+                  fallback={
+                    <div className="flex h-[460px] items-center justify-center rounded-lg border border-border/60 bg-[#111614] text-xs text-[#7E8B85]">
+                      Loading code editor…
+                    </div>
+                  }
+                >
+                  <LazyCodeNoteEditor
+                    searchJump={searchJump.request}
+                    ref={codeEditorRef}
+                    positionKey={positionKey}
+                    noteId={note.id}
+                    value={draftContent}
+                    language={codeLanguage}
+                    onChange={handleEditorChange}
+                    onDiagnosticsChange={setCodeDiagnostics}
+                  />
+                </Suspense>
+                {codeLanguage === 'sql' ? (
+                  <SqlOutputPanel
+                    running={sqlRunning}
+                    result={sqlResult}
+                    onClear={() => setSqlResult(null)}
+                  />
+                ) : isCompiledRunnableLanguage(codeLanguage) ? (
+                  <CodeOutputPanel
+                    language={codeLanguage}
+                    stdin={codeStdin}
+                    onChangeStdin={setCodeStdin}
+                    running={codeRunning}
+                    result={codeResult}
+                    onClearOutput={() => setCodeResult(null)}
+                  />
+                ) : null}
+              </>
+              ) : editorMode === 'edit' ? (
+                <MarkdownEditor
+                  searchJump={searchJump.request}
+                  ref={editorRef}
+                  positionKey={positionKey}
+                  noteId={note.id}
+                  value={draftContent}
+                  notes={notes}
+                  folders={folders}
+                  onChange={handleEditorChange}
+                  onHistoryChange={setMarkdownHistoryState}
+                  onTogglePreview={() => {
+                    void flushPendingSave();
+                    toggleEditorMode();
+                  }}
+                  onEditDiagram={(request) =>
+                    setEditingDiagram({ mode: 'edit', ...request })
+                  }
+                  onCreateTaskFromSelection={handleCreateTaskFromSelection}
                 />
-              ) : isCompiledRunnableLanguage(codeLanguage) ? (
-                <CodeOutputPanel
-                  language={codeLanguage}
-                  stdin={codeStdin}
-                  onChangeStdin={setCodeStdin}
-                  running={codeRunning}
-                  result={codeResult}
-                  onClearOutput={() => setCodeResult(null)}
+              ) : (
+                <MarkdownPreview
+                  searchJump={searchJump.request}
+                  content={draftContent}
+                  resolveWikiLink={resolveWikiLinkTargets}
+                  onOpenWikiLink={(target) => void handleOpenWikiLink(target)}
+                  onClickTag={(tag) => setSelectedTag(tag)}
+                  onEditDiagramBlock={(blockIndex, rawJson) =>
+                    setEditingDiagram({ mode: 'preview', blockIndex, rawJson })
+                  }
                 />
-              ) : null}
-            </>
-            ) : editorMode === 'edit' ? (
-              <MarkdownEditor
-                ref={editorRef}
-                noteId={note.id}
-                value={draftContent}
-                notes={notes}
-                folders={folders}
-                onChange={handleEditorChange}
-                onHistoryChange={setMarkdownHistoryState}
-                onTogglePreview={() => {
-                  void flushPendingSave();
-                  toggleEditorMode();
-                }}
-                onEditDiagram={(request) =>
-                  setEditingDiagram({ mode: 'edit', ...request })
-                }
-                onCreateTaskFromSelection={handleCreateTaskFromSelection}
-              />
-            ) : (
-              <MarkdownPreview
-                content={draftContent}
-                resolveWikiLink={resolveWikiLinkTargets}
-                onOpenWikiLink={(target) => void handleOpenWikiLink(target)}
-                onClickTag={(tag) => setSelectedTag(tag)}
-                onEditDiagramBlock={(blockIndex, rawJson) =>
-                  setEditingDiagram({ mode: 'preview', blockIndex, rawJson })
-                }
-              />
-            )}
+              )}
+            </div>
           </div>
         </div>
       )}

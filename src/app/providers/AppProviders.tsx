@@ -3,9 +3,9 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { useCalendarStore } from '@/features/calendar/stores/useCalendarStore';
 import { useFocusStore } from '@/features/focus/stores/useFocusStore';
 import { useHabitsStore } from '@/features/habits/stores/useHabitsStore';
-import { useNotesStore } from '@/features/notes/stores/useNotesStore';
+import { observeNotesVault, useNotesStore } from '@/features/notes/stores/useNotesStore';
 import { useSkillStore } from '@/features/skills/useSkillStore';
-import { useTasksStore } from '@/features/tasks/stores/useTasksStore';
+import { observeTasks, useTasksStore } from '@/features/tasks/stores/useTasksStore';
 import { syncEngine } from '@/services';
 import {
   configureNativeStatusBar,
@@ -43,6 +43,9 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
   const syncGoogleCalendar = useGoogleCalendarStore((state) => state.syncNow);
   const resetCalendar = useGoogleCalendarStore((state) => state.reset);
   const initializeSyncStore = useSyncStore((state) => state.initialize);
+
+  useEffect(observeNotesVault, []);
+  useEffect(observeTasks, []);
 
   useEffect(() => {
     void initializeAuth();

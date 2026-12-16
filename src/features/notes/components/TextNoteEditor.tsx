@@ -1,4 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { readEditorSelection, saveEditorSelection, useEditorScroll } from '../hooks/useEditorPosition';
+import type { NoteSearchRequest } from '../hooks/useNoteSearchJump';
+import { useTextareaSearchJump } from '../hooks/useTextareaSearchJump';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -22,7 +25,9 @@ import {
 } from './EditorContextMenu';
 
 interface TextNoteEditorProps {
+  searchJump?: NoteSearchRequest;
   noteId: string;
+  positionKey: string;
   value: string;
   onChange: (nextValue: string) => void;
   onCreateTaskFromSelection?: (selectedText: string) => Promise<void> | void;
@@ -35,11 +40,29 @@ interface TextNoteEditorProps {
  */
 export function TextNoteEditor({
   noteId,
+  positionKey,
   value,
   onChange,
   onCreateTaskFromSelection,
+  searchJump,
 }: TextNoteEditorProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  useTextareaSearchJump(textareaRef, value, searchJump);
+  const textareaScrollRef = useEditorScroll(`${positionKey}:textarea`);
+  const attachTextarea = useCallback((element: HTMLTextAreaElement | null) => {
+    textareaRef.current = element;
+    if (!element) return;
+    const { start, end } = readEditorSelection(positionKey);
+    element.setSelectionRange(start, end);
+    const detachScroll = textareaScrollRef(element);
+    const saveSelection = () => saveEditorSelection(positionKey, element.selectionStart, element.selectionEnd);
+    element.addEventListener('selectionchange', saveSelection);
+    return () => {
+      detachScroll?.();
+      element.removeEventListener('selectionchange', saveSelection);
+      textareaRef.current = null;
+    };
+  }, [positionKey, textareaScrollRef]);
   const copyTimerRef = useRef<number | null>(null);
   const selectionSnapshotRef = useRef<{ start: number; end: number } | null>(
     null,
@@ -385,7 +408,7 @@ export function TextNoteEditor({
         className="cursor-text pb-8"
       >
         <textarea
-          ref={textareaRef}
+          ref={attachTextarea}
           value={value}
           onPaste={() => {
             pendingPasteRef.current = true;

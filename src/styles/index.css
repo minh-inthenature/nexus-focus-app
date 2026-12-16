@@ -619,3 +619,36 @@
     transition-duration: 0.01ms !important;
   }
 }
+.nexus-search-flash {
+  border-radius: 0.2em;
+  background-color: #ffd76b;
+  color: #321b07;
+  animation: nexus-search-fade 2.8s ease-out both;
+}
+
+.nexus-search-flash[data-search-active],
+.nexus-search-flash.nexus-search-active {
+  animation-name: nexus-search-active-fade;
+}
+
+.nexus-textarea-search-flash::selection {
+  background-color: #ffd76b;
+  color: #321b07;
+}
+
+@keyframes nexus-search-fade {
+  0%, 70% { background-color: #ffe49a; color: #321b07; }
+  100% { background-color: transparent; color: inherit; }
+}
+
+@keyframes nexus-search-active-fade {
+  0%, 30% { background-color: #ffbf38; color: #321b07; }
+  70% { background-color: #ffd76b; color: #321b07; }
+  100% { background-color: transparent; color: inherit; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nexus-search-flash, .nexus-search-flash.nexus-search-active {
+    animation: none;
+  }
+}

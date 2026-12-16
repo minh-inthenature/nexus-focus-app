@@ -1,3 +1,6 @@
+import { readEditorSelection, saveEditorSelection } from '../hooks/useEditorPosition';
+import { useNoteSearchFlash, type NoteSearchRequest } from '../hooks/useNoteSearchJump';
+import { findNoteMatches } from '../utils/noteSearchJump';
 import {
   forwardRef,
   useEffect,
@@ -96,7 +99,9 @@ export interface DiagramEditRequest {
 }
 
 export interface MarkdownEditorProps {
+  searchJump?: NoteSearchRequest;
   noteId: string;
+  positionKey?: string;
   value: string;
   notes: readonly NoteRecord[];
   folders: readonly FolderRecord[];
@@ -581,6 +586,7 @@ export const MarkdownEditor = forwardRef<
 >(function MarkdownEditor(
   {
     noteId,
+    positionKey = `${noteId}:left`,
     value,
     notes,
     folders,
@@ -589,11 +595,14 @@ export const MarkdownEditor = forwardRef<
     onEditDiagram,
     onCreateTaskFromSelection,
     onHistoryChange,
+    searchJump,
   },
   ref,
 ) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const searchDecorations = useRef(new Compartment());
+  const flashing = useNoteSearchFlash(searchJump);
   const themeCompartmentRef = useRef(new Compartment());
   const highlightCompartmentRef = useRef(new Compartment());
   const diagramCompartmentRef = useRef(new Compartment());
@@ -750,6 +759,7 @@ export const MarkdownEditor = forwardRef<
     const startState = EditorState.create({
       doc: value,
       extensions: [
+        searchDecorations.current.of([]),
         EditorView.lineWrapping,
         cmPlaceholder('Start writing in Markdown… Type [[ to link a note or #tag to organize.'),
         markdown({
@@ -846,6 +856,10 @@ export const MarkdownEditor = forwardRef<
           ...defaultKeymap,
         ]),
         EditorView.updateListener.of((update) => {
+          if (update.selectionSet || update.docChanged) {
+            const { from, to } = update.state.selection.main;
+            saveEditorSelection(positionKey, from, to);
+          }
           if (
             update.docChanged &&
             !update.transactions.some((tr) => tr.annotation(programmaticSync))
@@ -882,6 +896,13 @@ export const MarkdownEditor = forwardRef<
       parent: host,
     });
     viewRef.current = view;
+    const { start, end } = readEditorSelection(positionKey);
+    view.dispatch({
+      selection: {
+        anchor: Math.min(start, view.state.doc.length),
+        head: Math.min(end, view.state.doc.length),
+      },
+    });
 
     return () => {
       view.destroy();
@@ -928,10 +949,33 @@ export const MarkdownEditor = forwardRef<
       view.dispatch({
         changes: { from: 0, to: currentDoc.length, insert: value },
         annotations: programmaticSync.of(true),
-        ...(noteChanged ? { selection: { anchor: 0 } } : {}),
+        selection: {
+          anchor: noteChanged ? 0 : Math.min(view.state.selection.main.anchor, value.length),
+          head: noteChanged ? 0 : Math.min(view.state.selection.main.head, value.length),
+        },
       });
     }
   }, [noteId, value]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !searchJump) return;
+    const matches = findNoteMatches(view.state.doc.toString(), searchJump.term);
+    searchJump.reportMatches(matches.length);
+    const match = matches[searchJump.index] ?? matches[0];
+    if (!flashing || !match) return;
+    const { from, to } = match;
+    const decoration = Decoration.mark({ class: 'nexus-search-flash nexus-search-active' });
+    view.dispatch({
+      effects: [
+        searchDecorations.current.reconfigure(EditorView.decorations.of(Decoration.set([decoration.range(from, to)]))),
+        EditorView.scrollIntoView(from, { y: 'center' }),
+      ],
+    });
+    return () => {
+      if (viewRef.current === view) view.dispatch({ effects: searchDecorations.current.reconfigure([]) });
+    };
+  }, [flashing, searchJump, value]);
 
   useImperativeHandle(
     ref,

@@ -172,6 +172,7 @@ export async function createTask(input: CreateTaskInput): Promise<TaskRecord> {
 export async function updateTask(
   taskId: string,
   patch: UpdateTaskPatch,
+  expected?: TaskRecord,
 ): Promise<TaskRecord> {
   const updated = await db.transaction(
     'rw',
@@ -180,6 +181,15 @@ export async function updateTask(
       const existing = await db.tasks.get(taskId);
       if (!existing || existing.deletedAt) {
         throw new Error('Task not found.');
+      }
+
+      if (expected) {
+        const editedFields = Object.keys(patch) as (keyof UpdateTaskPatch)[];
+        for (const field of editedFields) {
+          if (JSON.stringify(existing[field]) !== JSON.stringify(expected[field])) {
+            throw new Error('This task was edited elsewhere. Your draft is still here.');
+          }
+        }
       }
 
       const nextTitle =

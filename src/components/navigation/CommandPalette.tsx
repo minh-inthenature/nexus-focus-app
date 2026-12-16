@@ -27,6 +27,7 @@ import {
 import { Kbd } from '@/components/ui/kbd';
 import { useCalendarStore } from '@/features/calendar/stores/useCalendarStore';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
+import { withNoteSearch } from '@/features/notes/utils/noteSearchJump';
 import {
   highlightMatchSegments,
   searchWorkspace,
@@ -333,7 +334,7 @@ export function CommandPalette() {
       subtitle: hit.context,
       group: 'Notes',
       icon: FileText,
-      run: () => navigate(hit.to),
+      run: () => navigate(withNoteSearch(hit.to, debouncedQuery)),
     }));
 
     const taskOptions: PaletteOption[] = searchRes.tasks.map((hit) => ({

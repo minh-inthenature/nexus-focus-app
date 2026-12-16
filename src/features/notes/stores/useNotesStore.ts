@@ -1,3 +1,5 @@
+import { liveQuery } from 'dexie';
+import { db } from '@/services/storage/db';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import {
@@ -37,24 +39,25 @@ export interface WikiLinkResolution {
   readonly ambiguousMatches: readonly NoteRecord[];
 }
 
+const FOLDER_FILTER_STORAGE_KEY = 'nexus_vault_folder_filter';
 export const ISOLATED_FOLDER_STORAGE_KEY = 'nexus_vault_isolated_folder_id';
 
-function loadIsolatedFolderId(): string | null {
+function loadFolderSelection(key: string): string | null {
   if (typeof window === 'undefined') return null;
   try {
-    return window.sessionStorage.getItem(ISOLATED_FOLDER_STORAGE_KEY) || null;
+    return window.sessionStorage.getItem(key) || null;
   } catch {
     return null;
   }
 }
 
-function saveIsolatedFolderId(folderId: string | null): void {
+function saveFolderSelection(key: string, folderId: string | null): void {
   if (typeof window === 'undefined') return;
   try {
     if (folderId) {
-      window.sessionStorage.setItem(ISOLATED_FOLDER_STORAGE_KEY, folderId);
+      window.sessionStorage.setItem(key, folderId);
     } else {
-      window.sessionStorage.removeItem(ISOLATED_FOLDER_STORAGE_KEY);
+      window.sessionStorage.removeItem(key);
     }
   } catch {
     // ignore storage errors
@@ -175,8 +178,8 @@ interface NotesStoreState {
   setSelectedFolderFilterId: (folderId: string | null) => void;
 
   createNote: (input?: CreateNoteInput) => Promise<NoteRecord>;
-  saveNoteContent: (noteId: string, content: string) => Promise<NoteRecord>;
-  renameNote: (noteId: string, newTitle: string) => Promise<NoteRecord>;
+  saveNoteContent: (noteId: string, content: string, expectedContent?: string) => Promise<NoteRecord>;
+  renameNote: (noteId: string, newTitle: string, expectedTitle?: string) => Promise<NoteRecord>;
   updateNoteLanguage: (noteId: string, language: CodeLanguage) => Promise<NoteRecord>;
   moveNote: (noteId: string, folderId: string | null) => Promise<NoteRecord>;
   toggleFavorite: (noteId: string) => Promise<NoteRecord>;
@@ -220,10 +223,10 @@ export const useNotesStore = create<NotesStoreState>()(
       mobileExplorerOpen: false,
       metadataPanelCollapsed: false,
       expandedFolderIds: [],
-      isolatedFolderId: loadIsolatedFolderId(),
+      isolatedFolderId: loadFolderSelection(ISOLATED_FOLDER_STORAGE_KEY),
       searchQuery: '',
       selectedTag: null,
-      selectedFolderFilterId: null,
+      selectedFolderFilterId: loadFolderSelection(FOLDER_FILTER_STORAGE_KEY),
       initialized: false,
       loading: false,
 
@@ -253,65 +256,16 @@ export const useNotesStore = create<NotesStoreState>()(
       },
 
       refreshVault: async () => {
-        const [notes, folders, tagData] = await Promise.all([
-          listNotes(),
-          listFolders(),
-          listTagsAndMappings(),
-        ]);
-
-        const currentActiveId = get().activeNoteId;
-        const activeExists =
-          currentActiveId && notes.some((n) => n.id === currentActiveId);
-        const resolvedActiveId = activeExists ? currentActiveId : null;
-        const currentSecondaryId = get().secondaryNoteId;
-        const secondaryExists =
-          currentSecondaryId && notes.some((n) => n.id === currentSecondaryId);
-        const resolvedSecondaryId = secondaryExists ? currentSecondaryId : null;
-        const backlinks = resolvedActiveId
-          ? await getBacklinks(resolvedActiveId)
-          : [];
-
-        const currentIsolatedId = get().isolatedFolderId;
-        const isolatedExists =
-          currentIsolatedId && folders.some((f) => f.id === currentIsolatedId);
-        let nextIsolatedId = currentIsolatedId;
-        if (currentIsolatedId && folders.length > 0 && !isolatedExists) {
-          nextIsolatedId = null;
-          saveIsolatedFolderId(null);
-        }
-
-        const nextExpanded = new Set(get().expandedFolderIds);
-        if (nextIsolatedId && isolatedExists) {
-          for (const id of collectFolderAndAncestors(folders, nextIsolatedId)) {
-            nextExpanded.add(id);
-          }
-        }
-
-        set({
-          notes,
-          folders,
-          tags: tagData.tags,
-          noteTagsMap: tagData.noteTagsMap,
-          activeNoteId: resolvedActiveId,
-          secondaryNoteId: resolvedSecondaryId,
-          ...(secondaryExists
-            ? {}
-            : { splitViewOpen: false, activePane: 'left' as const }),
-          backlinks,
-          isolatedFolderId: nextIsolatedId,
-          expandedFolderIds: Array.from(nextExpanded),
-        });
+        applyVault(await readVault());
       },
 
       setActiveNoteId: async (noteId) => {
-        const backlinks = noteId ? await getBacklinks(noteId) : [];
         set({
           activeNoteId: noteId,
-          backlinks,
-          saveStatus: 'saved',
-          saveError: null,
+          backlinks: [],
           mobileExplorerOpen: false,
         });
+        await refreshBacklinks();
       },
 
       setActivePane: (pane) => set({ activePane: pane }),
@@ -424,7 +378,7 @@ export const useNotesStore = create<NotesStoreState>()(
         }),
 
       setIsolatedFolderId: (folderId) => {
-        saveIsolatedFolderId(folderId);
+        saveFolderSelection(ISOLATED_FOLDER_STORAGE_KEY, folderId);
         set((state) => {
           if (!folderId) {
             return { isolatedFolderId: null };
@@ -444,8 +398,10 @@ export const useNotesStore = create<NotesStoreState>()(
 
       setSelectedTag: (tag) => set({ selectedTag: tag }),
 
-      setSelectedFolderFilterId: (folderId) =>
-        set({ selectedFolderFilterId: folderId }),
+      setSelectedFolderFilterId: (folderId) => {
+        saveFolderSelection(FOLDER_FILTER_STORAGE_KEY, folderId);
+        set({ selectedFolderFilterId: folderId });
+      },
 
       createNote: async (input) => {
         const resolvedFolderId =
@@ -464,17 +420,15 @@ export const useNotesStore = create<NotesStoreState>()(
         set({
           activeNoteId: created.id,
           backlinks,
-          saveStatus: 'saved',
-          saveError: null,
           mobileExplorerOpen: false,
         });
         return created;
       },
 
-      saveNoteContent: async (noteId, content) => {
+      saveNoteContent: async (noteId, content, expectedContent) => {
         set({ saveStatus: 'saving', saveError: null });
         try {
-          const updated = await repoUpdateNoteContent(noteId, content);
+          const updated = await repoUpdateNoteContent(noteId, content, expectedContent);
           await get().refreshVault();
           set({ saveStatus: 'saved', saveError: null });
           return updated;
@@ -488,8 +442,8 @@ export const useNotesStore = create<NotesStoreState>()(
         }
       },
 
-      renameNote: async (noteId, newTitle) => {
-        const updated = await repoRenameNote(noteId, newTitle);
+      renameNote: async (noteId, newTitle, expectedTitle) => {
+        const updated = await repoRenameNote(noteId, newTitle, expectedTitle);
         await get().refreshVault();
         return updated;
       },
@@ -569,8 +523,6 @@ export const useNotesStore = create<NotesStoreState>()(
         set({
           activeNoteId: note.id,
           backlinks,
-          saveStatus: 'saved',
-          saveError: null,
           mobileExplorerOpen: false,
         });
         return note;
@@ -650,3 +602,64 @@ export const useNotesStore = create<NotesStoreState>()(
     },
   ),
 );
+
+function readVault() {
+  return db.transaction('r', [db.notes, db.folders, db.tags, db.note_tags], async () => {
+    const [notes, folders, tagData] = await Promise.all([
+      listNotes(), listFolders(), listTagsAndMappings(),
+    ]);
+    return { notes, folders, ...tagData };
+  });
+}
+
+let backlinksRequest = 0;
+
+async function refreshBacklinks() {
+  const request = ++backlinksRequest;
+  const noteId = useNotesStore.getState().activeNoteId;
+  if (!noteId) return;
+  const backlinks = await getBacklinks(noteId);
+  if (request === backlinksRequest && noteId === useNotesStore.getState().activeNoteId) {
+    useNotesStore.setState({ backlinks });
+  }
+}
+
+function applyVault(snapshot: Awaited<ReturnType<typeof readVault>>) {
+  const state = useNotesStore.getState();
+  const { notes, folders } = snapshot;
+  const isolated = state.isolatedFolderId;
+  const isolatedExists = isolated !== null && folders.some((folder) => folder.id === isolated);
+  if (isolated && folders.length > 0 && !isolatedExists) {
+    saveFolderSelection(ISOLATED_FOLDER_STORAGE_KEY, null);
+  }
+  const expanded = isolated && isolatedExists
+    ? Array.from(new Set([...state.expandedFolderIds, ...collectFolderAndAncestors(folders, isolated)]))
+    : state.expandedFolderIds;
+  const secondaryWasRemoved = state.secondaryNoteId &&
+    !notes.some((note) => note.id === state.secondaryNoteId);
+
+  useNotesStore.setState({
+    ...snapshot,
+    expandedFolderIds: expanded,
+    isolatedFolderId: folders.length > 0 && !isolatedExists ? null : isolated,
+    ...(secondaryWasRemoved ? {
+      secondaryNoteId: null,
+      splitViewOpen: false,
+      activePane: 'left',
+    } : {}),
+  });
+  // A vault update refreshes data while the route continues to own selection.
+  void refreshBacklinks().catch(reportVaultError);
+}
+
+function reportVaultError(error: unknown) {
+  console.error('Could not observe the notes vault.', error);
+}
+
+export function observeNotesVault() {
+  const subscription = liveQuery(readVault).subscribe({
+    next: applyVault,
+    error: reportVaultError,
+  });
+  return () => subscription.unsubscribe();
+}

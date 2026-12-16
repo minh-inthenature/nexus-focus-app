@@ -21,7 +21,7 @@ import { MobileFolderPickerSheet } from './MobileFolderPickerSheet';
 import { MobileFoldersSheet } from './MobileFoldersSheet';
 
 export interface MobileNotesViewProps {
-  onOpenNote: (noteId: string) => void;
+  onOpenNote: (noteId: string, searchQuery?: string) => void;
 }
 
 function formatUpdatedLabel(iso: string): string {
@@ -154,7 +154,7 @@ export function MobileNotesView({ onOpenNote }: MobileNotesViewProps) {
 
   const handleOpen = (noteId: string) => {
     void setActiveNoteId(noteId);
-    onOpenNote(noteId);
+    onOpenNote(noteId, searchQuery);
   };
 
   const handleCreateInActiveFolder = async () => {

@@ -20,7 +20,6 @@ import {
   Shapes,
   Star,
   Trees,
-  X,
 } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Kbd } from '@/components/ui/kbd';
@@ -34,6 +33,7 @@ import {
   NoteContextMenu,
   type NoteContextMenuState,
 } from '@/features/notes/components/NoteContextMenu';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
 import { getSkillColorMeta } from '@/features/skills/skillVisuals';
 import {
@@ -92,15 +92,11 @@ function saveSidebarWidth(width: number): void {
 }
 
 /**
- * Persistent desktop sidebar and mobile slide-over navigation drawer.
+ * Desktop workspace navigation with a compact icon rail.
  */
 export function Sidebar() {
   const sidebarCollapsed = useAppStore((state) => state.sidebarCollapsed);
-  const mobileSidebarOpen = useAppStore((state) => state.mobileSidebarOpen);
   const toggleSidebar = useAppStore((state) => state.toggleSidebar);
-  const setMobileSidebarOpen = useAppStore(
-    (state) => state.setMobileSidebarOpen,
-  );
   const setCommandPaletteOpen = useAppStore(
     (state) => state.setCommandPaletteOpen,
   );
@@ -225,12 +221,6 @@ export function Sidebar() {
     saveSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
   }, []);
 
-  const closeMobile = () => {
-    if (mobileSidebarOpen) {
-      setMobileSidebarOpen(false);
-    }
-  };
-
   const commitSidebarRename = async () => {
     if (!renamingNote) return;
     const current = renamingNote;
@@ -305,7 +295,6 @@ export function Sidebar() {
       >
         <Link
           to={`/notes/${note.id}`}
-          onClick={closeMobile}
           className="flex min-w-0 flex-1 items-center gap-2"
         >
           {section === 'favorites' ? (
@@ -368,7 +357,10 @@ export function Sidebar() {
     );
   };
 
-  const renderSidebarBody = (collapsed: boolean, isMobileDrawer: boolean) => (
+  const compactRail = useMediaQuery('(width < 1024px)');
+  const railCollapsed = compactRail || sidebarCollapsed;
+
+  const renderSidebarBody = (collapsed: boolean) => (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground select-none">
       {/* Header: Brand + Collapse Control */}
       <div
@@ -380,23 +372,13 @@ export function Sidebar() {
         {!collapsed ? (
           <Link
             to="/"
-            onClick={closeMobile}
             className="inline-flex items-center truncate rounded-lg py-0.5 font-['Plus_Jakarta_Sans',sans-serif] text-lg font-semibold tracking-[-0.035em] leading-none text-[#E4E8E6] lowercase transition-colors duration-150 hover:text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           >
             nexus
           </Link>
         ) : null}
 
-        {isMobileDrawer ? (
-          <button
-            type="button"
-            onClick={() => setMobileSidebarOpen(false)}
-            aria-label="Close navigation menu"
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 ease-out hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring cursor-pointer"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        ) : (
+        {!compactRail ? (
           <Tooltip delayDuration={250}>
             <TooltipTrigger asChild>
               <button
@@ -417,7 +399,7 @@ export function Sidebar() {
               {collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             </TooltipContent>
           </Tooltip>
-        )}
+        ) : null}
       </div>
 
       {/* Search / Command Palette Trigger */}
@@ -442,7 +424,6 @@ export function Sidebar() {
           <button
             type="button"
             onClick={() => {
-              closeMobile();
               setCommandPaletteOpen(true);
             }}
             aria-label="Open search and command palette"
@@ -452,7 +433,7 @@ export function Sidebar() {
               <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="truncate">Search…</span>
             </span>
-            {isMobileDrawer || sidebarWidth >= 210 ? (
+            {sidebarWidth >= 210 ? (
               <Kbd>{shortcutLabel}</Kbd>
             ) : null}
           </button>
@@ -466,7 +447,6 @@ export function Sidebar() {
             key={item.id}
             item={item}
             collapsed={collapsed}
-            onNavigate={closeMobile}
           />
         ))}
       </nav>
@@ -508,7 +488,6 @@ export function Sidebar() {
                     to="/notes"
                     onClick={() => {
                       setSelectedFolderFilterId(folder.id);
-                      closeMobile();
                     }}
                     className="flex h-7 items-center gap-2 rounded-lg px-2 text-xs text-sidebar-foreground/80 transition-colors duration-150 ease-out hover:bg-sidebar-accent hover:text-sidebar-foreground"
                   >
@@ -533,7 +512,6 @@ export function Sidebar() {
                     <Link
                       key={skill.id}
                       to={`/skills/${skill.id}`}
-                      onClick={closeMobile}
                       className="block rounded-lg px-2 py-1.5 text-xs text-sidebar-foreground/80 transition-colors duration-150 ease-out hover:bg-sidebar-accent hover:text-sidebar-foreground"
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -602,7 +580,6 @@ export function Sidebar() {
             <SidebarNavItem
               item={SETTINGS_NAV_ITEM}
               collapsed
-              onNavigate={closeMobile}
             />
           </>
         ) : (
@@ -611,7 +588,6 @@ export function Sidebar() {
               <SidebarNavItem
                 item={SETTINGS_NAV_ITEM}
                 collapsed={false}
-                onNavigate={closeMobile}
               />
             </div>
 
@@ -651,17 +627,17 @@ export function Sidebar() {
       {/* Desktop persistent sidebar */}
       <aside
         aria-label="Workspace sidebar"
-        style={sidebarCollapsed ? undefined : { width: `${sidebarWidth}px` }}
+        style={railCollapsed ? undefined : { width: `${sidebarWidth}px` }}
         className={cn(
-          'relative hidden shrink-0 border-r border-sidebar-border md:flex md:flex-col',
+          'relative hidden shrink-0 border-r border-sidebar-border sm:flex sm:flex-col',
           isResizingSidebar
             ? 'transition-none select-none'
             : 'transition-[width] duration-150 ease-out',
-          sidebarCollapsed && 'w-14',
+          railCollapsed && 'w-14',
         )}
       >
-        {renderSidebarBody(sidebarCollapsed, false)}
-        {!sidebarCollapsed ? (
+        {renderSidebarBody(railCollapsed)}
+        {!railCollapsed ? (
           <div
             role="separator"
             aria-orientation="vertical"
@@ -681,25 +657,6 @@ export function Sidebar() {
         ) : null}
       </aside>
 
-      {/* Mobile slide-over drawer */}
-      {mobileSidebarOpen ? (
-        <div
-          className="fixed inset-0 z-40 flex md:hidden"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Mobile navigation"
-        >
-          <div
-            className="fixed inset-0 bg-black/50"
-            onClick={() => setMobileSidebarOpen(false)}
-            aria-hidden="true"
-          />
-          <aside className="relative z-10 flex h-full w-64 flex-col border-r border-sidebar-border">
-            {renderSidebarBody(false, true)}
-          </aside>
-        </div>
-      ) : null}
-
       <NoteContextMenu
         menu={contextMenu}
         folders={folders}
@@ -715,7 +672,6 @@ export function Sidebar() {
         onMoveToFolder={(note, folderId) => moveNote(note.id, folderId)}
         onDuplicate={async (note) => {
           const created = await duplicateNote(note.id);
-          closeMobile();
           navigate(`/notes/${created.id}`);
         }}
         onDelete={async (note) => {

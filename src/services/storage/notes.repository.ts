@@ -345,9 +345,12 @@ export async function createNote(
  * Updates note Markdown content inside an atomic transaction, avoiding redundant
  * writes when content is unchanged.
  */
+export const NOTE_CONTENT_CONFLICT = 'This note was edited elsewhere. Your draft is still here.';
+
 export async function updateNoteContent(
   noteId: string,
   content: string,
+  expectedContent?: string,
 ): Promise<NoteRecord> {
   let didWrite = false;
 
@@ -370,6 +373,10 @@ export async function updateNoteContent(
 
       if (existing.content === content) {
         return existing;
+      }
+
+      if (expectedContent !== undefined && existing.content !== expectedContent) {
+        throw new Error(NOTE_CONTENT_CONFLICT);
       }
 
       const next: NoteRecord = {
@@ -405,6 +412,7 @@ export async function updateNoteContent(
 export async function renameNote(
   noteId: string,
   newTitle: string,
+  expectedTitle?: string,
 ): Promise<NoteRecord> {
   const trimmed = newTitle.trim();
   if (!trimmed) {
@@ -432,6 +440,10 @@ export async function renameNote(
 
       if (existing.title === trimmed) {
         return existing;
+      }
+
+      if (expectedTitle !== undefined && existing.title !== expectedTitle) {
+        throw new Error(NOTE_CONTENT_CONFLICT);
       }
 
       const oldTitle = existing.title;

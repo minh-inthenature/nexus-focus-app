@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type * as Monaco from 'monaco-editor';
 import {
   analyzeCodeDiagnostics,
@@ -165,9 +165,9 @@ export function useCodeDiagnostics({
     };
   }, [code, language, isBuiltInLanguage, debounceMs]);
 
-  if (isBuiltInLanguage) {
-    return toSummary(builtInDiagnostics, 'ok', 'monaco');
-  }
-
-  return toSummary(localDiagnostics, checking ? 'checking' : 'ok', 'local');
+  return useMemo(() => (
+    isBuiltInLanguage
+      ? toSummary(builtInDiagnostics, 'ok', 'monaco')
+      : toSummary(localDiagnostics, checking ? 'checking' : 'ok', 'local')
+  ), [builtInDiagnostics, checking, isBuiltInLanguage, localDiagnostics]);
 }

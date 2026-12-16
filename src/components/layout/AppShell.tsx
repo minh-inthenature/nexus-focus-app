@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect } from 'react';
-import { Outlet, useLocation } from 'react-router-dom';
+import { lazy, Suspense } from 'react';
+import { Outlet } from 'react-router-dom';
 import { LoadingState } from '@/components/common/LoadingState';
 import { NotificationPromptBanner } from '@/components/common/NotificationPromptBanner';
 import { CommandPalette } from '@/components/navigation/CommandPalette';
@@ -8,7 +8,7 @@ import { SyncConflictsDialog } from '@/components/navigation/SyncConflictsDialog
 import { FloatingFocusMiniBar } from '@/features/focus/components/FloatingFocusMiniBar';
 import { QuickAiChatWidget } from '@/features/ai-chat/components/QuickAiChatWidget';
 import { useFocusAudio } from '@/hooks/useFocusAudio';
-import { useIsMobileShell } from '@/hooks/useIsMobileShell';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useKeyboardShortcut } from '@/hooks/useKeyboardShortcut';
 import { useAppStore } from '@/stores/useAppStore';
 import { WorkspaceContainer } from './WorkspaceContainer';
@@ -21,24 +21,15 @@ const MobileAppShell = lazy(() =>
 
 /**
  * Persistent two-panel desktop application shell with global keyboard shortcuts,
- * isolated from the minimalist mobile shell rendered below 768px or on Capacitor.
+ * isolated from the mobile shell rendered below the sm breakpoint.
  */
 export function AppShell() {
   useFocusAudio({ manageLifecycle: true });
-  const isMobileShell = useIsMobileShell();
-  const { pathname } = useLocation();
+  const isMobileShell = useMediaQuery('(width < 640px)');
   const toggleCommandPalette = useAppStore(
     (state) => state.toggleCommandPalette,
   );
   const toggleSidebar = useAppStore((state) => state.toggleSidebar);
-  const setMobileSidebarOpen = useAppStore(
-    (state) => state.setMobileSidebarOpen,
-  );
-
-  useEffect(() => {
-    setMobileSidebarOpen(false);
-  }, [pathname, setMobileSidebarOpen]);
-
   useKeyboardShortcut(
     { key: 'k', ctrlOrMeta: true, allowInInput: true },
     () => toggleCommandPalette(),

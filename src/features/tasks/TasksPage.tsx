@@ -1,3 +1,4 @@
+import type { UpdateTaskPatch } from '@/services';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -647,6 +648,7 @@ export function TasksPage() {
 
       <TaskEditorDialog
         open={editorOpen}
+        editingTaskId={editingTaskId}
         task={editingTask}
         prefillLinkedNoteIds={prefillLinkedNoteIds}
         prefillGroup={prefillGroup}
@@ -654,9 +656,9 @@ export function TasksPage() {
         notes={notes}
         existingCategories={allCategories}
         existingGroups={allGroups}
-        onSave={async (payload) => {
-          if (editingTask) {
-            await updateTask(editingTask.id, {
+        onSave={async (payload, original) => {
+          if (original) {
+            const patch: UpdateTaskPatch = {
               title: payload.title,
               description: payload.description,
               status: payload.status,
@@ -673,7 +675,27 @@ export function TasksPage() {
               linkedNoteIds: payload.linkedNoteIds,
               skill_id: payload.skill_id,
               topic_id: payload.topic_id,
-            });
+            };
+            const previous: UpdateTaskPatch = {
+              ...original,
+              description: original.description ?? '',
+              startDate: original.startDate ?? null,
+              dueDate: original.dueDate ?? null,
+              dueTime: original.dueTime ?? null,
+              durationMinutes: original.durationMinutes ?? null,
+              category: original.category ?? null,
+              group: original.group ?? null,
+              isBacklog: original.status !== 'done' && original.isBacklog === true,
+              isStarred: Boolean(original.isStarred),
+              skill_id: original.skill_id ?? null,
+              topic_id: original.topic_id ?? null,
+            };
+            const entries = Object.entries(patch).filter(([field, value]) =>
+              JSON.stringify(value) !== JSON.stringify(previous[field as keyof UpdateTaskPatch]),
+            );
+            if (entries.length) {
+              await updateTask(original.id, Object.fromEntries(entries), original);
+            }
           } else {
             await createTask({
               title: payload.title,

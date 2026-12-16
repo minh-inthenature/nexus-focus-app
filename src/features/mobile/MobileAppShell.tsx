@@ -10,8 +10,9 @@ import {
   Repeat,
   Settings,
   Timer,
+  X,
 } from 'lucide-react';
-import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import {
   getSyncBadge,
   SYNC_BADGE_DOT_CLASS,
@@ -21,10 +22,12 @@ import { QuickAiChatWidget } from '@/features/ai-chat/components/QuickAiChatWidg
 import { FocusPage } from '@/features/focus/FocusPage';
 import { useFocusStore } from '@/features/focus/stores/useFocusStore';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
+import { withNoteSearch } from '@/features/notes/utils/noteSearchJump';
 import { MobileSkillDetailView } from '@/features/skills/mobile/MobileSkillDetailView';
 import { MobileSkillsView } from '@/features/skills/mobile/MobileSkillsView';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useSyncStore } from '@/stores/useSyncStore';
+import { LoadingState } from '@/components/common/LoadingState';
 import { cn } from '@/utils/cn';
 import { MobileHabitsView } from './MobileHabitsView';
 import { MobileNoteEditor } from './MobileNoteEditor';
@@ -44,7 +47,7 @@ function resolveTabFromPath(pathname: string): MobileTab {
 }
 
 /**
- * Isolated, thumb-friendly mobile shell (`< 768px` or native Capacitor).
+ * Isolated, thumb-friendly mobile shell below the sm breakpoint.
  * Renders a 3-tab bottom bar (Today, Notes, Tasks), floating `+` quick capture,
  * and a full-screen note editor without altering any desktop layout components.
  */
@@ -52,14 +55,20 @@ export function MobileAppShell() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
 
-  const notes = useNotesStore((s) => s.notes);
   const setSearchQuery = useNotesStore((s) => s.setSearchQuery);
   const syncStatus = useSyncStore((s) => s.status);
   const syncNow = useSyncStore((s) => s.syncNow);
   const isConnected = useAuthStore((s) => s.status === 'authenticated');
   const syncBadge = getSyncBadge(syncStatus, isConnected);
 
-  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const editingNoteId = useMatch('/notes/:noteId')?.params.noteId;
+  const editingNote = useNotesStore((s) => s.notes.find((note) => note.id === editingNoteId));
+  const initializeNotes = useNotesStore((s) => s.initialize);
+  const notesInitialized = useNotesStore((s) => s.initialized);
+  const setActiveNoteId = useNotesStore((s) => s.setActiveNoteId);
+  const [noteListOpen, setNoteListOpen] = useState(false);
+  const openNote = (noteId: string, query = '') =>
+    navigate(withNoteSearch(`/notes/${encodeURIComponent(noteId)}`, query));
   const [captureOpen, setCaptureOpen] = useState(false);
   const [createHabitOpen, setCreateHabitOpen] = useState(false);
   const [createSkillOpen, setCreateSkillOpen] = useState(false);
@@ -76,27 +85,19 @@ export function MobileAppShell() {
   const activeTab = resolveTabFromPath(pathname);
 
   useEffect(() => {
-    if (!pathname.startsWith('/notes')) {
-      setEditingNoteId(null);
-    }
-  }, [pathname]);
+    if (editingNoteId) void initializeNotes();
+    void setActiveNoteId(editingNoteId ?? null);
+    setNoteListOpen(false);
+  }, [editingNoteId, initializeNotes, setActiveNoteId]);
 
-  const editingNote = editingNoteId
-    ? notes.find((n) => n.id === editingNoteId) ?? null
-    : null;
-
-  if (editingNote) {
-    return (
-      <MobileNoteEditor
-        note={editingNote}
-        onBack={() => setEditingNoteId(null)}
-        onSelectNote={(nextId) => setEditingNoteId(nextId)}
-        onFilterByTag={(tagName) => {
-          setSearchQuery(`#${tagName}`);
-        }}
-      />
-    );
-  }
+  useEffect(() => {
+    if (!noteListOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setNoteListOpen(false);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [noteListOpen]);
 
   return (
     <div
@@ -104,7 +105,7 @@ export function MobileAppShell() {
       data-testid="mobile-app-shell"
     >
       {/* Safe-Area Mobile Top Header */}
-      <header className="shrink-0 border-b border-[#1E2623] bg-[#0A0E0C] pt-[env(safe-area-inset-top)]">
+      <header hidden={Boolean(editingNote)} className="shrink-0 border-b border-[#1E2623] bg-[#0A0E0C] pt-[env(safe-area-inset-top)]">
         <div className="flex h-14 items-center justify-between px-4">
           {isSettingsRoute || isFocusRoute || activeSkillId ? (
             <button
@@ -179,15 +180,53 @@ export function MobileAppShell() {
       </header>
 
       {/* Scrollable Tab Body */}
-      <main className="flex-1 min-h-0 overflow-y-auto pb-28">
-        {isSettingsRoute ? (
+      <main className={cn('flex-1 min-h-0', !editingNote && 'overflow-y-auto pb-28')}>
+        {editingNote ? (
+          <>
+            <MobileNoteEditor
+              key={editingNote.id}
+              note={editingNote}
+              onBack={() => navigate('/notes')}
+              onSelectNote={openNote}
+              noteListOpen={noteListOpen}
+              onToggleNoteList={() => setNoteListOpen((open) => !open)}
+              onFilterByTag={(tagName) => {
+                setSearchQuery(`#${tagName}`);
+                setNoteListOpen(true);
+              }}
+            />
+            {noteListOpen ? (
+              <div className="fixed inset-x-0 top-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-40 flex">
+                <div aria-hidden="true" className="absolute inset-0 bg-black/60" onClick={() => setNoteListOpen(false)} />
+                <section aria-label="Notes list" className="relative w-80 max-w-[85vw] overflow-y-auto bg-background pt-[env(safe-area-inset-top)] shadow-xl">
+                  <div className="flex justify-end px-3 pt-2">
+                    <button type="button" aria-label="Close notes list" className="grid size-8 place-items-center rounded-md hover:bg-accent" onClick={() => setNoteListOpen(false)}>
+                      <X className="size-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                  <MobileNotesView onOpenNote={(id, query) => {
+                    setNoteListOpen(false);
+                    openNote(id, query);
+                  }} />
+                </section>
+              </div>
+            ) : null}
+          </>
+        ) : editingNoteId && !notesInitialized ? (
+          <LoadingState label="Loading note…" className="h-full" />
+        ) : editingNoteId ? (
+          <div className="p-4">
+            <p>This note is unavailable.</p>
+            <button className="mt-2 underline" onClick={() => navigate('/notes')}>Back to notes</button>
+          </div>
+        ) : isSettingsRoute ? (
           <div className="px-4 py-4">
             <Outlet />
           </div>
         ) : isFocusRoute ? (
           <FocusPage />
         ) : activeTab === 'notes' ? (
-          <MobileNotesView onOpenNote={(noteId) => setEditingNoteId(noteId)} />
+          <MobileNotesView onOpenNote={openNote} />
         ) : activeTab === 'tasks' ? (
           <MobileTasksView />
         ) : activeTab === 'habits' ? (
@@ -206,19 +245,20 @@ export function MobileAppShell() {
           )
         ) : (
           <MobileTodayView
-            onOpenNote={(noteId) => {
-              navigate('/notes');
-              setEditingNoteId(noteId);
-            }}
+            onOpenNote={openNote}
           />
         )}
       </main>
 
-      <FloatingFocusMiniBar variant="mobile" />
-      <QuickAiChatWidget variant="mobile" />
+      {!editingNote ? (
+        <>
+          <FloatingFocusMiniBar variant="mobile" />
+          <QuickAiChatWidget variant="mobile" />
+        </>
+      ) : null}
 
       {/* Floating Quick-Capture Button (+) */}
-      {!isSettingsRoute && !isFocusRoute && !activeSkillId && (
+      {!editingNote && !isSettingsRoute && !isFocusRoute && !activeSkillId && (
         <button
           type="button"
           onClick={() => {
@@ -246,7 +286,7 @@ export function MobileAppShell() {
       {/* Translucent Dark Bottom Tab Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed inset-x-0 bottom-0 z-20 border-t border-[#1E2623] bg-[#0A0E0C]/92 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-[#1E2623] bg-[#0A0E0C]/92 backdrop-blur-md pb-[env(safe-area-inset-bottom)] sm:hidden"
       >
         <div className="grid grid-cols-5 h-14">
           <button
@@ -331,8 +371,7 @@ export function MobileAppShell() {
         onClose={() => setCaptureOpen(false)}
         onOpenNote={(noteId) => {
           setCaptureOpen(false);
-          navigate('/notes');
-          setEditingNoteId(noteId);
+          openNote(noteId);
         }}
       />
     </div>

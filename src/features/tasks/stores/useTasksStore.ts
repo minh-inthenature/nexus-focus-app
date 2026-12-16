@@ -1,3 +1,4 @@
+import { liveQuery } from 'dexie';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type {
@@ -70,7 +71,7 @@ interface TasksStoreState {
   createTask: (
     input: Omit<CreateTaskInput, 'userId'>,
   ) => Promise<TaskRecord>;
-  updateTask: (taskId: string, patch: UpdateTaskPatch) => Promise<TaskRecord>;
+  updateTask: (taskId: string, patch: UpdateTaskPatch, expected?: TaskRecord) => Promise<TaskRecord>;
   toggleCompleted: (taskId: string) => Promise<TaskRecord>;
   toggleStarred: (taskId: string) => Promise<TaskRecord>;
   deleteTask: (taskId: string) => Promise<void>;
@@ -201,10 +202,10 @@ export const useTasksStore = create<TasksStoreState>()(
         }
       },
 
-      updateTask: async (taskId, patch) => {
+      updateTask: async (taskId, patch, expected) => {
         set({ saveStatus: 'saving', error: null });
         try {
-          const updated = await repoUpdateTask(taskId, patch);
+          const updated = await repoUpdateTask(taskId, patch, expected);
           await get().refreshTasks();
           set({ saveStatus: 'saved' });
           return updated;
@@ -275,3 +276,11 @@ export const useTasksStore = create<TasksStoreState>()(
     },
   ),
 );
+
+export function observeTasks() {
+  const subscription = liveQuery(listTasks).subscribe({
+    next: (tasks) => useTasksStore.setState({ tasks }),
+    error: (error) => console.error('Could not observe tasks.', error),
+  });
+  return () => subscription.unsubscribe();
+}

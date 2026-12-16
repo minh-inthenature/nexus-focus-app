@@ -1,3 +1,5 @@
+import { useNoteDraft } from '../hooks/useNoteDraft';
+import { NoteDraftConflict } from './NoteDraftConflict';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   AlertCircle,
@@ -12,7 +14,6 @@ import {
   FolderInput,
   Loader2,
   Maximize2,
-  Menu,
   Minimize2,
   PanelBottomClose,
   PanelBottomOpen,
@@ -59,7 +60,7 @@ export interface NoteTopBarProps {
   onToggleExplorer: () => void;
   onToggleMobileExplorer: () => void;
   onToggleMetadataPanel: () => void;
-  onRenameNote: (newTitle: string) => Promise<void>;
+  onBeforeRename: () => Promise<void>;
   onMoveNote: (folderId: string | null) => Promise<void>;
   onToggleFavorite: () => Promise<void>;
   onSetEditorMode: (mode: EditorMode) => void;
@@ -73,6 +74,7 @@ export interface NoteTopBarProps {
   onToggleSplitView?: () => void;
   onClosePane?: () => void;
   hideExplorerToggle?: boolean;
+  pane: 'left' | 'right';
 }
 
 /**
@@ -93,7 +95,7 @@ export function NoteTopBar({
   onToggleExplorer,
   onToggleMobileExplorer,
   onToggleMetadataPanel,
-  onRenameNote,
+  onBeforeRename,
   onMoveNote,
   onToggleFavorite,
   onSetEditorMode,
@@ -107,8 +109,9 @@ export function NoteTopBar({
   onToggleSplitView,
   onClosePane,
   hideExplorerToggle = false,
+  pane,
 }: NoteTopBarProps) {
-  const [titleDraft, setTitleDraft] = useState(note.title);
+  const title = useNoteDraft(note, pane, null, 'title');
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [cloudPopoverOpen, setCloudPopoverOpen] = useState(false);
   const [creatingFolder, setCreatingFolder] = useState(false);
@@ -122,12 +125,6 @@ export function NoteTopBar({
   const syncStatus = useSyncStore((state) => state.status);
   const syncNow = useSyncStore((state) => state.syncNow);
   const retryFailed = useSyncStore((state) => state.retryFailed);
-
-  useEffect(() => {
-    setTitleDraft(note.title);
-    setCreatingFolder(false);
-    setNewFolderName('');
-  }, [note.id, note.title]);
 
   const submitNewFolder = () => {
     const trimmed = newFolderName.trim();
@@ -166,14 +163,14 @@ export function NoteTopBar({
   );
 
   const commitTitle = async () => {
-    const trimmed = titleDraft.trim();
+    const trimmed = title.content.trim();
     if (!trimmed) {
-      setTitleDraft(note.title);
+      title.reset();
       return;
     }
-    if (trimmed !== note.title) {
-      await onRenameNote(trimmed);
-    }
+    if (trimmed !== title.content) title.change(trimmed);
+    await onBeforeRename();
+    await title.flush();
   };
 
   const handleTitleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -181,38 +178,38 @@ export function NoteTopBar({
       event.preventDefault();
       event.currentTarget.blur();
     } else if (event.key === 'Escape') {
-      setTitleDraft(note.title);
+      title.reset();
       event.currentTarget.blur();
     }
   };
 
   return (
     <>
-      <header className="flex min-w-0 max-w-full flex-col gap-1.5 border-b border-border bg-background px-3 py-2 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-2 md:px-4 md:py-2.5 [.forest_&]:border-[#1E2623] [.forest_&]:bg-[#0D1210]">
+      <header className="flex min-w-0 max-w-full flex-col gap-1.5 border-b border-border bg-background px-3 py-2 flex-wrap xl:flex-row xl:items-center xl:justify-between [.forest_&]:border-[#1E2623] [.forest_&]:bg-[#0D1210]">
         {/* Left: Explorer toggle + Title + Folder Selector */}
-        <div className="flex w-full min-w-0 flex-1 items-center gap-2 overflow-hidden md:w-auto md:min-w-[200px]">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 xl:w-auto xl:flex-1">
           {!isFullscreen && !hideExplorerToggle ? (
             <>
               <button
                 type="button"
                 onClick={onToggleMobileExplorer}
-                title={mobileExplorerOpen ? 'Close vault sidebar' : 'Open vault sidebar'}
+                title={mobileExplorerOpen ? 'Focus View · Hide notes explorer' : 'Split View · Show notes explorer'}
                 aria-label={
-                  mobileExplorerOpen ? 'Close vault sidebar' : 'Open vault sidebar'
+                  mobileExplorerOpen ? 'Focus View · Hide notes explorer' : 'Split View · Show notes explorer'
                 }
                 aria-expanded={mobileExplorerOpen}
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground cursor-pointer md:hidden"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground cursor-pointer lg:hidden"
               >
-                <Menu className="h-4 w-4" aria-hidden="true" />
+                {mobileExplorerOpen ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}
               </button>
               <button
                 type="button"
                 onClick={onToggleExplorer}
-                title={explorerCollapsed ? 'Show explorer' : 'Hide explorer'}
+                title={explorerCollapsed ? 'Split View · Show notes explorer' : 'Focus View · Hide notes explorer'}
                 aria-label={
-                  explorerCollapsed ? 'Show notes explorer' : 'Hide notes explorer'
+                  explorerCollapsed ? 'Split View · Show notes explorer' : 'Focus View · Hide notes explorer'
                 }
-                className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground cursor-pointer md:flex"
+                className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground cursor-pointer lg:flex"
               >
                 {explorerCollapsed ? (
                   <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
@@ -225,12 +222,12 @@ export function NoteTopBar({
 
           <input
             type="text"
-            value={titleDraft}
-            onChange={(e) => setTitleDraft(e.target.value)}
+            value={title.content}
+            onChange={(e) => title.change(e.target.value)}
             onBlur={() => void commitTitle()}
             onKeyDown={handleTitleKeyDown}
             aria-label="Note title"
-            className="min-w-0 flex-1 rounded-lg bg-transparent px-1.5 py-0.5 font-serif text-base font-medium tracking-[-0.02em] text-foreground transition-colors duration-150 hover:bg-muted/50 focus:bg-muted/60 focus:outline-none"
+            className="min-w-20 flex-1 rounded-lg bg-transparent px-1.5 py-0.5 font-serif text-base font-medium tracking-[-0.02em] text-foreground transition-colors duration-150 hover:bg-muted/50 focus:bg-muted/60 focus:outline-none"
           />
 
           {/* Move folder selector */}
@@ -307,7 +304,7 @@ export function NoteTopBar({
         </div>
 
         {/* Right: Daily nav + Save status + Mode + Actions */}
-        <div className="flex w-full shrink-0 flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar md:w-auto md:flex-wrap md:overflow-visible">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 xl:w-auto">
           {note.isDaily && note.dailyDate ? (
             <div className="mr-1 flex shrink-0 items-center rounded-md border border-border bg-card">
               <button
@@ -727,6 +724,7 @@ export function NoteTopBar({
           ) : null}
         </div>
       </header>
+      <NoteDraftConflict draft={title} />
 
       <Dialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
         <DialogContent className="p-5">
