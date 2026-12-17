@@ -4,27 +4,51 @@ import {
 } from '@/features/notes/utils/canvasNote';
 
 const MAX_SVG_CACHE = 80;
+const MAX_CACHED_PREVIEW_CHARS = 64_000;
 const svgCache = new Map<string, string>();
+const pendingPreviews = new Map<string, Promise<string | null>>();
 
 /**
  * Lazily renders an Excalidraw scene JSON string into responsive inline SVG
  * markup matched to Nexus's active light/dark theme, caching rendered output
  * so repeated Markdown edits do not re-render unchanged diagram blocks.
  */
-export async function renderExcalidrawSvg(
+export function renderExcalidrawSvg(
   rawJson: string,
   isDark: boolean,
 ): Promise<string | null> {
+  const cacheKey = (isDark ? 'dark:' : 'light:') + rawJson.trim();
+  const cached = svgCache.get(cacheKey);
+  if (cached !== undefined) {
+    svgCache.delete(cacheKey);
+    svgCache.set(cacheKey, cached);
+    return Promise.resolve(cached);
+  }
+
+  const pending = pendingPreviews.get(cacheKey);
+  if (pending) return pending;
+
+  const preview = exportPreview(rawJson, isDark).then((markup) => {
+    if (markup && cacheKey.length + markup.length <= MAX_CACHED_PREVIEW_CHARS) {
+      if (svgCache.size >= MAX_SVG_CACHE) {
+        const oldestKey = svgCache.keys().next().value;
+        if (oldestKey !== undefined) svgCache.delete(oldestKey);
+      }
+      svgCache.set(cacheKey, markup);
+    }
+    return markup;
+  }).finally(() => {
+    pendingPreviews.delete(cacheKey);
+  });
+  pendingPreviews.set(cacheKey, preview);
+  return preview;
+}
+
+async function exportPreview(rawJson: string, isDark: boolean): Promise<string | null> {
   const scene = parseCanvasScene(rawJson);
   const activeElements = scene.elements.filter((el) => !el.isDeleted);
   if (activeElements.length === 0) {
     return null;
-  }
-
-  const cacheKey = `${isDark ? 'dark' : 'light'}::${rawJson.trim()}`;
-  const cached = svgCache.get(cacheKey);
-  if (cached !== undefined) {
-    return cached;
   }
 
   const { exportToSvg } = await import('@excalidraw/excalidraw');
@@ -58,13 +82,5 @@ export async function renderExcalidrawSvg(
     svgElement.style.backgroundColor = 'transparent';
   }
 
-  const markup = svgElement.outerHTML;
-  if (svgCache.size >= MAX_SVG_CACHE) {
-    const firstKey = svgCache.keys().next().value;
-    if (firstKey !== undefined) {
-      svgCache.delete(firstKey);
-    }
-  }
-  svgCache.set(cacheKey, markup);
-  return markup;
+  return svgElement.outerHTML;
 }

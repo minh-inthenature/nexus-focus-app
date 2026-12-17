@@ -1,11 +1,15 @@
 import { isValidElement, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FileDown, Paperclip } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
+import 'katex/dist/katex.min.css';
 import rehypeKatex from 'rehype-katex';
+import rehypeRaw from 'rehype-raw';
+import rehypeSanitize from 'rehype-sanitize';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import { useNoteSearchFlash, type NoteSearchRequest } from '../hooks/useNoteSearchJump';
 import { rehypeNoteSearch } from '../utils/noteSearchJump';
+import { MARKDOWN_SANITIZE_SCHEMA, rehypeSanitizeColorStyles } from '../utils/markdownSanitize';
 import remarkMath from 'remark-math';
 import { findExcalidrawBlocks } from '@/features/notes/utils/canvasNote';
 import { attachmentService, type NoteRecord } from '@/services';
@@ -61,13 +65,14 @@ function transformWikiLinksAndTags(markdown: string): string {
     return token;
   };
 
-  // Preserve fenced code blocks, math blocks, inline code, inline math, and Markdown links
+  // Preserve fenced code blocks, math blocks, inline code, inline math, Markdown links, and color/highlight HTML tags
   let text = markdown
     .replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, hold)
     .replace(/\$\$[\s\S]*?\$\$/g, hold)
     .replace(/(`+)([^`\n]|[^`][\s\S]*?[^`])\1/g, hold)
     .replace(/\$[^$\n]+\$/g, hold)
-    .replace(/!?\[[^\]\n]*\]\([^)\n]+\)/g, hold);
+    .replace(/!?\[[^\]\n]*\]\([^)\n]+\)/g, hold)
+    .replace(/<\/?(?:span|mark)\b[^>]*>/gi, hold);
 
   // Transform [[Target]] and [[Target|Alias]]
   text = text.replace(
@@ -225,6 +230,24 @@ export function MarkdownPreview({
     () => transformWikiLinksAndTags(content),
     [content],
   );
+  const diagramIndexes = useMemo(() => {
+    const byLine = new Map<number, number>();
+    const byJson = new Map<string, number>();
+    const blocks = findExcalidrawBlocks(content);
+    if (blocks.length === 0) return { byLine, byJson };
+
+    let line = 1;
+    let nextBreak = content.indexOf('\n');
+    for (const block of blocks) {
+      while (nextBreak !== -1 && nextBreak < block.from) {
+        line++;
+        nextBreak = content.indexOf('\n', nextBreak + 1);
+      }
+      byLine.set(line, block.index);
+      if (!byJson.has(block.rawJson)) byJson.set(block.rawJson, block.index);
+    }
+    return { byLine, byJson };
+  }, [content]);
 
   if (!content.trim()) {
     return (
@@ -239,8 +262,19 @@ export function MarkdownPreview({
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkBreaks, remarkMath]}
         rehypePlugins={flashing && searchJump
-          ? [rehypeKatex, [rehypeNoteSearch, searchJump.term]]
-          : [rehypeKatex]}
+          ? [
+              rehypeRaw,
+              [rehypeSanitize, MARKDOWN_SANITIZE_SCHEMA],
+              rehypeSanitizeColorStyles,
+              rehypeKatex,
+              [rehypeNoteSearch, searchJump.term],
+            ]
+          : [
+              rehypeRaw,
+              [rehypeSanitize, MARKDOWN_SANITIZE_SCHEMA],
+              rehypeSanitizeColorStyles,
+              rehypeKatex,
+            ]}
         urlTransform={safeUrlTransform}
         components={{
           pre: ({ node, children }) => {
@@ -254,18 +288,12 @@ export function MarkdownPreview({
             ) {
               const rawJson = String(firstChild.props.children ?? '').trim();
               const blockLine = node?.position?.start.line;
-              const allBlocks = findExcalidrawBlocks(content);
-              const matchedBlock =
+              const blockIdx =
                 (blockLine !== undefined
-                  ? allBlocks.find((b) => {
-                      const lineStart = content
-                        .slice(0, b.from)
-                        .split('\n').length;
-                      return lineStart === blockLine;
-                    })
+                  ? diagramIndexes.byLine.get(blockLine)
                   : undefined) ??
-                allBlocks.find((b) => b.rawJson === rawJson);
-              const blockIdx = matchedBlock?.index ?? 0;
+                diagramIndexes.byJson.get(rawJson) ??
+                0;
 
               return (
                 <InlineDiagramCard

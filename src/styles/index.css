@@ -346,6 +346,13 @@
   border-top: 1px solid var(--border);
 }
 
+.nexus-prose mark:not(.nexus-search-flash) {
+  border-radius: 3px;
+  padding: 0 2px;
+  background-color: #f1fa8c;
+  color: #1e1e1e;
+}
+
 .prose .katex,
 .nexus-prose .katex {
   font-size: 1.08em;

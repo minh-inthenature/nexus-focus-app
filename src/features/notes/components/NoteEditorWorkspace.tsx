@@ -517,6 +517,11 @@ export function NoteEditorWorkspace({
       ) : textMode ? null : editorMode === 'edit' ? (
         <EditorToolbar
           onFormat={(action) => editorRef.current?.applyFormat(action)}
+          onApplyTextColor={(color) => editorRef.current?.applyTextColor(color)}
+          onApplyHighlight={(backgroundColor, textColor) =>
+            editorRef.current?.applyHighlight(backgroundColor, textColor)
+          }
+          onClearColor={(kind) => editorRef.current?.clearColorFormatting(kind)}
           onAttachFiles={(files) => void handleAttachFiles(files)}
           canUndo={markdownHistoryState.canUndo}
           canRedo={markdownHistoryState.canRedo}

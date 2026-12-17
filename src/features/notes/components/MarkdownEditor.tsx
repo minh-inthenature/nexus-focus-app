@@ -54,7 +54,11 @@ import {
   computeMarkdownDelimiterBackspace,
   computeMarkdownDelimiterInput,
 } from '@/features/notes/utils/markdownDelimiters';
-import { computeToggleWrap } from '@/features/notes/utils/markdownFormatting';
+import {
+  computeColorWrap,
+  computeStripColorTag,
+  computeToggleWrap,
+} from '@/features/notes/utils/markdownFormatting';
 import { useTheme } from '@/hooks/useTheme';
 import { buildFolderPathMap, type FolderRecord, type NoteRecord } from '@/services';
 import type { ResolvedTheme } from '@/types/theme';
@@ -82,6 +86,9 @@ export type FormatAction =
 
 export interface MarkdownEditorHandle {
   applyFormat: (action: FormatAction) => void;
+  applyTextColor: (color: string) => void;
+  applyHighlight: (backgroundColor: string, textColor?: string) => void;
+  clearColorFormatting: (kind: 'color' | 'highlight') => void;
   insertText: (text: string) => void;
   replaceRange: (from: number, to: number, text: string) => void;
   undo: () => void;
@@ -984,6 +991,62 @@ export const MarkdownEditor = forwardRef<
         const view = viewRef.current;
         if (!view) return;
         applyFormatToView(view, action);
+      },
+      applyTextColor: (color) => {
+        const view = viewRef.current;
+        if (!view) return;
+        const { from, to } = view.state.selection.main;
+        const edit = computeColorWrap(
+          view.state.doc.toString(),
+          from,
+          to,
+          'color',
+          color,
+        );
+        view.dispatch({
+          changes: { from: edit.from, to: edit.to, insert: edit.insert },
+          selection: { anchor: edit.selectionStart, head: edit.selectionEnd },
+          annotations: immediateHistory.of(true),
+        });
+        view.focus();
+      },
+      applyHighlight: (backgroundColor, textColor = '#1e1e1e') => {
+        const view = viewRef.current;
+        if (!view) return;
+        const { from, to } = view.state.selection.main;
+        const edit = computeColorWrap(
+          view.state.doc.toString(),
+          from,
+          to,
+          'highlight',
+          backgroundColor,
+          textColor,
+        );
+        view.dispatch({
+          changes: { from: edit.from, to: edit.to, insert: edit.insert },
+          selection: { anchor: edit.selectionStart, head: edit.selectionEnd },
+          annotations: immediateHistory.of(true),
+        });
+        view.focus();
+      },
+      clearColorFormatting: (kind) => {
+        const view = viewRef.current;
+        if (!view) return;
+        const { from, to } = view.state.selection.main;
+        const edit = computeStripColorTag(
+          view.state.doc.toString(),
+          from,
+          to,
+          kind,
+        );
+        if (edit) {
+          view.dispatch({
+            changes: { from: edit.from, to: edit.to, insert: edit.insert },
+            selection: { anchor: edit.selectionStart, head: edit.selectionEnd },
+            annotations: immediateHistory.of(true),
+          });
+        }
+        view.focus();
       },
       insertText: (text) => {
         const view = viewRef.current;

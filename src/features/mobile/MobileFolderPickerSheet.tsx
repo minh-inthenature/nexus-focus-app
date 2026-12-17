@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Check, Folder, FolderPlus, X } from 'lucide-react';
-import { useNotesStore } from '@/features/notes/stores/useNotesStore';
+import { Check, Folder, FolderPlus, Pin, X } from 'lucide-react';
+import {
+  QUICK_NOTE_UNCATEGORIZED_SENTINEL,
+  useNotesStore,
+} from '@/features/notes/stores/useNotesStore';
 import { buildFolderPathMap } from '@/services';
 import { cn } from '@/utils/cn';
 
@@ -9,6 +12,8 @@ export interface MobileFolderPickerSheetProps {
   title?: string;
   selectedFolderId: string | null;
   uncategorizedLabel?: string;
+  pinnedDefaultFolderId?: string | null;
+  onTogglePinDefault?: (folderKey: string) => void;
   onSelect: (folderId: string | null) => Promise<void> | void;
   onClose: () => void;
 }
@@ -22,6 +27,8 @@ export function MobileFolderPickerSheet({
   title = 'Choose Folder',
   selectedFolderId,
   uncategorizedLabel = 'Uncategorized',
+  pinnedDefaultFolderId,
+  onTogglePinDefault,
   onSelect,
   onClose,
 }: MobileFolderPickerSheetProps) {
@@ -149,66 +156,147 @@ export function MobileFolderPickerSheet({
           )}
 
           {/* Uncategorized / Root */}
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={() => void handleSelectFolder(null)}
-            className={cn(
-              'flex w-full items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition-colors',
-              selectedFolderId === null
-                ? 'border-[#8AB8A3]/45 bg-[#18221E] text-[#8AB8A3]'
-                : 'border-[#1E2623] bg-[#111614] text-[#E4E8E6] active:bg-[#18221E]',
-            )}
-          >
-            <div className="flex min-w-0 items-center gap-2.5">
-              <Folder className="h-4 w-4 shrink-0 text-[#7E8B85]" />
-              <span className="truncate text-xs font-medium">
-                {uncategorizedLabel}
-              </span>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <span className="text-[11px] text-[#7E8B85] tabular-nums">
-                {countsByFolder.get(null) ?? 0}
-              </span>
-              {selectedFolderId === null && (
-                <Check className="h-3.5 w-3.5 text-[#8AB8A3]" />
-              )}
-            </div>
-          </button>
+          {(() => {
+            const isPinnedDefault =
+              pinnedDefaultFolderId === QUICK_NOTE_UNCATEGORIZED_SENTINEL;
+            return (
+              <div
+                className={cn(
+                  'flex w-full items-center gap-1.5 rounded-xl border px-2 py-1.5 transition-colors',
+                  selectedFolderId === null
+                    ? 'border-[#8AB8A3]/45 bg-[#18221E] text-[#8AB8A3]'
+                    : 'border-[#1E2623] bg-[#111614] text-[#E4E8E6]',
+                )}
+              >
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleSelectFolder(null)}
+                  className="flex min-w-0 flex-1 items-center justify-between gap-2 px-1.5 py-1 text-left"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <Folder className="h-4 w-4 shrink-0 text-[#7E8B85]" />
+                    <span className="truncate text-xs font-medium">
+                      {uncategorizedLabel}
+                    </span>
+                    {isPinnedDefault ? (
+                      <span className="shrink-0 rounded-full border border-[#6E9E88]/40 bg-[#13201B] px-1.5 py-0.5 text-[10px] font-medium text-[#8AB8A3]">
+                        Default
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="text-[11px] text-[#7E8B85] tabular-nums">
+                      {countsByFolder.get(null) ?? 0}
+                    </span>
+                    {selectedFolderId === null && (
+                      <Check className="h-3.5 w-3.5 text-[#8AB8A3]" />
+                    )}
+                  </div>
+                </button>
+                {onTogglePinDefault ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onTogglePinDefault(QUICK_NOTE_UNCATEGORIZED_SENTINEL);
+                    }}
+                    aria-label={
+                      isPinnedDefault
+                        ? `Unpin ${uncategorizedLabel} as default folder`
+                        : `Pin ${uncategorizedLabel} as default folder`
+                    }
+                    aria-pressed={isPinnedDefault}
+                    className={cn(
+                      'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors',
+                      isPinnedDefault
+                        ? 'bg-[#6E9E88]/20 text-[#8AB8A3]'
+                        : 'text-[#6E7D76] active:bg-[#18221E]',
+                    )}
+                  >
+                    <Pin
+                      className={cn(
+                        'h-3.5 w-3.5',
+                        isPinnedDefault && 'fill-[#8AB8A3]/30',
+                      )}
+                    />
+                  </button>
+                ) : null}
+              </div>
+            );
+          })()}
 
           {/* Existing Folders */}
           {sortedFolders.map((folder) => {
             const active = selectedFolderId === folder.id;
+            const isPinnedDefault = pinnedDefaultFolderId === folder.id;
             const pathLabel = folderPathMap.get(folder.id) ?? folder.name;
             return (
-              <button
+              <div
                 key={folder.id}
-                type="button"
-                disabled={submitting}
-                onClick={() => void handleSelectFolder(folder.id)}
                 className={cn(
-                  'flex w-full items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition-colors',
+                  'flex w-full items-center gap-1.5 rounded-xl border px-2 py-1.5 transition-colors',
                   active
                     ? 'border-[#8AB8A3]/45 bg-[#18221E] text-[#8AB8A3]'
-                    : 'border-[#1E2623] bg-[#111614] text-[#E4E8E6] active:bg-[#18221E]',
+                    : 'border-[#1E2623] bg-[#111614] text-[#E4E8E6]',
                 )}
               >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <Folder
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleSelectFolder(folder.id)}
+                  className="flex min-w-0 flex-1 items-center justify-between gap-2 px-1.5 py-1 text-left"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <Folder
+                      className={cn(
+                        'h-4 w-4 shrink-0',
+                        active ? 'text-[#8AB8A3]' : 'text-[#7E8B85]',
+                      )}
+                    />
+                    <span className="truncate text-xs font-medium">{pathLabel}</span>
+                    {isPinnedDefault ? (
+                      <span className="shrink-0 rounded-full border border-[#6E9E88]/40 bg-[#13201B] px-1.5 py-0.5 text-[10px] font-medium text-[#8AB8A3]">
+                        Default
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="text-[11px] text-[#7E8B85] tabular-nums">
+                      {countsByFolder.get(folder.id) ?? 0}
+                    </span>
+                    {active && <Check className="h-3.5 w-3.5 text-[#8AB8A3]" />}
+                  </div>
+                </button>
+                {onTogglePinDefault ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onTogglePinDefault(folder.id);
+                    }}
+                    aria-label={
+                      isPinnedDefault
+                        ? `Unpin ${pathLabel} as default folder`
+                        : `Pin ${pathLabel} as default folder`
+                    }
+                    aria-pressed={isPinnedDefault}
                     className={cn(
-                      'h-4 w-4 shrink-0',
-                      active ? 'text-[#8AB8A3]' : 'text-[#7E8B85]',
+                      'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors',
+                      isPinnedDefault
+                        ? 'bg-[#6E9E88]/20 text-[#8AB8A3]'
+                        : 'text-[#6E7D76] active:bg-[#18221E]',
                     )}
-                  />
-                  <span className="truncate text-xs font-medium">{pathLabel}</span>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <span className="text-[11px] text-[#7E8B85] tabular-nums">
-                    {countsByFolder.get(folder.id) ?? 0}
-                  </span>
-                  {active && <Check className="h-3.5 w-3.5 text-[#8AB8A3]" />}
-                </div>
-              </button>
+                  >
+                    <Pin
+                      className={cn(
+                        'h-3.5 w-3.5',
+                        isPinnedDefault && 'fill-[#8AB8A3]/30',
+                      )}
+                    />
+                  </button>
+                ) : null}
+              </div>
             );
           })}
         </div>

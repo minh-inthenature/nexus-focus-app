@@ -22,6 +22,7 @@ import { MobileFoldersSheet } from './MobileFoldersSheet';
 
 export interface MobileNotesViewProps {
   onOpenNote: (noteId: string, searchQuery?: string) => void;
+  variant?: 'masonry' | 'list';
 }
 
 function formatUpdatedLabel(iso: string): string {
@@ -30,19 +31,45 @@ function formatUpdatedLabel(iso: string): string {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
+function stripMarkdownPreviewLine(line: string): string {
+  return line
+    .replace(/^#{1,6}\s+/, '')
+    .replace(/^>\s+/, '')
+    .replace(/^\s*[-*+]\s+\[[ xX]\]\s+/, '• ')
+    .replace(/^\s*[-*+]\s+/, '• ')
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/__(.*?)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .trim();
+}
+
 function getPreviewSnippet(note: NoteRecord): string {
   const firstNonEmpty = note.content
     .split(/\r?\n/)
-    .map((line) => line.replace(/^#+\s*/, '').trim())
+    .map(stripMarkdownPreviewLine)
     .find(Boolean);
   return firstNonEmpty || 'Empty note';
 }
 
+function getCardPreviewLines(note: NoteRecord): string {
+  const lines = note.content
+    .split(/\r?\n/)
+    .filter((line) => !line.trim().startsWith('```'))
+    .map(stripMarkdownPreviewLine)
+    .filter(Boolean)
+    .slice(0, 5);
+  return lines.length > 0 ? lines.join('\n') : 'Empty note';
+}
+
 /**
- * Minimalist mobile Notes browser with Favorites pinned on top, instant search,
- * folder pill filtering, dedicated folder management, and 1-tap note moving.
+ * Mobile Notes browser defaulting to a Google Keep–style 2-column Masonry Grid
+ * of floating cards (with a compact list variant for narrow slide-over drawers).
  */
-export function MobileNotesView({ onOpenNote }: MobileNotesViewProps) {
+export function MobileNotesView({
+  onOpenNote,
+  variant = 'masonry',
+}: MobileNotesViewProps) {
   const notes = useNotesStore((s) => s.notes);
   const folders = useNotesStore((s) => s.folders);
   const initialized = useNotesStore((s) => s.initialized);
@@ -172,6 +199,168 @@ export function MobileNotesView({ onOpenNote }: MobileNotesViewProps) {
     }
   };
 
+  const bindLongPressHandlers = (note: NoteRecord, isRenaming: boolean) => ({
+    onClick: () => {
+      if (isRenaming) return;
+      if (suppressNextClickRef.current) {
+        suppressNextClickRef.current = false;
+        return;
+      }
+      handleOpen(note.id);
+    },
+    onContextMenu: (e: React.MouseEvent) => {
+      if (isRenaming) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setContextMenu({ note, x: e.clientX, y: e.clientY });
+    },
+    onTouchStart: (e: React.TouchEvent) => {
+      if (isRenaming || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      if (!touch) return;
+      const x = touch.clientX;
+      const y = touch.clientY;
+      touchOriginRef.current = { x, y };
+      clearLongPressTimer();
+      longPressTimerRef.current = window.setTimeout(() => {
+        suppressNextClickRef.current = true;
+        setContextMenu({ note, x, y });
+      }, 480);
+    },
+    onTouchMove: (e: React.TouchEvent) => {
+      if (!touchOriginRef.current || e.touches.length !== 1) {
+        clearLongPressTimer();
+        return;
+      }
+      const touch = e.touches[0];
+      if (!touch) return;
+      const dx = touch.clientX - touchOriginRef.current.x;
+      const dy = touch.clientY - touchOriginRef.current.y;
+      if (Math.hypot(dx, dy) > 10) {
+        clearLongPressTimer();
+      }
+    },
+    onTouchEnd: () => clearLongPressTimer(),
+    onTouchCancel: () => clearLongPressTimer(),
+    onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
+      if (isRenaming) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        handleOpen(note.id);
+      }
+    },
+  });
+
+  const renderNoteCard = (note: NoteRecord) => {
+    const folderLabel = note.folderId ? folderNameMap.get(note.folderId) : null;
+    const isText = isTextNote(note);
+    const formatExt = isText ? '.txt' : '.md';
+    const isRenaming = renamingNote?.id === note.id;
+
+    return (
+      <div
+        key={note.id}
+        role="button"
+        tabIndex={0}
+        data-testid={`mobile-note-card-${note.id}`}
+        {...bindLongPressHandlers(note, isRenaming)}
+        className="flex flex-col rounded-2xl border border-[#1E2623] bg-[#131917] p-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.28)] transition-all active:scale-[0.985] active:bg-[#18221E] cursor-pointer select-none"
+      >
+        <div className="flex items-start justify-between gap-1.5">
+          {isRenaming ? (
+            <input
+              type="text"
+              value={renamingNote.value}
+              onChange={(e) =>
+                setRenamingNote((prev) =>
+                  prev ? { ...prev, value: e.target.value } : null,
+                )
+              }
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={handleMobileRenameKeyDown}
+              onBlur={() => void commitMobileRename()}
+              autoFocus
+              aria-label="Rename note"
+              className="h-6 w-full rounded border border-[#6E9E88] bg-[#0A0E0C] px-1.5 text-[13px] font-semibold text-[#E4E8E6] outline-none"
+            />
+          ) : (
+            <p className="min-w-0 flex-1 text-[13.5px] font-semibold leading-snug text-[#E4E8E6] line-clamp-2 break-words">
+              {note.title || 'Untitled note'}
+            </p>
+          )}
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void toggleFavorite(note.id);
+            }}
+            aria-label={
+              note.isFavorite ? `Unstar ${note.title}` : `Star ${note.title}`
+            }
+            className="flex h-6 w-6 -mr-1 -mt-0.5 shrink-0 items-center justify-center rounded-md text-[#6E7D76] active:bg-[#1E2623]"
+          >
+            <Star
+              className={cn(
+                'h-3.5 w-3.5',
+                note.isFavorite && 'fill-[#e5a93c] text-[#e5a93c]',
+              )}
+            />
+          </button>
+        </div>
+
+        <p className="mt-1.5 text-xs leading-relaxed text-[#8E9B95] line-clamp-5 whitespace-pre-line break-words">
+          {getCardPreviewLines(note)}
+        </p>
+
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setMovingNote(note);
+            }}
+            aria-label={`Move "${note.title || 'Untitled note'}" to folder`}
+            className="inline-flex max-w-full items-center gap-1 rounded-md border border-[#1E2623] bg-[#18221E]/85 px-1.5 py-0.5 text-[10px] font-medium text-[#8AB8A3] active:border-[#8AB8A3]/50"
+          >
+            <Folder className="h-2.5 w-2.5 shrink-0" />
+            <span className="truncate">{folderLabel ?? 'Uncategorized'}</span>
+          </button>
+
+          <span className="shrink-0 rounded-md border border-[#1E2623] bg-[#0D1210]/85 px-1.5 py-0.5 font-mono text-[9.5px] text-[#7E8B85]">
+            {formatExt}
+          </span>
+        </div>
+      </div>
+    );
+  };
+
+  const renderMasonryGrid = (items: NoteRecord[]) => {
+    const leftCol: NoteRecord[] = [];
+    const rightCol: NoteRecord[] = [];
+    items.forEach((item, index) => {
+      if (index % 2 === 0) {
+        leftCol.push(item);
+      } else {
+        rightCol.push(item);
+      }
+    });
+
+    return (
+      <div
+        data-testid="mobile-notes-masonry-grid"
+        className="grid grid-cols-2 items-start gap-2.5"
+      >
+        <div className="flex min-w-0 flex-col gap-2.5">
+          {leftCol.map(renderNoteCard)}
+        </div>
+        <div className="flex min-w-0 flex-col gap-2.5">
+          {rightCol.map(renderNoteCard)}
+        </div>
+      </div>
+    );
+  };
+
   const renderNoteRow = (note: NoteRecord) => {
     const folderLabel = note.folderId ? folderNameMap.get(note.folderId) : null;
     const isText = isTextNote(note);
@@ -181,55 +370,7 @@ export function MobileNotesView({ onOpenNote }: MobileNotesViewProps) {
         key={note.id}
         role="button"
         tabIndex={0}
-        onClick={() => {
-          if (isRenaming) return;
-          if (suppressNextClickRef.current) {
-            suppressNextClickRef.current = false;
-            return;
-          }
-          handleOpen(note.id);
-        }}
-        onContextMenu={(e) => {
-          if (isRenaming) return;
-          e.preventDefault();
-          e.stopPropagation();
-          setContextMenu({ note, x: e.clientX, y: e.clientY });
-        }}
-        onTouchStart={(e) => {
-          if (isRenaming || e.touches.length !== 1) return;
-          const touch = e.touches[0];
-          if (!touch) return;
-          const x = touch.clientX;
-          const y = touch.clientY;
-          touchOriginRef.current = { x, y };
-          clearLongPressTimer();
-          longPressTimerRef.current = window.setTimeout(() => {
-            suppressNextClickRef.current = true;
-            setContextMenu({ note, x, y });
-          }, 480);
-        }}
-        onTouchMove={(e) => {
-          if (!touchOriginRef.current || e.touches.length !== 1) {
-            clearLongPressTimer();
-            return;
-          }
-          const touch = e.touches[0];
-          if (!touch) return;
-          const dx = touch.clientX - touchOriginRef.current.x;
-          const dy = touch.clientY - touchOriginRef.current.y;
-          if (Math.hypot(dx, dy) > 10) {
-            clearLongPressTimer();
-          }
-        }}
-        onTouchEnd={() => clearLongPressTimer()}
-        onTouchCancel={() => clearLongPressTimer()}
-        onKeyDown={(e) => {
-          if (isRenaming) return;
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            handleOpen(note.id);
-          }
-        }}
+        {...bindLongPressHandlers(note, isRenaming)}
         className="flex items-start gap-2.5 rounded-xl border border-[#1E2623] bg-[#111614] px-3.5 py-3 active:bg-[#18221E] transition-colors cursor-pointer select-none"
       >
         {isText ? (
@@ -424,7 +565,11 @@ export function MobileNotesView({ onOpenNote }: MobileNotesViewProps) {
             <Star className="h-3 w-3 fill-[#e5a93c] text-[#e5a93c]" />
             Favorites
           </h2>
-          <div className="space-y-2">{favorites.map(renderNoteRow)}</div>
+          {variant === 'masonry' ? (
+            renderMasonryGrid(favorites)
+          ) : (
+            <div className="space-y-2">{favorites.map(renderNoteRow)}</div>
+          )}
         </section>
       )}
 
@@ -439,6 +584,8 @@ export function MobileNotesView({ onOpenNote }: MobileNotesViewProps) {
               ? `No notes in "${activeFolder.name}" yet.`
               : 'No matching notes. Tap + below to write a quick note.'}
           </div>
+        ) : variant === 'masonry' ? (
+          renderMasonryGrid(recent)
         ) : (
           <div className="space-y-2">{recent.map(renderNoteRow)}</div>
         )}

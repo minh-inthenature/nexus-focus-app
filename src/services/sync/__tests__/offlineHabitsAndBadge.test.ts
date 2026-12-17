@@ -5,6 +5,7 @@ import {
   parseHabitLogEntityId,
 } from '@/services/sync/habitKeys';
 import { computeCoalescedOperation } from '@/services/sync/syncQueue';
+import { isMissingHabitTableError } from '@/services/storage/habits.repository';
 import type { SyncStatusSnapshot } from '@/services/sync/syncTypes';
 
 function makeStatus(
@@ -84,5 +85,35 @@ describe('offline habits outbox and sync badge', () => {
       tone: 'local',
       label: 'Local mode',
     });
+  });
+
+  it('only treats true missing-table errors as missing habit tables', () => {
+    expect(isMissingHabitTableError({ code: '42P01', message: 'relation "public.habits" does not exist' })).toBe(true);
+    expect(isMissingHabitTableError({ code: 'PGRST205', message: "Could not find the table 'public.habits' in the schema cache" })).toBe(true);
+    expect(
+      isMissingHabitTableError({
+        message: 'ERROR: relation "public.habit_logs" does not exist',
+      }),
+    ).toBe(true);
+
+    // Must NOT swallow real upsert/column/constraint/RLS errors containing "habits"
+    expect(
+      isMissingHabitTableError({
+        code: 'PGRST204',
+        message: "Could not find the 'description' column of 'habits' in the schema cache",
+      }),
+    ).toBe(false);
+    expect(
+      isMissingHabitTableError({
+        code: '23514',
+        message: 'new row for relation "habits" violates check constraint "habits_category_check"',
+      }),
+    ).toBe(false);
+    expect(
+      isMissingHabitTableError({
+        code: '42501',
+        message: 'new row violates row-level security policy for table "habits"',
+      }),
+    ).toBe(false);
   });
 });

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   CalendarDays,
   CheckSquare,
@@ -72,6 +73,20 @@ export function MobileAppShell() {
   const [captureOpen, setCaptureOpen] = useState(false);
   const [createHabitOpen, setCreateHabitOpen] = useState(false);
   const [createSkillOpen, setCreateSkillOpen] = useState(false);
+  const [dismissedError, setDismissedError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (syncStatus.state !== 'error') {
+      setDismissedError(null);
+    }
+  }, [syncStatus.state]);
+
+  const activeSyncError =
+    syncStatus.state === 'error' &&
+    syncStatus.lastError &&
+    syncStatus.lastError !== dismissedError
+      ? syncStatus.lastError
+      : null;
 
   const isSettingsRoute = pathname.startsWith('/settings');
   const isFocusRoute = pathname.startsWith('/focus');
@@ -204,10 +219,13 @@ export function MobileAppShell() {
                       <X className="size-4" aria-hidden="true" />
                     </button>
                   </div>
-                  <MobileNotesView onOpenNote={(id, query) => {
-                    setNoteListOpen(false);
-                    openNote(id, query);
-                  }} />
+                  <MobileNotesView
+                    variant="list"
+                    onOpenNote={(id, query) => {
+                      setNoteListOpen(false);
+                      openNote(id, query);
+                    }}
+                  />
                 </section>
               </div>
             ) : null}
@@ -249,6 +267,34 @@ export function MobileAppShell() {
           />
         )}
       </main>
+
+      {activeSyncError ? (
+        <div
+          role="alert"
+          data-testid="mobile-sync-error-toast"
+          className="fixed inset-x-4 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-50 flex items-center gap-2.5 rounded-xl border border-red-500/40 bg-[#1A1212]/95 px-3.5 py-2.5 text-xs text-red-200 shadow-xl backdrop-blur-md"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />
+          <p className="min-w-0 flex-1 truncate font-medium">
+            Sync error: {activeSyncError}
+          </p>
+          <button
+            type="button"
+            onClick={() => void syncNow('manual')}
+            className="shrink-0 rounded-lg border border-red-400/40 bg-red-500/15 px-2.5 py-1 text-[11px] font-semibold text-red-100 active:bg-red-500/25"
+          >
+            Retry
+          </button>
+          <button
+            type="button"
+            onClick={() => setDismissedError(activeSyncError)}
+            aria-label="Dismiss sync error"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-red-300/80 active:bg-red-500/20"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ) : null}
 
       {!editingNote ? (
         <>

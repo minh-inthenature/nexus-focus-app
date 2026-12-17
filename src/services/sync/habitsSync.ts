@@ -68,6 +68,7 @@ export async function runHabitsSyncPhase(userId: string): Promise<{
   appliedRemoteChanges: boolean;
   syncedCount: number;
   errorCount: number;
+  lastError?: string;
 }> {
   await backfillHabitOutboxOnce();
 
@@ -82,6 +83,7 @@ export async function runHabitsSyncPhase(userId: string): Promise<{
 
   let syncedCount = 0;
   let errorCount = 0;
+  let lastError: string | undefined;
 
   for (const change of habitChanges) {
     await markChangeSyncing(change.id);
@@ -149,19 +151,24 @@ export async function runHabitsSyncPhase(userId: string): Promise<{
         err instanceof Error ? err.message : 'Habit sync change failed.';
       await markChangeFailed(change.id, msg);
       errorCount += 1;
+      lastError = msg;
     }
   }
 
   let appliedRemoteChanges = false;
   try {
     appliedRemoteChanges = await syncHabitsWithSupabase(userId);
-  } catch {
+  } catch (err) {
     errorCount += 1;
+    lastError =
+      lastError ??
+      (err instanceof Error ? err.message : 'Failed to sync habits.');
   }
 
   return {
     appliedRemoteChanges,
     syncedCount,
     errorCount,
+    ...(lastError ? { lastError } : {}),
   };
 }

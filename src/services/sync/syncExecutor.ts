@@ -77,6 +77,7 @@ export interface SyncExecutionResult {
   readonly conflictsRecorded: number;
   readonly syncedCount: number;
   readonly errorCount: number;
+  readonly lastError?: string;
   readonly fatalError?: string;
 }
 
@@ -129,8 +130,8 @@ export async function executeSyncCycle(
   ] = await Promise.all([
     listAllNotesIncludingDeleted(),
     listAllFoldersIncludingDeleted(),
-    db.attachments.toArray(),
-    listDriveMappings(userId),
+    includeDriveSync ? db.attachments.toArray() : [],
+    includeDriveSync ? listDriveMappings(userId) : [],
     listAllTasksIncludingDeleted(),
     listAllCalendarEventsIncludingDeleted(),
     listActionableChanges(),
@@ -341,6 +342,7 @@ export async function executeSyncCycle(
   let conflictsRecorded = 0;
   let syncedCount = 0;
   let errorCount = 0;
+  let lastError: string | undefined;
 
   const localFolderMap = new Map(localFolders.map((f) => [f.id, f]));
   const localAttachmentMap = new Map(localAttachments.map((a) => [a.id, a]));
@@ -986,9 +988,11 @@ export async function executeSyncCycle(
         } else {
           await markChangeFailed(action.changeId, msg);
           errorCount += 1;
+          lastError = msg;
         }
       } else {
         errorCount += 1;
+        lastError = msg;
       }
 
       if (isFatalConnectivityOrAuthError(err)) {
@@ -1050,6 +1054,9 @@ export async function executeSyncCycle(
     if (habitsResult.appliedRemoteChanges) appliedRemoteChanges = true;
     syncedCount += habitsResult.syncedCount;
     errorCount += habitsResult.errorCount;
+    if (habitsResult.lastError) {
+      lastError = habitsResult.lastError;
+    }
 
     const focusResult = await runFocusSessionsSyncPhase(userId);
     if (focusResult.appliedRemoteChanges) appliedRemoteChanges = true;
@@ -1060,8 +1067,11 @@ export async function executeSyncCycle(
     if (skillsResult.appliedRemoteChanges) appliedRemoteChanges = true;
     syncedCount += skillsResult.syncedCount;
     errorCount += skillsResult.errorCount;
-  } catch {
+  } catch (err) {
     errorCount += 1;
+    lastError =
+      lastError ??
+      (err instanceof Error ? err.message : 'Sync phase failed.');
   } finally {
     await purgeSyncedChanges();
     await recoverStuckSyncingChanges();
@@ -1088,5 +1098,6 @@ export async function executeSyncCycle(
     conflictsRecorded,
     syncedCount,
     errorCount,
+    ...(lastError ? { lastError } : {}),
   };
 }

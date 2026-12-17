@@ -919,21 +919,27 @@ export async function streamGeminiChat({
     }
   };
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
 
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split(/\r?\n/);
-    buffer = lines.pop() ?? '';
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
 
-    for (const line of lines) {
-      processEventLine(line);
+      for (const line of lines) {
+        processEventLine(line);
+      }
     }
-  }
 
-  if (buffer.trim()) {
-    processEventLine(buffer);
+    processEventLine(buffer + decoder.decode());
+  } catch (error) {
+    // Stop consuming the response if parsing or the token callback fails.
+    await reader.cancel().catch(() => undefined);
+    throw error;
+  } finally {
+    reader.releaseLock();
   }
 }
 

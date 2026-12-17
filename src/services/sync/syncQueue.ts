@@ -77,13 +77,11 @@ export async function enqueueSyncChangeInTx(
   operation: SyncOperation,
   localRevision: number,
 ): Promise<EnqueueResult> {
-  const candidates = await db.sync_changes
+  const existing = await db.sync_changes
     .where('[entityType+entityId]')
     .equals([entityType, entityId])
     .filter((c) => c.status === 'pending' || c.status === 'failed')
-    .toArray();
-
-  const existing = candidates[0];
+    .first();
   const plan = computeCoalescedOperation(
     existing ? existing.operation : null,
     operation,
@@ -128,15 +126,10 @@ export async function enqueueSyncChangeInTx(
  * Recovers changes left in `'syncing'` state if the browser closed mid-sync.
  */
 export async function recoverStuckSyncingChanges(): Promise<number> {
-  const stuck = await db.sync_changes
+  return db.sync_changes
     .where('status')
     .equals('syncing')
-    .toArray();
-
-  for (const change of stuck) {
-    await db.sync_changes.update(change.id, { status: 'pending' });
-  }
-  return stuck.length;
+    .modify({ status: 'pending' });
 }
 
 /**
@@ -144,10 +137,11 @@ export async function recoverStuckSyncingChanges(): Promise<number> {
  */
 export async function listActionableChanges(): Promise<SyncChange[]> {
   const rows = await db.sync_changes
-    .filter((c) => c.status === 'pending' || c.status === 'failed')
+    .where('status')
+    .anyOf('pending', 'failed')
     .toArray();
 
-  return rows.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return rows.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 }
 
 export async function markChangeSyncing(changeId: string): Promise<void> {
@@ -176,30 +170,23 @@ export async function markChangeFailed(
 }
 
 export async function resetFailedChangesToPending(): Promise<number> {
-  const failed = await db.sync_changes
+  const updatedCount = await db.sync_changes
     .where('status')
     .equals('failed')
-    .toArray();
-  for (const item of failed) {
-    await db.sync_changes.update(item.id, { status: 'pending' });
-  }
-  notifySyncQueueMutated();
-  return failed.length;
+    .modify({ status: 'pending' });
+  if (updatedCount > 0) notifySyncQueueMutated();
+  return updatedCount;
 }
 
 export async function clearPendingChangesForEntity(
   entityType: SyncEntityType,
   entityId: string,
 ): Promise<void> {
-  const matches = await db.sync_changes
+  await db.sync_changes
     .where('[entityType+entityId]')
     .equals([entityType, entityId])
     .filter((c) => c.status !== 'synced')
-    .toArray();
-
-  for (const row of matches) {
-    await db.sync_changes.delete(row.id);
-  }
+    .delete();
 }
 
 export async function purgeSyncedChanges(): Promise<void> {
@@ -210,11 +197,10 @@ export async function getOutboxCounts(): Promise<{
   pendingCount: number;
   failedCount: number;
 }> {
-  const [pendingCount, failedCount] = await Promise.all([
-    db.sync_changes
-      .filter((c) => c.status === 'pending' || c.status === 'syncing')
-      .count(),
+  const [pending, syncing, failedCount] = await Promise.all([
+    db.sync_changes.where('status').equals('pending').count(),
+    db.sync_changes.where('status').equals('syncing').count(),
     db.sync_changes.where('status').equals('failed').count(),
   ]);
-  return { pendingCount, failedCount };
+  return { pendingCount: pending + syncing, failedCount };
 }

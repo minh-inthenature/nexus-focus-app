@@ -31,7 +31,9 @@ export async function streamQuickChatCompletion({
   onToolActivity,
   onActions,
 }: StreamQuickChatOptions): Promise<void> {
+  signal?.throwIfAborted();
   const context = await buildNexusContext(contextOptions);
+  signal?.throwIfAborted();
   await runAgenticGeminiChat({
     apiKey: config.apiKey,
     model: config.model,

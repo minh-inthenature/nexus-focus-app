@@ -1,4 +1,4 @@
-import { useRef, type ChangeEvent } from 'react';
+import { useRef, useState, type ChangeEvent } from 'react';
 import {
   Bold,
   CheckSquare,
@@ -23,9 +23,13 @@ import { AndromedaIcon } from '@/features/ai-chat/components/AndromedaIcon';
 import { useAppStore } from '@/stores/useAppStore';
 import { cn } from '@/utils/cn';
 import type { FormatAction } from './MarkdownEditor';
+import { ToolbarColorPicker } from './ToolbarColorPicker';
 
 export interface EditorToolbarProps {
   onFormat: (action: FormatAction) => void;
+  onApplyTextColor?: (color: string) => void;
+  onApplyHighlight?: (backgroundColor: string, textColor: string) => void;
+  onClearColor?: (kind: 'color' | 'highlight') => void;
   onAttachFiles: (files: FileList) => void;
   canUndo?: boolean;
   canRedo?: boolean;
@@ -104,6 +108,9 @@ function ToolbarButton({
  */
 export function EditorToolbar({
   onFormat,
+  onApplyTextColor,
+  onApplyHighlight,
+  onClearColor,
   onAttachFiles,
   canUndo = false,
   canRedo = false,
@@ -111,6 +118,9 @@ export function EditorToolbar({
   onRedo,
 }: EditorToolbarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [openPicker, setOpenPicker] = useState<'color' | 'highlight' | null>(null);
+  const [lastTextColor, setLastTextColor] = useState('#ff5555');
+  const [lastHighlightColor, setLastHighlightColor] = useState('#f1fa8c');
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     if (event.target.files && event.target.files.length > 0) {
@@ -155,6 +165,42 @@ export function EditorToolbar({
           onClick={() => onFormat(item.action)}
         />
       ))}
+
+      <ToolbarColorPicker
+        kind="color"
+        label="Text color"
+        activeColor={lastTextColor}
+        open={openPicker === 'color'}
+        onToggle={() =>
+          setOpenPicker((prev) => (prev === 'color' ? null : 'color'))
+        }
+        onClose={() => setOpenPicker((prev) => (prev === 'color' ? null : prev))}
+        onSelectColor={(swatch) => {
+          setLastTextColor(swatch.value);
+          onApplyTextColor?.(swatch.value);
+        }}
+        onReset={() => onClearColor?.('color')}
+        testId="toolbar-text-color"
+      />
+
+      <ToolbarColorPicker
+        kind="highlight"
+        label="Highlight"
+        activeColor={lastHighlightColor}
+        open={openPicker === 'highlight'}
+        onToggle={() =>
+          setOpenPicker((prev) => (prev === 'highlight' ? null : 'highlight'))
+        }
+        onClose={() =>
+          setOpenPicker((prev) => (prev === 'highlight' ? null : prev))
+        }
+        onSelectColor={(swatch) => {
+          setLastHighlightColor(swatch.value);
+          onApplyHighlight?.(swatch.value, swatch.highlightTextColor);
+        }}
+        onReset={() => onClearColor?.('highlight')}
+        testId="toolbar-highlight"
+      />
 
       <Separator orientation="vertical" className="mx-1.5 h-4 shrink-0" />
 

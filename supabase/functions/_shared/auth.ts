@@ -46,6 +46,27 @@ export async function requireAuthenticatedUser(
   return { user, adminClient };
 }
 
+/** Claims an unexpired OAuth state once and returns its PKCE verifier. */
+export async function consumeOAuthState(
+  adminClient: SupabaseClient,
+  table: 'drive_oauth_states' | 'calendar_oauth_states',
+  userId: string,
+  state: string,
+): Promise<string | null> {
+  const { data, error } = await adminClient
+    .schema('private')
+    .from(table)
+    .delete()
+    .eq('state', state)
+    .eq('user_id', userId)
+    .gt('expires_at', new Date().toISOString())
+    .select('code_verifier')
+    .maybeSingle();
+
+  if (error) throw new Error('Unable to verify OAuth authorization state.');
+  return data?.code_verifier ?? null;
+}
+
 export class AuthError extends Error {
   readonly code: string;
   readonly status: number;

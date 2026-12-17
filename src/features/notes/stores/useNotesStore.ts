@@ -41,6 +41,7 @@ export interface WikiLinkResolution {
 
 const FOLDER_FILTER_STORAGE_KEY = 'nexus_vault_folder_filter';
 export const ISOLATED_FOLDER_STORAGE_KEY = 'nexus_vault_isolated_folder_id';
+export const QUICK_NOTE_UNCATEGORIZED_SENTINEL = '__uncategorized__';
 
 function loadFolderSelection(key: string): string | null {
   if (typeof window === 'undefined') return null;
@@ -147,6 +148,8 @@ interface NotesStoreState {
   searchQuery: string;
   selectedTag: string | null;
   selectedFolderFilterId: string | null;
+  defaultQuickNoteFolderId: string | null;
+  lastQuickNoteFolderId: string | null;
   initialized: boolean;
   loading: boolean;
 
@@ -176,6 +179,8 @@ interface NotesStoreState {
   setSearchQuery: (query: string) => void;
   setSelectedTag: (tag: string | null) => void;
   setSelectedFolderFilterId: (folderId: string | null) => void;
+  setDefaultQuickNoteFolderId: (folderId: string | null) => void;
+  setLastQuickNoteFolderId: (folderId: string | null) => void;
 
   createNote: (input?: CreateNoteInput) => Promise<NoteRecord>;
   saveNoteContent: (noteId: string, content: string, expectedContent?: string) => Promise<NoteRecord>;
@@ -227,6 +232,8 @@ export const useNotesStore = create<NotesStoreState>()(
       searchQuery: '',
       selectedTag: null,
       selectedFolderFilterId: loadFolderSelection(FOLDER_FILTER_STORAGE_KEY),
+      defaultQuickNoteFolderId: null,
+      lastQuickNoteFolderId: null,
       initialized: false,
       loading: false,
 
@@ -402,6 +409,12 @@ export const useNotesStore = create<NotesStoreState>()(
         saveFolderSelection(FOLDER_FILTER_STORAGE_KEY, folderId);
         set({ selectedFolderFilterId: folderId });
       },
+
+      setDefaultQuickNoteFolderId: (folderId) =>
+        set({ defaultQuickNoteFolderId: folderId }),
+
+      setLastQuickNoteFolderId: (folderId) =>
+        set({ lastQuickNoteFolderId: folderId }),
 
       createNote: async (input) => {
         const resolvedFolderId =
@@ -598,6 +611,8 @@ export const useNotesStore = create<NotesStoreState>()(
         explorerCollapsed: state.explorerCollapsed,
         metadataPanelCollapsed: state.metadataPanelCollapsed,
         expandedFolderIds: state.expandedFolderIds,
+        defaultQuickNoteFolderId: state.defaultQuickNoteFolderId,
+        lastQuickNoteFolderId: state.lastQuickNoteFolderId,
       }),
     },
   ),

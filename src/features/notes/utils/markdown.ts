@@ -121,7 +121,10 @@ export function rewriteWikiLinksForRename(
  * and URLs. Preserves first-seen order without duplicates.
  */
 export function extractTags(markdown: string): string[] {
-  const masked = maskCodeSegments(markdown);
+  const masked = maskCodeSegments(markdown).replace(
+    /<\/?(?:span|mark)\b[^>]*>/gi,
+    (match) => match.replace(/[^\n]/g, ' '),
+  );
   const seen = new Set<string>();
   const tags: string[] = [];
 

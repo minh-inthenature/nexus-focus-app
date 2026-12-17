@@ -6,7 +6,6 @@ import {
 import {
   clearPendingChangesForEntity,
   enqueueSyncChangeInTx,
-  listActionableChanges,
   notifySyncQueueMutated,
 } from '@/services/sync/syncQueue';
 import {
@@ -74,12 +73,20 @@ function resolveTargetDays(
   return cleaned.length > 0 ? cleaned : [1, 3, 5];
 }
 
-function isMissingHabitTableError(err: { code?: string; message?: string } | null): boolean {
+export function isMissingHabitTableError(
+  err: { code?: string; message?: string } | null,
+): boolean {
   if (!err) return false;
+  const msg = err.message ?? '';
   return (
     err.code === '42P01' ||
     err.code === 'PGRST205' ||
-    /habits|habit_logs/i.test(err.message ?? '')
+    /relation\s+["']?(?:public\.)?(?:habits|habit_logs)["']?\s+does not exist/i.test(
+      msg,
+    ) ||
+    /could not find the table\s+['"]?(?:public\.)?(?:habits|habit_logs)['"]?/i.test(
+      msg,
+    )
   );
 }
 
@@ -384,18 +391,6 @@ export async function syncHabitsWithSupabase(userId: string): Promise<boolean> {
     throw new Error(firstErr?.message ?? 'Failed to sync habits.');
   }
 
-  const actionable = await listActionableChanges();
-  const pendingHabitIds = new Set(
-    actionable
-      .filter((c) => c.entityType === 'habit')
-      .map((c) => c.entityId),
-  );
-  const pendingLogKeys = new Set(
-    actionable
-      .filter((c) => c.entityType === 'habit_log')
-      .map((c) => c.entityId),
-  );
-
   const remoteHabits: HabitRecord[] = (habitsRes.data ?? []).map((r) => {
     const freq = String(r.frequency) as HabitFrequency;
     const color = String(r.accent_color) as HabitAccentColor;
@@ -431,74 +426,92 @@ export async function syncHabitsWithSupabase(userId: string): Promise<boolean> {
     createdAt: String(r.created_at),
   }));
 
-  const [localHabits, localLogs] = await Promise.all([
-    db.habits.toArray(),
-    db.habit_logs.toArray(),
-  ]);
-  const localById = new Map(localHabits.map((h) => [h.id, h]));
-  const remoteById = new Map(remoteHabits.map((h) => [h.id, h]));
+  let changed = false;
 
-  const toPutLocalHabits: HabitRecord[] = [];
-  const toDeleteHabitIds: string[] = [];
+  await db.transaction(
+    'rw',
+    [db.habits, db.habit_logs, db.sync_changes],
+    async () => {
+      const [unflushedChanges, localHabits, localLogs] = await Promise.all([
+        db.sync_changes.where('status').notEqual('synced').toArray(),
+        db.habits.toArray(),
+        db.habit_logs.toArray(),
+      ]);
 
-  for (const remote of remoteHabits) {
-    if (pendingHabitIds.has(remote.id)) continue;
-    const local = localById.get(remote.id);
-    const differsAtSameTime =
-      local &&
-      remote.updatedAt === local.updatedAt &&
-      (remote.title !== local.title ||
-        (remote.description ?? undefined) !== (local.description ?? undefined) ||
-        remote.category !== local.category ||
-        remote.frequency !== local.frequency ||
-        remote.accentColor !== local.accentColor ||
-        remote.sortOrder !== local.sortOrder ||
-        remote.isArchived !== local.isArchived ||
-        remote.targetDays.join(',') !== local.targetDays.join(','));
-    if (!local || remote.updatedAt > local.updatedAt || differsAtSameTime) {
-      toPutLocalHabits.push(remote);
-    }
-  }
+      const pendingHabitIds = new Set(
+        unflushedChanges
+          .filter((c) => c.entityType === 'habit')
+          .map((c) => c.entityId),
+      );
+      const pendingLogKeys = new Set(
+        unflushedChanges
+          .filter((c) => c.entityType === 'habit_log')
+          .map((c) => c.entityId),
+      );
 
-  for (const local of localHabits) {
-    if (!remoteById.has(local.id) && !pendingHabitIds.has(local.id)) {
-      toDeleteHabitIds.push(local.id);
-    }
-  }
+      const localById = new Map(localHabits.map((h) => [h.id, h]));
+      const remoteById = new Map(remoteHabits.map((h) => [h.id, h]));
 
-  const deletedHabitSet = new Set(toDeleteHabitIds);
-  const remoteLogKeys = new Set(
-    remoteLogs.map((l) => habitLogEntityId(l.habitId, l.completedDate)),
-  );
-  const localLogKeys = new Set(
-    localLogs.map((l) => habitLogEntityId(l.habitId, l.completedDate)),
-  );
+      const toPutLocalHabits: HabitRecord[] = [];
+      const toDeleteHabitIds: string[] = [];
 
-  const missingLocalLogs = remoteLogs.filter((l) => {
-    const key = habitLogEntityId(l.habitId, l.completedDate);
-    return (
-      !deletedHabitSet.has(l.habitId) &&
-      !localLogKeys.has(key) &&
-      !pendingLogKeys.has(key)
-    );
-  });
+      for (const remote of remoteHabits) {
+        if (pendingHabitIds.has(remote.id)) continue;
+        const local = localById.get(remote.id);
+        const differsAtSameTime =
+          local &&
+          remote.updatedAt === local.updatedAt &&
+          (remote.title !== local.title ||
+            (remote.description ?? undefined) !==
+              (local.description ?? undefined) ||
+            remote.category !== local.category ||
+            remote.frequency !== local.frequency ||
+            remote.accentColor !== local.accentColor ||
+            remote.sortOrder !== local.sortOrder ||
+            remote.isArchived !== local.isArchived ||
+            remote.targetDays.join(',') !== local.targetDays.join(','));
+        if (!local || remote.updatedAt > local.updatedAt || differsAtSameTime) {
+          toPutLocalHabits.push(remote);
+        }
+      }
 
-  const toDeleteLogIds = localLogs
-    .filter((l) => {
-      if (deletedHabitSet.has(l.habitId)) return true;
-      const key = habitLogEntityId(l.habitId, l.completedDate);
-      return !remoteLogKeys.has(key) && !pendingLogKeys.has(key);
-    })
-    .map((l) => l.id);
+      for (const local of localHabits) {
+        if (!remoteById.has(local.id) && !pendingHabitIds.has(local.id)) {
+          toDeleteHabitIds.push(local.id);
+        }
+      }
 
-  const changed =
-    toPutLocalHabits.length > 0 ||
-    toDeleteHabitIds.length > 0 ||
-    missingLocalLogs.length > 0 ||
-    toDeleteLogIds.length > 0;
+      const deletedHabitSet = new Set(toDeleteHabitIds);
+      const remoteLogKeys = new Set(
+        remoteLogs.map((l) => habitLogEntityId(l.habitId, l.completedDate)),
+      );
+      const localLogKeys = new Set(
+        localLogs.map((l) => habitLogEntityId(l.habitId, l.completedDate)),
+      );
 
-  if (changed) {
-    await db.transaction('rw', [db.habits, db.habit_logs], async () => {
+      const missingLocalLogs = remoteLogs.filter((l) => {
+        const key = habitLogEntityId(l.habitId, l.completedDate);
+        return (
+          !deletedHabitSet.has(l.habitId) &&
+          !localLogKeys.has(key) &&
+          !pendingLogKeys.has(key)
+        );
+      });
+
+      const toDeleteLogIds = localLogs
+        .filter((l) => {
+          if (deletedHabitSet.has(l.habitId)) return true;
+          const key = habitLogEntityId(l.habitId, l.completedDate);
+          return !remoteLogKeys.has(key) && !pendingLogKeys.has(key);
+        })
+        .map((l) => l.id);
+
+      changed =
+        toPutLocalHabits.length > 0 ||
+        toDeleteHabitIds.length > 0 ||
+        missingLocalLogs.length > 0 ||
+        toDeleteLogIds.length > 0;
+
       if (toPutLocalHabits.length > 0) {
         await db.habits.bulkPut(toPutLocalHabits);
       }
@@ -511,8 +524,8 @@ export async function syncHabitsWithSupabase(userId: string): Promise<boolean> {
       if (toDeleteLogIds.length > 0) {
         await db.habit_logs.bulkDelete(toDeleteLogIds);
       }
-    });
-  }
+    },
+  );
 
   return changed;
 }

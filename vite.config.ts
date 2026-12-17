@@ -28,15 +28,6 @@ export default defineConfig({
             return 'vendor-react';
           }
           if (
-            (id.includes('@codemirror') &&
-              !id.includes('@codemirror/language-data')) ||
-            id.includes('\\codemirror\\') ||
-            id.includes('/codemirror/') ||
-            id.includes('@lezer')
-          ) {
-            return 'vendor-codemirror';
-          }
-          if (
             id.includes('react-markdown') ||
             id.includes('remark-') ||
             id.includes('rehype-') ||

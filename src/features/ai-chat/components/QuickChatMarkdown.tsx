@@ -1,4 +1,6 @@
+import { memo } from 'react';
 import ReactMarkdown from 'react-markdown';
+import 'katex/dist/katex.min.css';
 import rehypeKatex from 'rehype-katex';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
@@ -11,7 +13,7 @@ export interface QuickChatMarkdownProps {
 /**
  * Compact Markdown + KaTeX renderer for Quick AI assistant messages.
  */
-export function QuickChatMarkdown({ content }: QuickChatMarkdownProps) {
+export const QuickChatMarkdown = memo(function QuickChatMarkdown({ content }: QuickChatMarkdownProps) {
   return (
     <div className="space-y-2 text-[13px] leading-relaxed text-foreground break-words">
       <ReactMarkdown
@@ -89,4 +91,4 @@ export function QuickChatMarkdown({ content }: QuickChatMarkdownProps) {
       </ReactMarkdown>
     </div>
   );
-}
+});

@@ -36,7 +36,7 @@ function buildBinaryMultipartBody(
   metadata: Record<string, unknown>,
   binaryBytes: Uint8Array,
   mimeType: string,
-): { body: Uint8Array; contentType: string } {
+) {
   const boundary = `nexus_${crypto.randomUUID().replace(/-/g, '')}`;
   const enc = new TextEncoder();
   const header = enc.encode(
@@ -63,7 +63,7 @@ function buildBinaryMultipartBody(
 function buildMultipartBody(
   metadata: Record<string, unknown>,
   content: string,
-): { body: Uint8Array; contentType: string } {
+) {
   const boundary = `nexus_${crypto.randomUUID().replace(/-/g, '')}`;
   const raw =
     `--${boundary}\r\n` +

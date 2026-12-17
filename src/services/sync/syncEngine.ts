@@ -34,6 +34,7 @@ export class NexusSyncEngine implements SyncService {
   private remoteChangesHandler: (() => Promise<void>) | null = null;
 
   private started = false;
+  private lifecycle = 0;
   private isSyncing = false;
   private inFlightSync: Promise<SyncStatusSnapshot> | null = null;
   private queuedTrailingSync = false;
@@ -74,14 +75,16 @@ export class NexusSyncEngine implements SyncService {
   public async start(): Promise<void> {
     if (this.started) return;
     this.started = true;
+    const lifecycle = ++this.lifecycle;
 
     await recoverStuckSyncingChanges();
     await this.publisher.loadPersistedTimestamp();
     await this.refreshStatusOnly();
+    if (lifecycle !== this.lifecycle) return;
 
     this.unsubscribeQueue = subscribeSyncQueueMutation(() => {
       void this.refreshStatusOnly();
-      this.scheduleDebouncedSync('local_edit');
+      if (this.contextResolver().userId) this.scheduleDebouncedSync('local_edit');
     });
 
     if (typeof window !== 'undefined') {
@@ -112,6 +115,7 @@ export class NexusSyncEngine implements SyncService {
   public stop(): void {
     if (!this.started) return;
     this.started = false;
+    this.lifecycle++;
 
     if (this.debounceTimer !== null) {
       window.clearTimeout(this.debounceTimer);
@@ -209,24 +213,24 @@ export class NexusSyncEngine implements SyncService {
       this.retryTimer = null;
     }
 
-    if (trigger === 'manual') {
-      this.consecutiveFailures = 0;
-      await recoverStuckSyncingChanges();
-      await resetFailedChangesToPending();
-    }
+    const { userId } = ctx;
 
     const runLockedSync = async (): Promise<SyncStatusSnapshot> => {
       this.isSyncing = true;
       this.lastSyncStartedAtMs = Date.now();
-      await this.publisher.refreshCounts({
-        isConnected: true,
-        stateOverride: 'syncing',
-        activeTrigger: trigger,
-      });
 
       try {
+        if (trigger === 'manual') {
+          this.consecutiveFailures = 0;
+          await resetFailedChangesToPending();
+        }
+        await this.publisher.refreshCounts({
+          isConnected: true,
+          stateOverride: 'syncing',
+          activeTrigger: trigger,
+        });
         const result = await executeSyncCycle(
-          ctx.userId!,
+          userId,
           ctx.isDriveConnected ? ctx.notesFolderId : null,
         );
 
@@ -251,7 +255,8 @@ export class NexusSyncEngine implements SyncService {
           this.scheduleRetryIfNeeded();
           return await this.publisher.refreshCounts({
             isConnected: true,
-            lastError: `${result.errorCount} item(s) failed to sync.`,
+            lastError:
+              result.lastError ?? `${result.errorCount} item(s) failed to sync.`,
           });
         }
 

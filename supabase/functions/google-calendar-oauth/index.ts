@@ -1,4 +1,4 @@
-import { AuthError, requireAuthenticatedUser } from '../_shared/auth.ts';
+import { AuthError, consumeOAuthState, requireAuthenticatedUser } from '../_shared/auth.ts';
 import {
   CALENDAR_SCOPE,
   CalendarServerError,
@@ -149,25 +149,10 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      const { data: stateRow } = await adminClient
-        .schema('private')
-        .from('calendar_oauth_states')
-        .select('*')
-        .eq('state', state)
-        .maybeSingle();
-
-      // Consume state immediately (single-use CSRF protection)
-      await adminClient
-        .schema('private')
-        .from('calendar_oauth_states')
-        .delete()
-        .eq('state', state);
-
-      if (
-        !stateRow ||
-        stateRow.user_id !== user.id ||
-        new Date(stateRow.expires_at).getTime() < Date.now()
-      ) {
+      const codeVerifier = await consumeOAuthState(
+        adminClient, 'calendar_oauth_states', user.id, state,
+      );
+      if (codeVerifier === null) {
         return errorResponse(
           'INVALID_STATE',
           'OAuth authorization state is invalid or expired. Please try connecting again.',
@@ -184,7 +169,7 @@ Deno.serve(async (req: Request) => {
           client_secret: clientSecret,
           redirect_uri: redirectUri,
           grant_type: 'authorization_code',
-          code_verifier: stateRow.code_verifier,
+          code_verifier: codeVerifier,
         }),
       });
 

@@ -1,4 +1,5 @@
-const CACHE_NAME = 'nexus-shell-v1';
+const CACHE_PREFIX = 'nexus-shell-';
+const CACHE_NAME = `${CACHE_PREFIX}v1`;
 const PRECACHE_URLS = [
   '/',
   '/index.html',
@@ -23,7 +24,7 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key !== CACHE_NAME)
+            .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
             .map((staleKey) => caches.delete(staleKey)),
         ),
       )
@@ -31,50 +32,70 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+async function matchShellCache(request) {
+  try {
+    const cache = await caches.open(CACHE_NAME);
+    return await cache.match(request);
+  } catch {
+    return undefined;
+  }
+}
+
+function updateShellCache(event, request, response) {
+  if (response.status === 200 && !response.redirected) {
+    const copy = response.clone();
+    event.waitUntil(
+      caches.open(CACHE_NAME)
+        .then((cache) => cache.put(request, copy))
+        .catch(() => undefined),
+    );
+  }
+}
+
+function isHtml(response) {
+  return response.headers.get('content-type')?.includes('text/html');
+}
+
+async function navigate(event, url) {
+  try {
+    const response = await fetch(event.request);
+    if (url.pathname === '/' && !url.search && isHtml(response)) {
+      updateShellCache(event, '/index.html', response);
+    }
+    return response;
+  } catch {
+    return (await matchShellCache('/index.html')) ?? Response.error();
+  }
+}
+
+async function loadAsset(event) {
+  const cached = await matchShellCache(event.request);
+  if (cached && !isHtml(cached)) return cached;
+
+  const response = await fetch(event.request);
+  if (!isHtml(response)) updateShellCache(event, event.request, response);
+  return response;
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET') return;
+  if (request.method !== 'GET' || request.headers.has('range')) return;
 
   const url = new URL(request.url);
-  // Never intercept cross-origin APIs (Supabase, Google OAuth, Drive) or /auth callbacks
-  if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/auth/')) return;
-
-  // Navigation requests: network-first with cached SPA shell fallback offline
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response && response.ok && url.pathname === '/') {
-            const copy = response.clone();
-            void caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy));
-          }
-          return response;
-        })
-        .catch(() => caches.match('/index.html')),
-    );
-    return;
-  }
-
-  // Static immutable build assets & icons: cache-first with background fill
   if (
+    url.origin !== self.location.origin ||
+    url.pathname === '/auth' ||
+    url.pathname.startsWith('/auth/')
+  ) return;
+
+  if (request.mode === 'navigate') {
+    event.respondWith(navigate(event, url));
+  } else if (!url.search && (
     url.pathname.startsWith('/assets/') ||
     url.pathname.startsWith('/icons/') ||
     url.pathname === '/favicon.svg' ||
     url.pathname === '/manifest.webmanifest'
-  ) {
-    event.respondWith(
-      caches.match(request).then(
-        (cached) =>
-          cached ||
-          fetch(request).then((response) => {
-            if (response && response.ok) {
-              const copy = response.clone();
-              void caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-            }
-            return response;
-          }),
-      ),
-    );
+  )) {
+    event.respondWith(loadAsset(event));
   }
 });

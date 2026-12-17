@@ -1003,7 +1003,9 @@ export async function getOrCreateDailyNote(
   dateStr: string = formatDailyNoteDate(),
 ): Promise<NoteRecord> {
   const existing = await db.notes
-    .filter((n) => !n.deletedAt && n.isDaily && n.dailyDate === dateStr)
+    .where('dailyDate')
+    .equals(dateStr)
+    .filter((n) => !n.deletedAt && n.isDaily)
     .first();
   if (existing) return existing;
 
@@ -1023,7 +1025,9 @@ export async function getOrCreateDailyNote(
     ],
     async () => {
       const recheck = await db.notes
-        .filter((n) => !n.deletedAt && n.isDaily && n.dailyDate === dateStr)
+        .where('dailyDate')
+        .equals(dateStr)
+        .filter((n) => !n.deletedAt && n.isDaily)
         .first();
       if (recheck) return recheck;
 
