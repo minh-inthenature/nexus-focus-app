@@ -1,4 +1,5 @@
 import type JSZip from 'jszip';
+import { getPlatform } from '@/platform';
 import {
   extractAttachmentIds,
   extractTags,
@@ -310,14 +311,12 @@ export async function buildFullBackupZipBlob(
 export async function downloadFullBackupZip(): Promise<BackupManifest> {
   const { blob, manifest } = await buildFullBackupZipBlob();
   const dateStamp = new Date().toISOString().slice(0, 10);
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `nexus-backup-${dateStamp}.zip`;
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  await getPlatform().filesystem.saveFile({
+    defaultFileName: `nexus-backup-${dateStamp}.zip`,
+    data: blob,
+    mimeType: 'application/zip',
+    filters: [{ name: 'Nexus Backup Archive', extensions: ['zip'] }],
+  });
   return manifest;
 }
 

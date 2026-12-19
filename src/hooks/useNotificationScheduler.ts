@@ -3,9 +3,14 @@ import { router } from '@/app/router';
 import { useCalendarStore } from '@/features/calendar/stores/useCalendarStore';
 import { formatLocalDateKey } from '@/features/calendar/utils/calendarDateUtils';
 import { expandRecurringEventsForWindow } from '@/features/calendar/utils/recurrence';
+import { useHabitsStore } from '@/features/habits/stores/useHabitsStore';
+import { isHabitScheduledOnDate } from '@/features/habits/utils/habitUtils';
 import { useTasksStore } from '@/features/tasks/stores/useTasksStore';
 import { useAuthStore } from '@/stores/useAuthStore';
+import { useDesktopSettingsStore } from '@/stores/useDesktopSettingsStore';
+import { useSyncStore } from '@/stores/useSyncStore';
 import {
+  getNotificationPermissionAsync,
   hasBeenNotified,
   isNotificationSupported,
   isNotificationsEnabled,
@@ -34,9 +39,9 @@ function parseLocalTaskDueMs(dueDate: string, dueTime: string): number | null {
 }
 
 /**
- * Global app-root scheduler that checks every 30 seconds for tasks and
- * calendar events reaching their scheduled due/start time and emits native
- * browser notifications without duplicates.
+ * Global app-root scheduler checking every 30 seconds for task deadlines,
+ * calendar events, daily habit reminders, and important synchronization failures
+ * while preventing duplicate alerts via persisted notification keys.
  */
 export function useNotificationScheduler(): void {
   const authStatus = useAuthStore((s) => s.status);
@@ -61,23 +66,32 @@ export function useNotificationScheduler(): void {
     if (!calendarState.initialized) {
       void calendarState.initialize();
     }
+
+    const habitsState = useHabitsStore.getState();
+    if (!habitsState.initialized) {
+      void habitsState.initialize();
+    }
   }, [sessionReady]);
 
   useEffect(() => {
     if (!sessionReady) return;
+    let disposed = false;
 
-    const checkScheduledItems = () => {
-      if (
-        !isNotificationSupported() ||
-        window.Notification.permission !== 'granted' ||
-        !isNotificationsEnabled()
-      ) {
+    const checkScheduledItems = async () => {
+      if (!isNotificationSupported() || !isNotificationsEnabled()) {
+        return;
+      }
+
+      const permission = await getNotificationPermissionAsync();
+      if (disposed || permission !== 'granted') {
         return;
       }
 
       const now = new Date();
       const nowMs = now.getTime();
+      const todayKey = formatLocalDateKey(now);
 
+      // 1. Task deadlines
       const tasks = useTasksStore.getState().tasks;
       for (const task of tasks) {
         if (
@@ -93,12 +107,12 @@ export function useNotificationScheduler(): void {
           const key = `task:${task.id}:${dueMs}`;
           if (!hasBeenNotified(key, nowMs)) {
             markAsNotified(key, nowMs);
-            notify('Task Due · Nexus', task.title, '/tasks');
+            notify('Task Due · Nexus', task.title, '/tasks', 'tasks');
           }
         }
       }
 
-      const todayKey = formatLocalDateKey(now);
+      // 2. Calendar reminders
       const events = useCalendarStore.getState().events;
       const expanded = expandRecurringEventsForWindow(events, todayKey, todayKey);
       for (const ev of expanded) {
@@ -116,23 +130,77 @@ export function useNotificationScheduler(): void {
               'Upcoming Event · Nexus',
               ev.location ? `${ev.title} · ${ev.location}` : ev.title,
               '/calendar',
+              'calendar',
             );
           }
         }
       }
+
+      // 3. Daily habit reminder (once per day at or after configured hour)
+      const desktopSettings = useDesktopSettingsStore.getState();
+      if (now.getHours() >= desktopSettings.habitReminderHour) {
+        const habitState = useHabitsStore.getState();
+        const completedToday = new Set(
+          habitState.logs
+            .filter((log) => log.completedDate === todayKey)
+            .map((log) => log.habitId),
+        );
+        const remainingToday = habitState.habits.filter(
+          (habit) =>
+            !habit.isArchived &&
+            isHabitScheduledOnDate(habit, todayKey) &&
+            !completedToday.has(habit.id),
+        );
+
+        if (remainingToday.length > 0) {
+          const habitKey = `habit-reminder:${todayKey}`;
+          if (!hasBeenNotified(habitKey, nowMs)) {
+            markAsNotified(habitKey, nowMs);
+            const firstHabit = remainingToday[0];
+            const summary =
+              remainingToday.length === 1 && firstHabit
+                ? `"${firstHabit.title}" is still open for today.`
+                : `${remainingToday.length} habits are still open for today.`;
+            notify('Habit Reminder · Nexus', summary, '/habits', 'habits');
+          }
+        }
+      }
+
+      // 4. Important synchronization failures / conflicts
+      const syncSnap = useSyncStore.getState().status;
+      if (
+        syncSnap.state === 'error' &&
+        (syncSnap.failedCount > 0 || syncSnap.conflictCount > 0)
+      ) {
+        const errSignature = `${syncSnap.failedCount}:${syncSnap.conflictCount}:${syncSnap.lastError ?? ''}`;
+        const syncKey = `sync-failure:${todayKey}:${errSignature}`;
+        if (!hasBeenNotified(syncKey, nowMs)) {
+          markAsNotified(syncKey, nowMs);
+          notify(
+            'Sync Attention Needed · Nexus',
+            syncSnap.lastError ||
+              `${syncSnap.failedCount} failed, ${syncSnap.conflictCount} conflict(s).`,
+            '/settings',
+            'syncErrors',
+          );
+        }
+      }
     };
 
-    checkScheduledItems();
-    const intervalId = window.setInterval(checkScheduledItems, CHECK_INTERVAL_MS);
+    void checkScheduledItems();
+    const intervalId = window.setInterval(() => {
+      void checkScheduledItems();
+    }, CHECK_INTERVAL_MS);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        checkScheduledItems();
+        void checkScheduledItems();
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
+      disposed = true;
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibility);
     };

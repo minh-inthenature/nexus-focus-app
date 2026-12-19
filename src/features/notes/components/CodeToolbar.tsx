@@ -21,7 +21,9 @@ export interface CodeToolbarProps {
   onChangeLanguage: (language: CodeLanguage) => void;
   onJumpToLocation: (line: number, column: number) => void;
   onRunCode?: () => void;
+  onCancelCode?: () => void;
   codeRunning?: boolean;
+  canRun?: boolean;
 }
 
 /**
@@ -36,7 +38,9 @@ export function CodeToolbar({
   onChangeLanguage,
   onJumpToLocation,
   onRunCode,
+  onCancelCode,
   codeRunning = false,
+  canRun,
 }: CodeToolbarProps) {
   const [copied, setCopied] = useState(false);
   const [issuesOpen, setIssuesOpen] = useState(false);
@@ -227,27 +231,39 @@ export function CodeToolbar({
           )}
         </button>
 
-        {(language === 'sql' || language === 'cpp' || language === 'c') &&
+        {(canRun ?? (language === 'sql' || language === 'cpp' || language === 'c')) &&
         onRunCode ? (
-          <button
-            type="button"
-            onClick={onRunCode}
-            disabled={codeRunning}
-            data-testid="run-code-button"
-            aria-label={
-              codeRunning
-                ? `Running ${language.toUpperCase()}`
-                : `Run ${language.toUpperCase()}`
-            }
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 text-xs font-medium text-emerald-500 transition-colors hover:bg-emerald-500/25 disabled:opacity-60 cursor-pointer"
-          >
-            {codeRunning ? (
-              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-            ) : (
-              <Play className="h-3 w-3 fill-current" aria-hidden="true" />
-            )}
-            <span>{codeRunning ? 'Running…' : 'Run'}</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onRunCode}
+              disabled={codeRunning}
+              data-testid="run-code-button"
+              aria-label={
+                codeRunning
+                  ? `Running ${language.toUpperCase()}`
+                  : `Run ${language.toUpperCase()}`
+              }
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 text-xs font-medium text-emerald-500 transition-colors hover:bg-emerald-500/25 disabled:opacity-60 cursor-pointer"
+            >
+              {codeRunning ? (
+                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+              ) : (
+                <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+              )}
+              <span>{codeRunning ? 'Running…' : 'Run'}</span>
+            </button>
+            {codeRunning && onCancelCode ? (
+              <button
+                type="button"
+                onClick={onCancelCode}
+                aria-label="Cancel execution"
+                className="inline-flex h-7 items-center rounded-md border border-destructive/40 bg-destructive/10 px-2 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20 cursor-pointer"
+              >
+                Stop
+              </button>
+            ) : null}
+          </div>
         ) : null}
       </div>
     </div>

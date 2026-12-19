@@ -3,36 +3,43 @@
 Nexus uses a **hybrid local-first architecture** combining instant browser persistence with multi-device cloud synchronization and strict credential isolation.
 
 ```text
-                       React 19 UI + Zustand Stores
-                                    │
-                                    ▼
-                        Local Dexie Database (nexus_db v5)
-                      notes, folders, attachments, tasks,
-                    calendar_events, sync_changes, sync_conflicts
-                                    │
-                         Hybrid Sync Engine (`syncEngine`)
-                     ┌──────────────┴──────────────┐
-                     ▼                             ▼
-           Supabase Edge Functions           Supabase Postgres (RLS)
-      google-drive-oauth / drive-api        drive_connections, sync_folders,
-           AES-256-GCM Token Vault           drive_note_mappings, tasks,
-                     │                           calendar_events, sync_state
-                     ▼
-         Google Drive (`drive.file` scope)
-      Nexus/Notes/*.md · Nexus/Attachments/ · Nexus/Backups/
+                React 19 UI + Zustand Stores (`src/features`, `src/stores`)
+                                     │
+                 Platform Adapter Layer (`src/platform/`: Web / Android / Desktop)
+                                     │
+                         Local Dexie Database (`nexus_db` v9 — 19 tables)
+                  notes, folders, attachments, tasks, calendar_events, habits,
+                  habit_logs, focus_sessions, skills, skill_topics, sync_*
+                                     │
+                          Hybrid Sync Engine (`syncEngine`)
+                      ┌──────────────┴──────────────┐
+                      ▼                             ▼
+            Supabase Edge Functions           Supabase Postgres (RLS)
+       google-drive / calendar OAuth & API   tasks, calendar_events, notes,
+            AES-256-GCM Token Vault         habits, focus, skills, mappings
+                      │
+                      ▼
+          Google Drive (`drive.file` scope)
+       Nexus/Notes/*.md · Nexus/Attachments/ · Nexus/Backups/
 ```
+
+> **Desktop Architecture:** See [docs/desktop/ARCHITECTURE.md](docs/desktop/ARCHITECTURE.md) and [docs/desktop/SECURITY.md](docs/desktop/SECURITY.md) for Tauri 2 IPC, RFC 8252 loopback OAuth, multi-account isolation, system tray, and local capability details.
 
 ---
 
-## 1. Local Database (`nexus_db` v5 via Dexie.js)
+## 1. Local Database (`nexus_db` v9 via Dexie.js)
 
 Schema versions increment additively in `src/services/storage/db.ts` without destructive table drops:
 
 - **v1**: `folders`, `notes`, `note_links`, `tags`, `note_tags`, `attachments`, `note_revisions`, `offline_operations`
 - **v2**: `drive_note_mappings`
-- **v3**: `sync_changes` (transactional outbox), `sync_conflicts` (conflict preservation), `sync_meta` (checkpoints)
+- **v3**: `sync_changes` (transactional outbox), `sync_conflicts` (conflict preservation), `sync_meta` (checkpoints + `active_user_id` account isolation)
 - **v4**: `tasks` (IndexedDB-first task records with `linkedNoteIds`)
 - **v5**: `calendar_events` (timed + canonical UTC all-day events with `linkedNoteIds`, `linkedTaskIds`, and local IANA timezone tag)
+- **v6**: `calendar_events` `googleEventId` index for two-way Google Calendar sync
+- **v7**: `habits`, `habit_logs`
+- **v8**: `focus_sessions`
+- **v9**: `skills`, `skill_topics`, plus `skill_id` / `topic_id` links on `folders` and `tasks`
 
 All mutations run inside Dexie read-write transactions updating the domain entity alongside `db.sync_changes` (`create` / `update` / `delete` coalesced by `computeCoalescedOperation`). Deletions of synced records retain `deletedAt` tombstones until remote propagation completes.
 
@@ -90,5 +97,6 @@ Restore runs full pre-write ZIP, manifest, array, attachment binary, and event r
 
 ## 7. Performance & PWA Shell
 
-- **Code Splitting**: `src/app/router.tsx` lazy-loads route pages (`NotesPage`, `CalendarPage`, `TasksPage`, `SettingsPage`, `LoginPage`, callbacks) while `vite.config.ts` splits `vendor-react`, `vendor-codemirror`, `vendor-markdown`, `vendor-dexie`, and `vendor-zip` so initial landing (`/` Home) avoids loading CodeMirror (~1.6 MB) or Markdown/KaTeX chunks upfront.
-- **Service Worker (`public/sw.js`)**: Caches only same-origin static assets (`/assets/*`, `/icons/*`, `/favicon.svg`, `/manifest.webmanifest`) and SPA `/index.html` navigation fallback offline. Explicitly bypasses non-GET requests, all cross-origin requests (Supabase, Google OAuth, Google Drive), and `/auth/*` callback routes.
+- **Code Splitting**: `src/app/router.tsx` lazy-loads route pages (`NotesPage`, `CalendarPage`, `TasksPage`, `HabitsPage`, `SkillsOverviewPage`, `FocusPage`, `SettingsPage`, `QuickNoteWindowPage`, Auth callbacks) while `vite.config.ts` splits `vendor-react`, `vendor-codemirror`, `vendor-markdown`, `vendor-supabase`, `vendor-dexie`, and `vendor-zip`.
+- **Service Worker (`public/sw.js`)**: Registered only on Web/PWA production builds (`getPlatform().lifecycle.registerServiceWorkerIfSupported()`); skipped on Capacitor Android and Tauri Desktop.
+- **Remote MCP Server (`mcp-server/`)**: Standalone Streamable HTTP MCP server authenticating users via Supabase OAuth 2.1 / RLS (`docs/MCP_CHATGPT_SETUP.md`).

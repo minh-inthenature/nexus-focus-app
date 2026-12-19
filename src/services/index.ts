@@ -256,10 +256,16 @@ export {
 } from './storage/backup.service';
 export {
   exportNoteAsMarkdown,
+  exportVaultToFolder,
   exportVaultAsZip,
   importMarkdownFiles,
   type ImportResult,
 } from './storage/importExport.service';
+export {
+  isAutoBackupDue,
+  runLocalAutoBackupNow,
+  type AutoBackupRunResult,
+} from './storage/localBackup.service';
 export type {
   AuthService,
   AuthSession,

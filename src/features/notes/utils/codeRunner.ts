@@ -1,6 +1,9 @@
+import { getPlatform, type LocalDesktopLanguage } from '@/platform';
 import type { CodeLanguage } from '@/services/storage/db';
+import { useDesktopSettingsStore } from '@/stores/useDesktopSettingsStore';
 
 export type RunnableCompiledLanguage = 'cpp' | 'c';
+export type LocalRunnableLanguage = LocalDesktopLanguage;
 
 export interface CodeExecutionResult {
   readonly ok: boolean;
@@ -44,6 +47,87 @@ export function isCompiledRunnableLanguage(
   language: CodeLanguage,
 ): language is RunnableCompiledLanguage {
   return language === 'cpp' || language === 'c';
+}
+
+export function isLocalRunnableLanguage(
+  language: CodeLanguage,
+): language is LocalRunnableLanguage {
+  return language === 'c' || language === 'cpp' || language === 'python';
+}
+
+/**
+ * Compiles/executes C, C++, or Python locally on Nexus Desktop ONLY when
+ * explicitly triggered by the user and enabled in Desktop Settings.
+ * Uses structured process arguments (no arbitrary shell strings).
+ */
+export async function runLocalDesktopCode(options: {
+  readonly runId: string;
+  readonly language: LocalRunnableLanguage;
+  readonly code: string;
+  readonly stdin?: string;
+}): Promise<CodeExecutionResult> {
+  const platform = getPlatform();
+  if (!platform.runtime.isDesktop || !platform.desktop) {
+    return {
+      ok: false,
+      stage: 'network',
+      stdout: '',
+      stderr: '',
+      exitCode: null,
+      durationMs: 0,
+      error: 'Local code execution is only available on Nexus Desktop.',
+    };
+  }
+
+  const settings = useDesktopSettingsStore.getState();
+  if (!settings.localCodeExecutionEnabled) {
+    return {
+      ok: false,
+      stage: 'network',
+      stdout: '',
+      stderr: '',
+      exitCode: null,
+      durationMs: 0,
+      error: 'Local code execution is disabled in Settings → Desktop.',
+    };
+  }
+
+  const res = await platform.desktop.runLocalCode({
+    runId: options.runId,
+    language: options.language,
+    code: options.code,
+    ...(options.stdin !== undefined ? { stdin: options.stdin } : {}),
+    timeoutMs: settings.codeExecutionTimeoutMs,
+    overrides: {
+      ...(settings.cCompilerPath.trim()
+        ? { cCompiler: settings.cCompilerPath.trim() }
+        : {}),
+      ...(settings.cppCompilerPath.trim()
+        ? { cppCompiler: settings.cppCompilerPath.trim() }
+        : {}),
+      ...(settings.pythonPath.trim()
+        ? { pythonPath: settings.pythonPath.trim() }
+        : {}),
+    },
+  });
+
+  return {
+    ok: res.ok,
+    stage: res.stage,
+    stdout: res.stdout,
+    stderr: res.stderr,
+    exitCode: res.exitCode,
+    ...(res.signal !== undefined ? { signal: res.signal } : {}),
+    durationMs: res.durationMs,
+    ...(res.languageVersion ? { languageVersion: res.languageVersion } : {}),
+    ...(res.error ? { error: res.error } : {}),
+  };
+}
+
+export async function cancelLocalDesktopCode(runId: string): Promise<void> {
+  const platform = getPlatform();
+  if (!platform.runtime.isDesktop || !platform.desktop) return;
+  await platform.desktop.cancelLocalCode(runId);
 }
 
 /**

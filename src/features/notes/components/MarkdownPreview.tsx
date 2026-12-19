@@ -1,6 +1,7 @@
 import { isValidElement, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { FileDown, Paperclip } from 'lucide-react';
+import { ExternalLink, FileDown, Paperclip } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
+import { getPlatform } from '@/platform';
 import 'katex/dist/katex.min.css';
 import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
@@ -172,29 +173,55 @@ function AttachmentDownloadLink({
   attachmentId: string;
   label: string;
 }) {
+  const platform = getPlatform();
+  const canOpenExternally =
+    platform.runtime.isDesktop &&
+    Boolean(platform.filesystem.openAttachmentWithSystemApp);
+
   const handleDownload = async () => {
     const record = await attachmentService.getAttachment(attachmentId);
     if (!record) return;
-    const url = URL.createObjectURL(record.data);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = record.fileName;
-    document.body.appendChild(anchor);
-    anchor.click();
-    document.body.removeChild(anchor);
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    await platform.filesystem.saveFile({
+      defaultFileName: record.fileName,
+      data: record.data,
+      mimeType: record.mimeType,
+    });
+  };
+
+  const handleOpenExternal = async () => {
+    if (!platform.filesystem.openAttachmentWithSystemApp) return;
+    const record = await attachmentService.getAttachment(attachmentId);
+    if (!record) return;
+    await platform.filesystem.openAttachmentWithSystemApp(
+      record.fileName,
+      record.data,
+    );
   };
 
   return (
-    <button
-      type="button"
-      onClick={() => void handleDownload()}
-      className="inline-flex items-center gap-1.5 rounded border border-border bg-muted/60 px-2 py-0.5 text-xs text-foreground transition-colors hover:bg-accent cursor-pointer"
-    >
-      <Paperclip className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
-      <span>{label}</span>
-      <FileDown className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
-    </button>
+    <span className="inline-flex items-center gap-1">
+      <button
+        type="button"
+        onClick={() => void handleDownload()}
+        className="inline-flex items-center gap-1.5 rounded border border-border bg-muted/60 px-2 py-0.5 text-xs text-foreground transition-colors hover:bg-accent cursor-pointer"
+      >
+        <Paperclip className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+        <span>{label}</span>
+        <FileDown className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+      </button>
+      {canOpenExternally ? (
+        <button
+          type="button"
+          onClick={() => void handleOpenExternal()}
+          title="Open attachment with system application"
+          aria-label={`Open ${label} with system application`}
+          className="inline-flex items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+        >
+          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+          <span>Open</span>
+        </button>
+      ) : null}
+    </span>
   );
 }
 

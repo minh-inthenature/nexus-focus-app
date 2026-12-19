@@ -1,0 +1,160 @@
+name: Nexus Desktop Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Create draft GitHub release after verification passes'
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  verify-core:
+    name: Verify TypeScript, Tests, Web, Android & MCP
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: TypeScript & Frontend Tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build Production Web Bundle
+        run: npm run build
+
+      - name: Verify Zero Embedded Server Secrets in dist/
+        run: |
+          if grep -R -E "SUPABASE_SERVICE_ROLE_KEY|GOOGLE_CLIENT_SECRET|DRIVE_TOKEN_ENCRYPTION_KEY" dist/; then
+            echo "ERROR: Server-only secret identifier leaked into dist/"
+            exit 1
+          fi
+
+      - name: Verify Capacitor Android Asset Sync
+        run: npx cap sync android
+
+      - name: Verify Remote MCP Server
+        working-directory: mcp-server
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+
+  build-desktop:
+    name: Build Desktop (${{ matrix.platform }})
+    needs: verify-core
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            bundles: nsis,msi
+            rust_target: x86_64-pc-windows-msvc
+          - platform: ubuntu-22.04
+            bundles: deb,appimage
+            rust_target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install Linux WebKitGTK & Tray System Dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Run Rust Unit & Security Tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Tauri Bundles (${{ matrix.bundles }})
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          args: --bundles ${{ matrix.bundles }}
+
+      - name: Upload Installer Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-desktop-${{ matrix.platform }}
+          path: |
+            src-tauri/target/**/release/bundle/nsis/*.exe
+            src-tauri/target/**/release/bundle/msi/*.msi
+            src-tauri/target/**/release/bundle/deb/*.deb
+            src-tauri/target/**/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+
+  publish-draft-release:
+    name: Generate Checksums & Draft Release (Manual Approval Required)
+    needs: build-desktop
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
+    environment: production-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-artifacts
+        run: |
+          find . -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.deb" -o -name "*.AppImage" \) -print0 \
+            | sort -z \
+            | xargs -0 sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create Draft GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          prerelease: true
+          generate_release_notes: true
+          files: |
+            release-artifacts/SHA256SUMS.txt
+            release-artifacts/**/*.exe
+            release-artifacts/**/*.msi
+            release-artifacts/**/*.deb
+            release-artifacts/**/*.AppImage

@@ -172,8 +172,11 @@ export class EdgeGoogleDriveService implements GoogleDriveService {
     return invokeEdgeJson<DriveConnectionInfo>('google-drive-oauth/status');
   }
 
-  public async startOAuthAuthorization(): Promise<string> {
-    const redirectUri = `${window.location.origin}/auth/google-drive/callback`;
+  public async startOAuthAuthorization(
+    redirectUriOverride?: string,
+  ): Promise<string> {
+    const redirectUri =
+      redirectUriOverride ?? `${window.location.origin}/auth/google-drive/callback`;
     const result = await invokeEdgeJson<{ url: string }>(
       'google-drive-oauth/auth-url',
       {
@@ -187,8 +190,10 @@ export class EdgeGoogleDriveService implements GoogleDriveService {
   public async completeOAuthAuthorization(
     code: string,
     state: string,
+    redirectUriOverride?: string,
   ): Promise<DriveConnectionInfo> {
-    const redirectUri = `${window.location.origin}/auth/google-drive/callback`;
+    const redirectUri =
+      redirectUriOverride ?? `${window.location.origin}/auth/google-drive/callback`;
     return invokeEdgeJson<DriveConnectionInfo>('google-drive-oauth/exchange', {
       method: 'POST',
       body: { code, state, redirectUri },

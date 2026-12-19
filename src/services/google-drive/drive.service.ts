@@ -81,10 +81,11 @@ export class DriveError extends Error {
  */
 export interface GoogleDriveService {
   getConnectionStatus(): Promise<DriveConnectionInfo>;
-  startOAuthAuthorization(): Promise<string>;
+  startOAuthAuthorization(redirectUriOverride?: string): Promise<string>;
   completeOAuthAuthorization(
     code: string,
     state: string,
+    redirectUriOverride?: string,
   ): Promise<DriveConnectionInfo>;
   disconnect(): Promise<void>;
   ensureWorkspaceFolders(): Promise<NexusDriveFolderStructure>;

@@ -2,8 +2,8 @@
 
 Nexus is a local-first, desktop-first personal knowledge management and productivity workspace unifying **Notes**, **Calendar**, and **Tasks** behind a fast, distraction-free interface.
 
-> **Release v1.0.0 — Production Ready**  
-> Built with React 19, TypeScript (strict), Tailwind CSS v4, Dexie.js (`nexus_db` v6), CodeMirror 6, Supabase Auth + Postgres RLS, and server-mediated Google Drive (`drive.file`) & Google Calendar (`calendar.events`) synchronization, plus `.ics`/`.zip` calendar import/export, portable `.zip` backup/restore, route-based code splitting, PWA shell caching, and Vercel deployment configuration.
+> **Release v2.1.0 — Web/PWA, Capacitor Android & Tauri 2 Desktop (Release Candidate)**  
+> Built with React 19, TypeScript (strict), Tailwind CSS v4, Dexie.js (`nexus_db` v9 — 19 tables), CodeMirror 6, Monaco Editor, Excalidraw, `sql.js` WASM, Gemini AI, Remote MCP Server (`mcp-server/`), Capacitor Android (`com.minh.vault`), Tauri 2 Desktop (`com.minh.nexus`), Supabase Auth + Postgres RLS, and server-mediated Google Drive (`drive.file`) & Google Calendar (`calendar.events`) synchronization.
 
 ---
 
@@ -23,11 +23,12 @@ Nexus is a local-first, desktop-first personal knowledge management and producti
 
 ## Tech Stack
 
+- **Tech Stack & Runtimes**:
 - **Frontend**: React 19, TypeScript (`strict`, `noUncheckedIndexedAccess`), Vite 6, Tailwind CSS v4, shadcn/ui-style Radix primitives, Lucide React, React Router 7, Zustand (`persist`)
-- **Editors & Media**: CodeMirror 6 (`@codemirror/lang-markdown`), `react-markdown`, `remark-gfm`, `remark-math`, `rehype-katex`, `JSZip`
-- **Local Persistence & PWA**: Dexie.js 4 (`IndexedDB`), Web App Manifest (`/manifest.webmanifest`), Service Worker (`/sw.js`)
-- **Backend & Cloud**: Supabase Auth + PostgreSQL with Row Level Security (RLS), Deno Edge Functions (`google-drive-oauth`, `google-drive-api`)
-- **Testing**: Vitest 5 + Playwright/Chromium verification
+- **Editors & Media**: CodeMirror 6 (`@codemirror/lang-markdown`), Monaco Editor (`monaco-editor`), Excalidraw, `react-markdown`, `remark-gfm`, `remark-math`, `rehype-katex`, `sql.js` (WASM), `JSZip`
+- **Local Persistence & Cross-Platform**: Dexie.js 4 (`nexus_db` v9 IndexedDB), PWA Service Worker (`/sw.js`, Web only), Capacitor 8 (Android), Tauri 2 (Windows & Linux Desktop via `src/platform/` adapters)
+- **Backend, AI & MCP**: Supabase Auth + PostgreSQL with Row Level Security (RLS), Deno Edge Functions, Gemini BYOK Chat & Agent Tools, Remote Streamable HTTP MCP Server (`mcp-server/`)
+- **Testing**: Vitest 5 + Rust `cargo test` (`src-tauri/`)
 
 ---
 
@@ -58,6 +59,13 @@ npm run build
 
 # Preview production bundle locally (with Service Worker active)
 npm run preview
+
+# Capacitor Android sync
+npm run cap:sync
+
+# Tauri 2 Desktop dev & release builds (requires Rust toolchain; see docs/desktop/SETUP.md)
+npm run tauri:dev
+npm run tauri:build
 ```
 
 ---
@@ -101,6 +109,7 @@ Set via `supabase secrets set`:
 
 ## Documentation
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — System design, Dexie schema, Supabase/Drive boundaries, sync engine, and backup specification
+- [ARCHITECTURE.md](ARCHITECTURE.md) — System design, Dexie v9 schema, `src/platform/` shared core, Supabase/Drive boundaries, sync engine, and backup specification
 - [DEPLOYMENT.md](DEPLOYMENT.md) — Production Vercel setup, environment configuration, OAuth redirects, and verification checklist
-- [RELEASE_NOTES.md](RELEASE_NOTES.md) — v1.0.0 feature summary, security/performance fixes, and known limitations
+- [RELEASE_NOTES.md](RELEASE_NOTES.md) — Release history, desktop candidate notes, and known limitations
+- [Desktop Architecture & Release Docs](docs/desktop/ARCHITECTURE.md) — Tauri 2 design, [Setup](docs/desktop/SETUP.md), [Installation](docs/desktop/INSTALLATION.md), [Troubleshooting](docs/desktop/TROUBLESHOOTING.md), [Security](docs/desktop/SECURITY.md), and [Release Report](docs/desktop/RELEASE_REPORT.md)

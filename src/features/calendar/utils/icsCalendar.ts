@@ -7,6 +7,7 @@ import {
   isValidDateKey,
 } from '@/features/calendar/utils/calendarDateUtils';
 import { parseRrule } from '@/features/calendar/utils/recurrence';
+import { getPlatform } from '@/platform';
 import type { CalendarEventRecord, EventCategory } from '@/services/storage/db';
 
 export interface ParsedIcsEvent {
@@ -657,16 +658,10 @@ export function triggerIcsDownload(
   icsContent: string,
   fileName = `nexus-calendar-${getTodayDateKey()}.ics`,
 ): void {
-  const blob = new Blob([icsContent], {
-    type: 'text/calendar;charset=utf-8',
+  void getPlatform().filesystem.saveFile({
+    defaultFileName: fileName,
+    data: icsContent,
+    mimeType: 'text/calendar;charset=utf-8',
+    filters: [{ name: 'iCalendar', extensions: ['ics'] }],
   });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = fileName;
-  anchor.style.display = 'none';
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

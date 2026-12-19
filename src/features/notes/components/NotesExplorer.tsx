@@ -9,6 +9,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { getPlatform } from '@/platform';
 import {
   AlignLeft,
   Archive,
@@ -433,13 +434,11 @@ export function NotesExplorer({
     }
   };
 
-  const handleImportChange = async (event: ChangeEvent<HTMLInputElement>) => {
-    const files = event.target.files;
-    if (!files || files.length === 0) return;
+  const runImportFiles = async (files: FileList | readonly File[]) => {
+    if (files.length === 0) return;
 
     await onBeforeSelectNote();
     const result = await importFiles(files);
-    event.target.value = '';
     setImportStatus(
       `Imported ${result.importedNotes.length} note(s)${
         result.importedAttachmentCount > 0
@@ -454,6 +453,64 @@ export function NotesExplorer({
       importStatusTimerRef.current = null;
       setImportStatus(null);
     }, 4000);
+  };
+
+  const handleImportChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files;
+    if (!files || files.length === 0) return;
+    await runImportFiles(files);
+    event.target.value = '';
+  };
+
+  const handlePickImportFiles = async () => {
+    const platform = getPlatform();
+    if (platform.runtime.isDesktop) {
+      const files = await platform.filesystem.pickFiles({
+        multiple: true,
+        filterName: 'Notes & Attachments',
+        extensions: [
+          'md',
+          'markdown',
+          'txt',
+          'canvas',
+          'draw',
+          'excalidraw',
+          'cpp',
+          'cc',
+          'c',
+          'h',
+          'hpp',
+          'py',
+          'ts',
+          'tsx',
+          'js',
+          'jsx',
+          'png',
+          'jpg',
+          'jpeg',
+          'webp',
+          'gif',
+          'svg',
+          'pdf',
+          'csv',
+        ],
+      });
+      await runImportFiles(files);
+      return;
+    }
+    fileInputRef.current?.click();
+  };
+
+  const handlePickImportFolder = async () => {
+    const platform = getPlatform();
+    if (platform.runtime.isDesktop) {
+      const files = await platform.filesystem.pickDirectoryFiles();
+      if (files && files.length > 0) {
+        await runImportFiles(files);
+      }
+      return;
+    }
+    folderInputRef.current?.click();
   };
 
   return (
@@ -497,7 +554,7 @@ export function NotesExplorer({
           </button>
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => void handlePickImportFiles()}
             title="Import Markdown, code, or canvas files"
             aria-label="Import Markdown, code, or canvas files"
             className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground cursor-pointer"
@@ -506,7 +563,7 @@ export function NotesExplorer({
           </button>
           <button
             type="button"
-            onClick={() => folderInputRef.current?.click()}
+            onClick={() => void handlePickImportFolder()}
             title="Import folder"
             aria-label="Import folder"
             className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground cursor-pointer"

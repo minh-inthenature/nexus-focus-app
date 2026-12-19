@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { getPlatform } from '@/platform';
 import type { AuthSession } from '@/services/auth/auth.service';
 import { supabaseAuthService } from '@/services/auth/supabase-auth.service';
 import { syncEngine } from '@/services/sync/syncEngine';
@@ -281,6 +282,9 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
     set({ isSigningIn: true, error: null });
     try {
       await supabaseAuthService.signInWithGoogle();
+      if (getPlatform().kind === 'desktop') {
+        set({ isSigningIn: false });
+      }
     } catch (err) {
       set({
         isSigningIn: false,

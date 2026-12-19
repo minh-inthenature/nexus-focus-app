@@ -16,18 +16,24 @@ const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 
+function isAllowedLoopbackRedirectUri(requested?: string): requested is string {
+  if (!requested) return false;
+  const match =
+    /^http:\/\/(127\.0\.0\.1|localhost):(\d{1,5})\/auth\/google-calendar\/callback$/i.exec(
+      requested,
+    );
+  if (!match) return false;
+  const port = Number(match[2]);
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
 function resolveRedirectUri(requested?: string): string {
+  if (isAllowedLoopbackRedirectUri(requested)) {
+    return requested;
+  }
   const configured = Deno.env.get('GOOGLE_CALENDAR_REDIRECT_URI')?.trim();
   if (configured) {
     return configured;
-  }
-  if (
-    requested &&
-    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/auth\/google-calendar\/callback$/i.test(
-      requested,
-    )
-  ) {
-    return requested;
   }
   throw new CalendarServerError(
     'SERVER_CONFIG_ERROR',

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { getPlatform } from '@/platform';
 import { getSupabaseClient } from '@/services/auth/supabase.client';
 import {
   DriveError,
@@ -167,6 +168,48 @@ export const useDriveStore = create<DriveStoreState>((set, get) => ({
   connectDrive: async () => {
     set({ busyAction: 'Connecting Google Drive…', error: null });
     try {
+      const platform = getPlatform();
+      if (platform.kind === 'desktop' && platform.auth.startDesktopLoopback) {
+        const loopback = await platform.auth.startDesktopLoopback(
+          '/auth/google-drive/callback',
+        );
+        try {
+          const authUrl = await googleDriveService.startOAuthAuthorization(
+            loopback.redirectUri,
+          );
+          await platform.auth.openExternalAuthUrl(authUrl);
+          const callback = await loopback.waitForCallback();
+
+          if (callback.error) {
+            throw new Error(
+              callback.error === 'access_denied'
+                ? 'Google Drive authorization was cancelled. Your local notes remain available.'
+                : callback.errorDescription ||
+                  `Google Drive authorization returned an error (${callback.error}).`,
+            );
+          }
+          if (!callback.code || !callback.state) {
+            throw new Error('Missing Google Drive authorization parameters.');
+          }
+
+          const connection =
+            await googleDriveService.completeOAuthAuthorization(
+              callback.code,
+              callback.state,
+              loopback.redirectUri,
+            );
+          set({
+            connection,
+            busyAction: null,
+            lastOperationSummary: 'Connected Google Drive (Nexus/ folder ready)',
+          });
+          return;
+        } catch (err) {
+          await loopback.cancel().catch(() => undefined);
+          throw err;
+        }
+      }
+
       const authUrl = await googleDriveService.startOAuthAuthorization();
       window.location.assign(authUrl);
     } catch (err) {

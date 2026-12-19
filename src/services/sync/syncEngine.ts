@@ -43,6 +43,7 @@ export class NexusSyncEngine implements SyncService {
   private periodicTimer: number | null = null;
   private consecutiveFailures = 0;
   private lastSyncStartedAtMs = 0;
+  private lastHeartbeatMs = Date.now();
 
   private unsubscribeQueue: (() => void) | null = null;
   private onOnlineBound = () => {
@@ -91,17 +92,27 @@ export class NexusSyncEngine implements SyncService {
       window.addEventListener('online', this.onOnlineBound);
       window.addEventListener('offline', this.onOfflineBound);
       window.addEventListener('focus', this.onVisibilityChangeBound);
+      this.lastHeartbeatMs = Date.now();
       this.periodicTimer = window.setInterval(() => {
-        if (
-          typeof document !== 'undefined' &&
-          document.visibilityState !== 'visible'
-        ) {
-          return;
-        }
+        const nowMs = Date.now();
+        const elapsedSinceHeartbeat = nowMs - this.lastHeartbeatMs;
+        this.lastHeartbeatMs = nowMs;
+
         if (typeof navigator !== 'undefined' && !navigator.onLine) {
           return;
         }
         if (!this.contextResolver().userId || this.inFlightSync) {
+          return;
+        }
+        // Detect OS sleep/resume where timer interval was suspended > 2x period
+        if (elapsedSinceHeartbeat > PERIODIC_SYNC_INTERVAL_MS * 2) {
+          void this.triggerSync('reconnect');
+          return;
+        }
+        if (
+          typeof document !== 'undefined' &&
+          document.visibilityState !== 'visible'
+        ) {
           return;
         }
         void this.triggerSync('periodic');
@@ -315,6 +326,34 @@ export class NexusSyncEngine implements SyncService {
     this.consecutiveFailures = 0;
     await resetFailedChangesToPending();
     return this.triggerSync('retry');
+  }
+
+  /**
+   * Flushes any pending debounced edit and awaits an active sync cycle up to
+   * `timeoutMs` so closing the desktop window leaves IndexedDB and remote state clean.
+   */
+  public async flushBeforeClose(timeoutMs = 2000): Promise<void> {
+    const ctx = this.contextResolver();
+    const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+
+    if (this.debounceTimer !== null) {
+      window.clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+      if (ctx.userId && isOnline) {
+        void this.triggerSync('local_edit');
+      }
+    }
+
+    if (!this.inFlightSync) {
+      return;
+    }
+
+    await Promise.race([
+      this.inFlightSync.then(() => undefined).catch(() => undefined),
+      new Promise<void>((resolve) => {
+        window.setTimeout(resolve, timeoutMs);
+      }),
+    ]);
   }
 
   private scheduleRetryIfNeeded(): void {

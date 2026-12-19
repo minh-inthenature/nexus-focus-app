@@ -36,10 +36,15 @@ import {
   type SqlExecutionResult,
 } from '@/features/notes/utils/sqlRunner';
 import {
+  cancelLocalDesktopCode,
   isCompiledRunnableLanguage,
+  isLocalRunnableLanguage,
   runCompiledCode,
+  runLocalDesktopCode,
   type CodeExecutionResult,
 } from '@/features/notes/utils/codeRunner';
+import { getPlatform } from '@/platform';
+import { useDesktopSettingsStore } from '@/stores/useDesktopSettingsStore';
 import {
   countWordsAndChars,
   extractAttachmentIds,
@@ -322,6 +327,18 @@ export function NoteEditorWorkspace({
     setCodeStdin('');
   }, [note.id]);
 
+  const localCodeExecutionEnabled = useDesktopSettingsStore(
+    (s) => s.localCodeExecutionEnabled,
+  );
+  const activeRunIdRef = useRef<string | null>(null);
+  const isDesktopRuntime = getPlatform().runtime.isDesktop;
+
+  const canRunCurrentCode =
+    codeLanguage === 'sql' ||
+    (isDesktopRuntime && localCodeExecutionEnabled
+      ? isLocalRunnableLanguage(codeLanguage)
+      : isCompiledRunnableLanguage(codeLanguage));
+
   const handleRunCode = useCallback(async () => {
     if (codeLanguage === 'sql') {
       if (sqlRunning) return;
@@ -331,6 +348,30 @@ export function NoteEditorWorkspace({
         setSqlResult(res);
       } finally {
         setSqlRunning(false);
+      }
+      return;
+    }
+
+    if (
+      isDesktopRuntime &&
+      localCodeExecutionEnabled &&
+      isLocalRunnableLanguage(codeLanguage)
+    ) {
+      if (codeRunning) return;
+      const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      activeRunIdRef.current = runId;
+      setCodeRunning(true);
+      try {
+        const res = await runLocalDesktopCode({
+          runId,
+          language: codeLanguage,
+          code: draftContent,
+          stdin: codeStdin,
+        });
+        setCodeResult(res);
+      } finally {
+        activeRunIdRef.current = null;
+        setCodeRunning(false);
       }
       return;
     }
@@ -350,7 +391,23 @@ export function NoteEditorWorkspace({
         setCodeRunning(false);
       }
     }
-  }, [codeLanguage, draftContent, sqlRunning, codeRunning, codeStdin, note.title]);
+  }, [
+    codeLanguage,
+    draftContent,
+    sqlRunning,
+    codeRunning,
+    codeStdin,
+    note.title,
+    isDesktopRuntime,
+    localCodeExecutionEnabled,
+  ]);
+
+  const handleCancelCode = useCallback(() => {
+    const runId = activeRunIdRef.current;
+    if (runId) {
+      void cancelLocalDesktopCode(runId);
+    }
+  }, []);
 
   const handleAttachFiles = async (files: FileList) => {
     const snippets: string[] = [];
@@ -507,9 +564,11 @@ export function NoteEditorWorkspace({
           onJumpToLocation={(line, column) =>
             codeEditorRef.current?.jumpToLocation(line, column)
           }
-          onRunCode={
-            codeLanguage === 'sql' || isCompiledRunnableLanguage(codeLanguage)
-              ? () => void handleRunCode()
+          canRun={canRunCurrentCode}
+          onRunCode={canRunCurrentCode ? () => void handleRunCode() : undefined}
+          onCancelCode={
+            isDesktopRuntime && localCodeExecutionEnabled
+              ? handleCancelCode
               : undefined
           }
           codeRunning={sqlRunning || codeRunning}
@@ -622,9 +681,15 @@ export function NoteEditorWorkspace({
                     result={sqlResult}
                     onClear={() => setSqlResult(null)}
                   />
-                ) : isCompiledRunnableLanguage(codeLanguage) ? (
+                ) : (
+                  isDesktopRuntime && localCodeExecutionEnabled
+                    ? isLocalRunnableLanguage(codeLanguage)
+                    : isCompiledRunnableLanguage(codeLanguage)
+                ) ? (
                   <CodeOutputPanel
-                    language={codeLanguage}
+                    language={
+                      isLocalRunnableLanguage(codeLanguage) ? codeLanguage : 'cpp'
+                    }
                     stdin={codeStdin}
                     onChangeStdin={setCodeStdin}
                     running={codeRunning}

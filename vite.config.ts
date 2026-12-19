@@ -5,6 +5,12 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  clearScreen: false,
+  envPrefix: ['VITE_', 'TAURI_ENV_*'],
+  server: {
+    port: 5173,
+    strictPort: true,
+  },
   define: {
     'process.env.IS_PREACT': JSON.stringify('false'),
   },
@@ -38,6 +44,15 @@ export default defineConfig({
             id.includes('unified')
           ) {
             return 'vendor-markdown';
+          }
+          if (
+            id.includes('@codemirror') ||
+            id.includes('@lezer')
+          ) {
+            return 'vendor-codemirror';
+          }
+          if (id.includes('@supabase')) {
+            return 'vendor-supabase';
           }
           if (id.includes('dexie')) {
             return 'vendor-dexie';

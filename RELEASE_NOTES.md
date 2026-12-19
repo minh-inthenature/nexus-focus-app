@@ -1,3 +1,19 @@
+# Nexus Release Notes — v2.1.0 Desktop Extension (Release Candidate)
+
+## Desktop Extension Summary (Phases 0–5)
+
+Nexus `v2.1.0` extends the existing Web/PWA and Capacitor Android application to **Windows (`WebView2`)** and **Linux (`WebKitGTK 4.1`)** via **Tauri 2** while preserving `nexus_db` v9, `NexusSyncEngine`, and the remote MCP server:
+
+- **Shared-Core Platform Layer (`src/platform/`):** Type-safe runtime detection (`web`, `android`, `desktop`), Service Worker gating (Web-only), and safe external URL handling via `tauri-plugin-opener` + Rust `on_navigation` origin guards.
+- **Desktop Auth & Sync:** RFC 8252 `127.0.0.1` loopback OAuth (`oauth_loopback.rs`) with Edge Function loopback allowlists for Supabase Sign-In, Google Drive, and Google Calendar; multi-account IndexedDB isolation (`accountIsolation.service.ts`); OS sleep/resume detection and bounded `flushBeforeClose`.
+- **Native Desktop Experience:** System tray (`Show/Hide`, `New Quick Note`, `Focus Timer`, live `Sync` status, explicit `Quit`), global shortcuts with OS conflict detection, category-aware native notifications (`tasks`, `calendar`, `focus`, `habits`, `syncErrors`), persistent window state, optional startup launch, lightweight `/quick-note` window sharing `nexus_db`, and Desktop-only Settings.
+- **Desktop-Exclusive Local Capabilities:** Native OS file/folder import & export dialogs, attachment viewing in system apps (blocking executables), opt-in local C/C++/Python execution in isolated temp directories (no shell interpolation), scheduled local ZIP backups with pre-write integrity verification & `retention >= 1`, and VS Code / file manager project opening.
+- **Quality & Release Automation:** Deterministic `Date` clock pinning for `mcp-server/tests/readTools.test.ts`, expanded `vite.config.ts` vendor chunking (`vendor-codemirror`, `vendor-supabase`), automated performance benchmark suite, and `.github/workflows/desktop-release.yml` (manual approval + `SHA256SUMS.txt` draft release).
+
+> **Release Gate Status:** Pending Rust CI build (`windows-latest`, `ubuntu-22.04`) and live Windows/Linux installer + OAuth QA. See [docs/desktop/RELEASE_REPORT.md](docs/desktop/RELEASE_REPORT.md).
+
+---
+
 # Nexus Release Notes — v1.0.0 (Phases 0–8)
 
 ## Summary

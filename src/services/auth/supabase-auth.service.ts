@@ -1,4 +1,5 @@
 import type { Session, User } from '@supabase/supabase-js';
+import { getPlatform } from '@/platform';
 import {
   closeExternalAuthBrowser,
   isNativeCapacitorApp,
@@ -131,6 +132,52 @@ export class SupabaseAuthService implements AuthService {
 
       await openExternalAuthUrl(data.url);
       return;
+    }
+
+    const platform = getPlatform();
+    if (platform.kind === 'desktop' && platform.auth.startDesktopLoopback) {
+      const loopback = await platform.auth.startDesktopLoopback('/auth/callback');
+      try {
+        const { data, error } = await client.auth.signInWithOAuth({
+          provider: 'google',
+          options: {
+            redirectTo: loopback.redirectUri,
+            skipBrowserRedirect: true,
+            queryParams: {
+              prompt: 'select_account',
+            },
+          },
+        });
+
+        if (error) {
+          throw new Error(error.message || 'Failed to start Google sign-in.');
+        }
+        if (!data?.url) {
+          throw new Error('Supabase did not return an OAuth sign-in URL.');
+        }
+
+        await platform.auth.openExternalAuthUrl(data.url);
+        const callback = await loopback.waitForCallback();
+
+        if (callback.error) {
+          throw new Error(
+            callback.errorDescription ||
+              (callback.error === 'access_denied'
+                ? 'Google sign-in was cancelled or denied.'
+                : callback.error),
+          );
+        }
+
+        if (!callback.code) {
+          throw new Error('Desktop Google sign-in did not receive an authorization code.');
+        }
+
+        await this.completeAuthCallback(callback.code);
+        return;
+      } catch (err) {
+        await loopback.cancel().catch(() => undefined);
+        throw err;
+      }
     }
 
     const redirectTo = `${window.location.origin}/auth/callback`;

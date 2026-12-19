@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { getPlatform } from '@/platform';
 import {
   applyRemoteCalendarEventUpsert,
   DISCONNECTED_CALENDAR_INFO,
@@ -67,6 +68,48 @@ export const useGoogleCalendarStore = create<GoogleCalendarStoreState>(
     connectCalendar: async () => {
       set({ busyAction: 'connect', error: null });
       try {
+        const platform = getPlatform();
+        if (platform.kind === 'desktop' && platform.auth.startDesktopLoopback) {
+          const loopback = await platform.auth.startDesktopLoopback(
+            '/auth/google-calendar/callback',
+          );
+          try {
+            const authUrl = await googleCalendarService.createConnectAuthUrl(
+              loopback.redirectUri,
+            );
+            await platform.auth.openExternalAuthUrl(authUrl);
+            const callback = await loopback.waitForCallback();
+
+            if (callback.error) {
+              throw new Error(
+                callback.error === 'access_denied'
+                  ? 'Google Calendar authorization was cancelled. Your local calendar remains available.'
+                  : callback.errorDescription ||
+                    `Google Calendar authorization returned an error (${callback.error}).`,
+              );
+            }
+            if (!callback.code || !callback.state) {
+              throw new Error('Missing Google Calendar authorization parameters.');
+            }
+
+            const connection = await googleCalendarService.exchangeOAuthCode(
+              callback.code,
+              callback.state,
+              loopback.redirectUri,
+            );
+            set({
+              connection,
+              busyAction: null,
+              lastSyncSummary: 'Google Calendar connected.',
+            });
+            void get().syncNow({ forceFullSync: true });
+            return;
+          } catch (err) {
+            await loopback.cancel().catch(() => undefined);
+            throw err;
+          }
+        }
+
         const authUrl = await googleCalendarService.createConnectAuthUrl(
           getCallbackRedirectUri(),
         );

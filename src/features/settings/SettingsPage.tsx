@@ -32,6 +32,7 @@ import { getIntegrationConfigStatus } from '@/utils/env';
 import {
   NOTIFICATIONS_PREF_EVENT,
   getNotificationPermission,
+  getNotificationPermissionAsync,
   isNotificationSupported,
   isNotificationsEnabled,
   notify,
@@ -39,6 +40,7 @@ import {
   setNotificationsEnabled,
 } from '@/utils/notifications';
 import { DataBackupSection } from './components/DataBackupSection';
+import { DesktopSettingsSection } from './components/DesktopSettingsSection';
 
 interface ThemeOption {
   readonly value: ThemePreference;
@@ -142,9 +144,12 @@ export function SettingsPage() {
 
   useEffect(() => {
     const syncNotifState = () => {
-      setNotifPermission(getNotificationPermission());
       setNotifEnabled(isNotificationsEnabled());
+      void getNotificationPermissionAsync()
+        .then(setNotifPermission)
+        .catch(() => setNotifPermission(getNotificationPermission()));
     };
+    syncNotifState();
     window.addEventListener(NOTIFICATIONS_PREF_EVENT, syncNotifState);
     return () => {
       window.removeEventListener(NOTIFICATIONS_PREF_EVENT, syncNotifState);
@@ -636,6 +641,9 @@ export function SettingsPage() {
 
       {/* Data Backup & Recovery */}
       <DataBackupSection />
+
+      {/* Desktop Experience (Tauri Desktop only) */}
+      <DesktopSettingsSection />
 
       {/* Notifications */}
       <section className="space-y-3" aria-label="Notifications">

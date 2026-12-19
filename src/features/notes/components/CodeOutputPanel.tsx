@@ -10,12 +10,12 @@ import {
 } from 'lucide-react';
 import type {
   CodeExecutionResult,
-  RunnableCompiledLanguage,
+  LocalRunnableLanguage,
 } from '@/features/notes/utils/codeRunner';
 import { cn } from '@/utils/cn';
 
 export interface CodeOutputPanelProps {
-  language: RunnableCompiledLanguage;
+  language: LocalRunnableLanguage;
   stdin: string;
   onChangeStdin: (value: string) => void;
   running: boolean;
@@ -24,8 +24,8 @@ export interface CodeOutputPanelProps {
 }
 
 /**
- * Collapsible `Input (stdin)` bar + execution output panel for C and C++
- * files, rendering `stdout`, compiler/runtime errors, exit code, and timing.
+ * Collapsible `Input (stdin)` bar + execution output panel for C, C++, and
+ * Python files, rendering `stdout`, compiler/runtime errors, exit code, and timing.
  */
 export function CodeOutputPanel({
   language,
@@ -37,7 +37,8 @@ export function CodeOutputPanel({
 }: CodeOutputPanelProps) {
   const [stdinOpen, setStdinOpen] = useState(false);
 
-  const langLabel = language === 'cpp' ? 'C++' : 'C';
+  const langLabel =
+    language === 'cpp' ? 'C++' : language === 'python' ? 'Python' : 'C';
   const stdinLineCount = stdin.trim()
     ? stdin.replace(/\r\n/g, '\n').split('\n').length
     : 0;

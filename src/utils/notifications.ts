@@ -1,7 +1,15 @@
+import { getPlatform } from '@/platform';
+import {
+  useDesktopSettingsStore,
+  type NotificationCategory,
+} from '@/stores/useDesktopSettingsStore';
+
 export const NOTIFICATIONS_ENABLED_KEY = 'nexus:notifications-enabled';
 export const NOTIFICATIONS_PROMPT_DISMISSED_KEY = 'nexus:notifications-prompt-dismissed';
 export const NOTIFIED_ITEMS_KEY = 'nexus:notified-items';
 export const NOTIFICATIONS_PREF_EVENT = 'nexus:notifications-pref-changed';
+
+export type NotifyCategory = NotificationCategory | 'system';
 
 const NOTIFIED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -9,7 +17,7 @@ let navigateHandler: ((route: string) => void) | null = null;
 
 /**
  * Registers the app-level router navigation callback used when a user clicks
- * a browser notification.
+ * a notification.
  */
 export function registerNotificationNavigator(
   handler: (route: string) => void,
@@ -27,12 +35,24 @@ function dispatchPrefChanged(): void {
 }
 
 export function isNotificationSupported(): boolean {
-  return typeof window !== 'undefined' && 'Notification' in window;
+  return getPlatform().notifications.isSupported();
 }
 
 export function getNotificationPermission(): NotificationPermission | 'unsupported' {
-  if (!isNotificationSupported()) return 'unsupported';
+  if (getPlatform().runtime.isDesktop) {
+    // Desktop OS permission is resolved asynchronously via getNotificationPermissionAsync
+    return 'default';
+  }
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return 'unsupported';
+  }
   return window.Notification.permission;
+}
+
+export async function getNotificationPermissionAsync(): Promise<
+  NotificationPermission | 'unsupported'
+> {
+  return getPlatform().notifications.getPermission();
 }
 
 export function isNotificationsEnabled(): boolean {
@@ -42,6 +62,12 @@ export function isNotificationsEnabled(): boolean {
   } catch {
     return true;
   }
+}
+
+export function isNotificationCategoryEnabled(category?: NotifyCategory): boolean {
+  if (!category || category === 'system') return true;
+  const prefs = useDesktopSettingsStore.getState().notificationCategories;
+  return prefs[category] !== false;
 }
 
 export function setNotificationsEnabled(enabled: boolean): void {
@@ -76,18 +102,13 @@ export function dismissNotificationPrompt(): void {
 export async function requestNotificationPermission(): Promise<
   NotificationPermission | 'unsupported'
 > {
-  if (!isNotificationSupported()) return 'unsupported';
-  try {
-    const permission = await window.Notification.requestPermission();
-    if (permission === 'granted') {
-      setNotificationsEnabled(true);
-    } else {
-      dispatchPrefChanged();
-    }
-    return permission;
-  } catch {
-    return getNotificationPermission();
+  const permission = await getPlatform().notifications.requestPermission();
+  if (permission === 'granted') {
+    setNotificationsEnabled(true);
+  } else {
+    dispatchPrefChanged();
   }
+  return permission;
 }
 
 function readNotifiedMap(nowMs: number): Record<string, number> {
@@ -135,19 +156,33 @@ export function markAsNotified(key: string, nowMs = Date.now()): void {
 }
 
 /**
- * Triggers a native Web Notification when permission is granted and
- * notifications are enabled. Clicking focuses the window and navigates to
- * `onClickRoute` if provided.
+ * Triggers a platform notification (native OS toast on Desktop via Tauri,
+ * Web Notification in browsers) when enabled and category preferences allow.
  */
 export function notify(
   title: string,
   body: string,
   onClickRoute?: string,
+  category?: NotifyCategory,
 ): Notification | null {
+  if (!isNotificationsEnabled() || !isNotificationCategoryEnabled(category)) {
+    return null;
+  }
+
+  const platform = getPlatform();
+  if (platform.runtime.isDesktop) {
+    void platform.notifications.showNotification({
+      title,
+      body,
+      ...(onClickRoute ? { routeOnClick: onClickRoute } : {}),
+    });
+    return null;
+  }
+
   if (
-    !isNotificationSupported() ||
-    window.Notification.permission !== 'granted' ||
-    !isNotificationsEnabled()
+    typeof window === 'undefined' ||
+    !('Notification' in window) ||
+    window.Notification.permission !== 'granted'
   ) {
     return null;
   }

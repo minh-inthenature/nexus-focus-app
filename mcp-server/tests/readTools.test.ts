@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createMcpHttpHandler } from '../src/httpApp.js';
 import type { McpServerConfig } from '../src/types.js';
 import { createEmptyStore, createMockSupabaseForTokens } from './mockSupabase.js';
@@ -28,6 +28,9 @@ describe('MCP Read-Only Tools (Calendar Recurrence, Notes, Tasks, Habits, Skills
   };
 
   beforeAll(async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-14T10:00:00.000Z'));
+
     store.sync_folders.push({
       id: 'sf-1',
       user_id: 'u1',
@@ -191,6 +194,7 @@ describe('MCP Read-Only Tools (Calendar Recurrence, Notes, Tasks, Habits, Skills
   });
 
   afterAll(async () => {
+    vi.useRealTimers();
     await client.close();
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));

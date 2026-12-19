@@ -31,6 +31,11 @@ const OAuthConsentPage = lazy(() =>
     default: m.OAuthConsentPage,
   })),
 );
+const QuickNoteWindowPage = lazy(() =>
+  import('@/features/notes/QuickNoteWindowPage').then((m) => ({
+    default: m.QuickNoteWindowPage,
+  })),
+);
 const NotesPage = lazy(() =>
   import('@/features/notes/NotesPage').then((m) => ({ default: m.NotesPage })),
 );
@@ -129,6 +134,14 @@ export const router = createBrowserRouter([
     element: (
       <LazyRoute label="Loading authorization…">
         <OAuthConsentPage />
+      </LazyRoute>
+    ),
+  },
+  {
+    path: '/quick-note',
+    element: (
+      <LazyRoute label="Loading Quick Note…">
+        <QuickNoteWindowPage />
       </LazyRoute>
     ),
   },

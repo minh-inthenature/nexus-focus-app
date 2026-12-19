@@ -296,6 +296,7 @@ export function FocusPage() {
           'Focus Task Completed · Nexus',
           `"${linkedTask.title}" marked complete.`,
           '/tasks',
+          'focus',
         );
       }
       dismissCompletion();

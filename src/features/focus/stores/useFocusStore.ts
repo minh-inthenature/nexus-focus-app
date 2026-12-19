@@ -400,6 +400,7 @@ export const useFocusStore = create<FocusStoreState>((set, get) => {
           'Break Complete · Nexus',
           'Ready to start your next focus session?',
           '/focus',
+          'focus',
         );
 
         return null;
@@ -440,6 +441,7 @@ export const useFocusStore = create<FocusStoreState>((set, get) => {
           ? `Completed ${durationMinutes}m on "${state.linkedTaskTitle}".`
           : `Completed a ${durationMinutes}-minute focus session.`,
         '/focus',
+        'focus',
       );
 
       return saved;

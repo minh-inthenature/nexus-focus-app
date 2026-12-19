@@ -1,3 +1,4 @@
+import { getPlatform } from '@/platform';
 import {
   createEmptyCanvasScene,
   isCanvasFileName,
@@ -36,14 +37,11 @@ const IMPORTABLE_TEXT_EXT_RE =
   /\.(md|markdown|txt|canvas|draw|excalidraw|cpp|cc|cxx|hpp|hh|hxx|c|h|py|pyw|ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i;
 
 function triggerDownload(blob: Blob, fileName: string): void {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = fileName;
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  void getPlatform().filesystem.saveFile({
+    defaultFileName: fileName,
+    data: blob,
+    mimeType: blob.type || 'application/octet-stream',
+  });
 }
 
 function getUniqueRelativePath(
@@ -211,6 +209,103 @@ export async function exportVaultAsZip(): Promise<void> {
   const zipBlob = await zip.generateAsync({ type: 'blob' });
   const timestamp = new Date().toISOString().slice(0, 10);
   triggerDownload(zipBlob, `nexus-notes-export-${timestamp}.zip`);
+}
+
+/**
+ * Exports all notes, folders, and non-deleted attachments into a user-selected
+ * desktop directory while keeping IndexedDB as the primary writable store.
+ */
+export async function exportVaultToFolder(): Promise<number> {
+  const platform = getPlatform();
+  if (!platform.filesystem.writeDirectoryEntries) {
+    throw new Error('Folder export is only supported on Nexus Desktop.');
+  }
+
+  const targetDir = await platform.filesystem.pickDirectoryPath(
+    'Select folder for Nexus vault export',
+  );
+  if (!targetDir) {
+    return 0;
+  }
+
+  const [notes, folders, allAttachments] = await Promise.all([
+    listNotes(),
+    listFolders(),
+    db.attachments.filter((a) => !a.deletedAt).toArray(),
+  ]);
+
+  const folderPathMap = buildFolderPathMap(folders);
+  const usedPaths = new Set<string>();
+  const attachmentRelPaths = new Map<string, string>();
+  const entries: Array<{ relativePath: string; data: Uint8Array }> = [];
+  const encoder = new TextEncoder();
+
+  for (const attachment of allAttachments) {
+    const safeAttachmentName = sanitizeFileName(attachment.fileName);
+    const relativeAttachmentPath = getUniqueRelativePath(
+      `attachments/${safeAttachmentName}`,
+      usedPaths,
+    );
+    attachmentRelPaths.set(attachment.id, relativeAttachmentPath);
+    entries.push({
+      relativePath: relativeAttachmentPath,
+      data: new Uint8Array(await attachment.data.arrayBuffer()),
+    });
+  }
+
+  for (const note of notes) {
+    const folderSegments = note.folderId
+      ? (folderPathMap.get(note.folderId) ?? '')
+          .split('/')
+          .filter(Boolean)
+          .map((s) => sanitizeFileName(s))
+      : [];
+
+    const noteTitle = sanitizeFileName(note.title);
+    let fileName: string;
+    if (isCanvasNote(note)) {
+      fileName = isCanvasFileName(noteTitle) ? noteTitle : `${noteTitle}.canvas`;
+    } else if (isCodeNote(note)) {
+      const langMeta = getCodeLanguageMeta(getNoteLanguage(note));
+      fileName =
+        detectCodeLanguageFromTitle(noteTitle) !== null
+          ? noteTitle
+          : `${noteTitle}${langMeta.ext}`;
+    } else if (isTextNote(note)) {
+      fileName = isTextFileName(noteTitle) ? noteTitle : `${noteTitle}.txt`;
+    } else {
+      fileName = `${noteTitle}.md`;
+    }
+
+    const rawPath =
+      folderSegments.length > 0
+        ? `${folderSegments.join('/')}/${fileName}`
+        : fileName;
+    const uniquePath = getUniqueRelativePath(rawPath, usedPaths);
+
+    const depth = folderSegments.length;
+    const relativePrefix = depth > 0 ? '../'.repeat(depth) : './';
+    let content = note.content;
+    if (!isCodeNote(note) && !isCanvasNote(note) && !isTextNote(note)) {
+      const referencedIds = extractAttachmentIds(content);
+      for (const attachmentId of referencedIds) {
+        const relPath = attachmentRelPaths.get(attachmentId);
+        if (relPath) {
+          content = content.replaceAll(
+            `nexus-attachment://${attachmentId}`,
+            `${relativePrefix}${relPath}`,
+          );
+        }
+      }
+    }
+
+    entries.push({
+      relativePath: uniquePath,
+      data: encoder.encode(content),
+    });
+  }
+
+  return platform.filesystem.writeDirectoryEntries(targetDir, entries);
 }
 
 function getRelativePathSegments(file: File): string[] {
