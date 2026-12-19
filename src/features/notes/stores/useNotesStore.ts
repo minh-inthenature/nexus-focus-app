@@ -1,5 +1,6 @@
 import { liveQuery } from 'dexie';
 import { db } from '@/services/storage/db';
+import { isLocalWorkspaceActive } from '@/stores/useWorkspaceStore';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import {
@@ -618,7 +619,15 @@ export const useNotesStore = create<NotesStoreState>()(
   ),
 );
 
-function readVault() {
+async function readVault() {
+  if (isLocalWorkspaceActive()) {
+    const [notes, folders, tagData] = await Promise.all([
+      listNotes(),
+      listFolders(),
+      listTagsAndMappings(),
+    ]);
+    return { notes, folders, ...tagData };
+  }
   return db.transaction('r', [db.notes, db.folders, db.tags, db.note_tags], async () => {
     const [notes, folders, tagData] = await Promise.all([
       listNotes(), listFolders(), listTagsAndMappings(),

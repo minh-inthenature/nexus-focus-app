@@ -55,6 +55,7 @@ import { PRIMARY_NAV_ITEMS, SETTINGS_NAV_ITEM } from './nav-config';
 import { SidebarNavItem } from './SidebarNavItem';
 import { SidebarSection } from './SidebarSection';
 import { SyncStatusWidget } from './SyncStatusWidget';
+import { WorkspaceSwitcherControl } from './WorkspaceSwitcherControl';
 
 const SIDEBAR_WIDTH_STORAGE_KEY = 'nexus_sidebar_width';
 const DEFAULT_SIDEBAR_WIDTH = 240;
@@ -401,6 +402,8 @@ export function Sidebar() {
           </Tooltip>
         ) : null}
       </div>
+
+      <WorkspaceSwitcherControl collapsed={collapsed} />
 
       {/* Search / Command Palette Trigger */}
       <div className="px-2 pt-3 pb-2">

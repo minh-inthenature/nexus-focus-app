@@ -13,12 +13,21 @@ import {
 } from '@/services/storage/localBackup.service';
 import { getPlatform } from '@/platform';
 import { ensureAccountIsolation } from '@/services/storage/accountIsolation.service';
+import {
+  clearLocalNoteHashCache,
+  getLocalNoteHash,
+} from '@/services/storage/localWorkspace.repository';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useAppStore } from '@/stores/useAppStore';
 import { useDesktopSettingsStore } from '@/stores/useDesktopSettingsStore';
 import { useDriveStore } from '@/stores/useDriveStore';
 import { useGoogleCalendarStore } from '@/stores/useGoogleCalendarStore';
 import { useSyncStore } from '@/stores/useSyncStore';
+import {
+  isLocalWorkspaceActive,
+  setWorkspaceChangedHandler,
+  useWorkspaceStore,
+} from '@/stores/useWorkspaceStore';
 import { ErrorBoundary } from './ErrorBoundary';
 import { ThemeProvider } from './ThemeProvider';
 
@@ -47,7 +56,42 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
   const syncGoogleCalendar = useGoogleCalendarStore((state) => state.syncNow);
   const resetCalendar = useGoogleCalendarStore((state) => state.reset);
   const initializeSyncStore = useSyncStore((state) => state.initialize);
+  const workspaceMode = useWorkspaceStore((state) => state.mode);
+  const activeLocalWorkspaceId = useWorkspaceStore(
+    (state) => state.activeLocalWorkspace?.id ?? null,
+  );
   const [isolatedUserId, setIsolatedUserId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setWorkspaceChangedHandler(async () => {
+      clearLocalNoteHashCache();
+      useNotesStore.setState({
+        activeNoteId: null,
+        secondaryNoteId: null,
+        splitViewOpen: false,
+        activePane: 'left',
+        selectedTag: null,
+        selectedFolderFilterId: null,
+        isolatedFolderId: null,
+        backlinks: [],
+      });
+      await Promise.all([
+        useNotesStore.getState().refreshVault(),
+        useTasksStore.getState().refreshTasks(),
+        useCalendarStore.getState().refreshEvents(),
+        useHabitsStore.getState().refreshHabits(),
+        useFocusStore.getState().refreshSessions(),
+        useSkillStore.getState().loadSkills(true),
+      ]);
+      await syncEngine.refreshStatusOnly();
+    });
+
+    void useWorkspaceStore.getState().restoreLastWorkspace();
+
+    return () => {
+      setWorkspaceChangedHandler(null);
+    };
+  }, []);
 
   useEffect(observeNotesVault, []);
   useEffect(observeTasks, []);
@@ -68,14 +112,24 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     syncEngine.configure({
-      getContext: () => ({
-        userId: useAuthStore.getState().session?.user.id ?? null,
-        isDriveConnected:
-          useDriveStore.getState().connection.status === 'connected',
-        notesFolderId:
-          useDriveStore.getState().connection.notesFolderId ?? null,
-      }),
+      getContext: () => {
+        if (isLocalWorkspaceActive()) {
+          return {
+            userId: null,
+            isDriveConnected: false,
+            notesFolderId: null,
+          };
+        }
+        return {
+          userId: useAuthStore.getState().session?.user.id ?? null,
+          isDriveConnected:
+            useDriveStore.getState().connection.status === 'connected',
+          notesFolderId:
+            useDriveStore.getState().connection.notesFolderId ?? null,
+        };
+      },
       onRemoteChangesApplied: async () => {
+        if (isLocalWorkspaceActive()) return;
         await Promise.all([
           useNotesStore.getState().refreshVault(),
           useTasksStore.getState().refreshTasks(),
@@ -89,7 +143,9 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
 
     const unsubStore = initializeSyncStore();
     const unsubClose = getPlatform().lifecycle.installBeforeCloseHandler(() =>
-      syncEngine.flushBeforeClose(2000),
+      isLocalWorkspaceActive()
+        ? Promise.resolve()
+        : syncEngine.flushBeforeClose(2000),
     );
     void syncEngine.start();
 
@@ -110,6 +166,9 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
     void useDesktopSettingsStore.getState().hydrateNativePreferences();
 
     const formatTraySyncLabel = (): string => {
+      if (isLocalWorkspaceActive()) {
+        return 'Local Workspace';
+      }
       const snap = useSyncStore.getState().status;
       if (snap.state === 'syncing') return 'Syncing…';
       if (snap.state === 'offline') return 'Offline';
@@ -132,6 +191,52 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
     pushTrayState();
     const unsubSync = useSyncStore.subscribe(pushTrayState);
     const unsubFocus = useFocusStore.subscribe(pushTrayState);
+    const unsubWorkspace = useWorkspaceStore.subscribe(pushTrayState);
+
+    const unsubLocalFs =
+      desktop.localWorkspace?.listenFsEvents(async () => {
+        if (!isLocalWorkspaceActive() || !desktop.localWorkspace) return;
+        const activeId = useNotesStore.getState().activeNoteId;
+        const prevHash = activeId ? getLocalNoteHash(activeId) : undefined;
+        await desktop.localWorkspace.reconcile().catch(() => undefined);
+        if (activeId && prevHash) {
+          const diskNote = await desktop.localWorkspace
+            .getNote(activeId)
+            .catch(() => null);
+          if (diskNote && diskNote.contentHash !== prevHash) {
+            let unsavedLocalContent: string | null = null;
+            try {
+              const rawDraft = sessionStorage.getItem(
+                `nexus:note-draft:${activeId}:left:content`,
+              );
+              if (rawDraft) {
+                const parsed = JSON.parse(rawDraft) as {
+                  base?: string;
+                  content?: string;
+                };
+                if (
+                  typeof parsed.content === 'string' &&
+                  parsed.content !== parsed.base
+                ) {
+                  unsavedLocalContent = parsed.content;
+                }
+              }
+            } catch {
+              unsavedLocalContent = null;
+            }
+            if (unsavedLocalContent !== null) {
+              useWorkspaceStore.getState().setExternalConflict({
+                noteId: activeId,
+                localContent: unsavedLocalContent,
+                diskContent: diskNote.content,
+                diskHash: diskNote.contentHash,
+                diskMtimeMs: diskNote.mtimeMs,
+              });
+            }
+          }
+        }
+        await useNotesStore.getState().refreshVault();
+      }) ?? (() => {});
 
     const unsubActions = desktop.listenDesktopActions(async (action) => {
       if (action === 'toggle_focus') {
@@ -140,9 +245,13 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
         useAppStore.getState().setCommandPaletteOpen(true);
       } else if (action === 'quick_note_saved') {
         await useNotesStore.getState().refreshVault();
-        syncEngine.scheduleDebouncedSync('local_edit');
+        if (!isLocalWorkspaceActive()) {
+          syncEngine.scheduleDebouncedSync('local_edit');
+        }
       } else if (action === 'request_quit') {
-        await syncEngine.flushBeforeClose(2000);
+        if (!isLocalWorkspaceActive()) {
+          await syncEngine.flushBeforeClose(2000);
+        }
         await desktop.quitApp().catch(() => undefined);
       }
     });
@@ -154,7 +263,9 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
         bc.onmessage = (msg) => {
           if (msg?.data?.type === 'quick_note_saved') {
             void useNotesStore.getState().refreshVault();
-            syncEngine.scheduleDebouncedSync('local_edit');
+            if (!isLocalWorkspaceActive()) {
+              syncEngine.scheduleDebouncedSync('local_edit');
+            }
           }
         };
       } catch {
@@ -163,6 +274,7 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
     }
 
     const maybeRunAutoBackup = () => {
+      if (isLocalWorkspaceActive()) return;
       const cfg = useDesktopSettingsStore.getState();
       if (!cfg.autoBackupEnabled || !cfg.autoBackupDirectory) return;
       if (!isAutoBackupDue(cfg.autoBackupSchedule, cfg.lastAutoBackupAt)) return;
@@ -176,6 +288,8 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
       window.clearInterval(backupTimer);
       unsubSync();
       unsubFocus();
+      unsubWorkspace();
+      unsubLocalFs();
       unsubActions();
       bc?.close();
     };
@@ -183,6 +297,11 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
+
+    if (workspaceMode === 'local' && activeLocalWorkspaceId) {
+      void syncEngine.refreshStatusOnly();
+      return;
+    }
 
     if (!userId) {
       setIsolatedUserId(null);
@@ -221,6 +340,8 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
     };
   }, [
     userId,
+    workspaceMode,
+    activeLocalWorkspaceId,
     refreshDriveStatus,
     resetDrive,
     refreshCalendarStatus,
@@ -228,18 +349,23 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
   ]);
 
   useEffect(() => {
+    if (workspaceMode === 'local') return;
     if (userId && isolatedUserId === userId && calendarStatus === 'connected') {
       void syncGoogleCalendar();
     }
-  }, [userId, isolatedUserId, calendarStatus, syncGoogleCalendar]);
+  }, [workspaceMode, userId, isolatedUserId, calendarStatus, syncGoogleCalendar]);
 
   useEffect(() => {
+    if (workspaceMode === 'local') {
+      void syncEngine.refreshStatusOnly();
+      return;
+    }
     if (userId && isolatedUserId === userId) {
       void syncEngine.triggerSync('app_start');
     } else if (!userId) {
       void syncEngine.refreshStatusOnly();
     }
-  }, [userId, isolatedUserId, driveStatus, notesFolderId]);
+  }, [workspaceMode, userId, isolatedUserId, driveStatus, notesFolderId]);
 
   return <>{children}</>;
 }

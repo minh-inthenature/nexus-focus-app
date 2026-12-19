@@ -2,8 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Archive,
   BellRing,
+  Cloud,
   Code2,
   FolderOpen,
+  FolderPlus,
+  HardDrive,
   HardDriveDownload,
   Keyboard,
   Laptop,
@@ -39,6 +42,7 @@ import {
   type AutoBackupSchedule,
   type NotificationCategory,
 } from '@/stores/useDesktopSettingsStore';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { cn } from '@/utils/cn';
 
 const SHORTCUT_FIELDS: readonly {
@@ -203,6 +207,16 @@ export function DesktopSettingsSection() {
   const [detectingToolchains, setDetectingToolchains] = useState(false);
 
   const [localBackups, setLocalBackups] = useState<LocalBackupEntry[]>([]);
+  const workspaceMode = useWorkspaceStore((s) => s.mode);
+  const activeLocalWorkspace = useWorkspaceStore((s) => s.activeLocalWorkspace);
+  const recentWorkspaces = useWorkspaceStore((s) => s.recentWorkspaces);
+  const workspaceSwitching = useWorkspaceStore((s) => s.isSwitching);
+  const workspaceError = useWorkspaceStore((s) => s.error);
+  const openLocalWorkspace = useWorkspaceStore((s) => s.openLocalWorkspace);
+  const createLocalWorkspace = useWorkspaceStore((s) => s.createLocalWorkspace);
+  const switchToCloudWorkspace = useWorkspaceStore(
+    (s) => s.switchToCloudWorkspace,
+  );
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
@@ -397,6 +411,103 @@ export function DesktopSettingsSection() {
       </div>
 
       <div className="divide-y divide-border rounded-xl border border-border bg-card">
+        {/* Dual Workspace */}
+        <div
+          className="space-y-2.5 px-4 py-3.5"
+          data-testid="desktop-workspace-settings"
+        >
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/50 text-foreground">
+              {workspaceMode === 'local' ? (
+                <HardDrive className="h-4 w-4 text-primary" aria-hidden="true" />
+              ) : (
+                <Cloud className="h-4 w-4" aria-hidden="true" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className="text-sm font-medium text-foreground">
+                Active Workspace:{' '}
+                {workspaceMode === 'local' && activeLocalWorkspace
+                  ? `Local (${activeLocalWorkspace.name})`
+                  : 'Cloud Workspace'}
+              </p>
+              <p className="truncate font-mono text-xs text-muted-foreground">
+                {workspaceMode === 'local' && activeLocalWorkspace
+                  ? activeLocalWorkspace.rootPath
+                  : 'IndexedDB + Supabase Cloud Sync (isolated from local folders)'}
+              </p>
+              {workspaceError ? (
+                <p className="text-xs text-destructive">{workspaceError}</p>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {workspaceMode === 'local' ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={workspaceSwitching}
+                onClick={() => void switchToCloudWorkspace()}
+              >
+                <Cloud className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                Switch to Cloud Workspace
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={workspaceSwitching}
+              onClick={() => {
+                void platform.filesystem
+                  .pickDirectoryPath('Open Local Workspace Folder')
+                  .then((dir) => (dir ? openLocalWorkspace(dir) : undefined));
+              }}
+            >
+              <FolderOpen className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+              Open Local Folder…
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={workspaceSwitching}
+              onClick={() => {
+                void platform.filesystem
+                  .pickDirectoryPath('Create Local Workspace Directory')
+                  .then((dir) => (dir ? createLocalWorkspace(dir) : undefined));
+              }}
+            >
+              <FolderPlus className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+              Create Local Workspace…
+            </Button>
+          </div>
+
+          {recentWorkspaces.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs">
+              <span className="text-muted-foreground">Recent:</span>
+              {recentWorkspaces.slice(0, 5).map((item) => (
+                <button
+                  key={item.rootPath}
+                  type="button"
+                  disabled={
+                    workspaceSwitching ||
+                    (workspaceMode === 'local' &&
+                      activeLocalWorkspace?.rootPath === item.rootPath)
+                  }
+                  onClick={() => void openLocalWorkspace(item.rootPath)}
+                  title={item.rootPath}
+                  className="rounded-md border border-border bg-muted/40 px-2 py-0.5 text-xs text-foreground hover:bg-muted disabled:opacity-50 cursor-pointer"
+                >
+                  {item.name}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
         {/* Startup */}
         <div className="flex items-center justify-between gap-4 px-4 py-3.5">
           <div className="flex items-start gap-3">

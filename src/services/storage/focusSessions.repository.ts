@@ -4,6 +4,12 @@ import {
   listActionableChanges,
   notifySyncQueueMutated,
 } from '@/services/sync/syncQueue';
+import { isLocalWorkspaceActive } from '@/stores/useWorkspaceStore';
+import {
+  localCreateFocusSession,
+  localDeleteFocusSession,
+  localListFocusSessions,
+} from './localWorkspace.repository';
 import { createUuid, db, type FocusSessionRecord } from './db';
 
 export interface CreateFocusSessionInput {
@@ -30,6 +36,9 @@ function isMissingFocusTableError(error: {
  * Lists all recorded focus sessions sorted newest-first by `completedAt`.
  */
 export async function listFocusSessions(): Promise<FocusSessionRecord[]> {
+  if (isLocalWorkspaceActive()) {
+    return localListFocusSessions();
+  }
   const all = await db.focus_sessions.toArray();
   return all.sort((a, b) => b.completedAt.localeCompare(a.completedAt));
 }
@@ -41,6 +50,9 @@ export async function listFocusSessions(): Promise<FocusSessionRecord[]> {
 export async function createFocusSession(
   input: CreateFocusSessionInput,
 ): Promise<FocusSessionRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localCreateFocusSession(input);
+  }
   const durationMinutes = Math.max(1, Math.round(input.durationMinutes));
   const completedAt = input.completedAt ?? new Date().toISOString();
 
@@ -67,6 +79,9 @@ export async function createFocusSession(
  * delete mutation in `sync_changes`.
  */
 export async function deleteFocusSession(sessionId: string): Promise<void> {
+  if (isLocalWorkspaceActive()) {
+    return localDeleteFocusSession(sessionId);
+  }
   await db.transaction('rw', [db.focus_sessions, db.sync_changes], async () => {
     await db.focus_sessions.delete(sessionId);
     await enqueueSyncChangeInTx('focus_session', sessionId, 'delete', 1);

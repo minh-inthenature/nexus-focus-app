@@ -56,8 +56,10 @@ import {
   type AttachmentRecord,
   type NoteRecord,
 } from '@/services';
+import { localForceSaveNoteContent } from '@/services/storage/localWorkspace.repository';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useDriveStore } from '@/stores/useDriveStore';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { cn } from '@/utils/cn';
 import { BacklinksPanel } from './BacklinksPanel';
 import { TextNoteEditor } from './TextNoteEditor';
@@ -232,6 +234,14 @@ export function NoteEditorWorkspace({
   }, [splitViewOpen, storeEditorMode, toggleStoreEditorMode]);
 
   const authSession = useAuthStore((state) => state.session);
+  const externalConflict = useWorkspaceStore((state) => state.externalConflict);
+  const setExternalConflict = useWorkspaceStore(
+    (state) => state.setExternalConflict,
+  );
+  const activeExternalConflict =
+    externalConflict && externalConflict.noteId === note.id
+      ? externalConflict
+      : null;
   const createTask = useTasksStore((state) => state.createTask);
   const [taskToast, setTaskToast] = useState<string | null>(null);
   const taskToastTimerRef = useRef<number | null>(null);
@@ -549,7 +559,70 @@ export function NoteEditorWorkspace({
         }}
       />
 
-      <NoteDraftConflict draft={draft} />
+      {activeExternalConflict ? (
+        <div
+          role="alert"
+          data-testid="local-external-conflict-banner"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground"
+        >
+          <span>
+            This file was modified externally on disk. Choose how to resolve your
+            unsaved changes:
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                draft.reset();
+                setExternalConflict(null);
+                void useNotesStore.getState().refreshVault();
+              }}
+              className="rounded border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted cursor-pointer"
+            >
+              Reload from disk
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void localForceSaveNoteContent(note.id, draftContent).then(
+                  async () => {
+                    await useNotesStore.getState().refreshVault();
+                    draft.keepDraft();
+                  },
+                );
+              }}
+              className="rounded border border-primary/50 bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:opacity-90 cursor-pointer"
+            >
+              Keep my edits
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const stamp = new Date()
+                  .toISOString()
+                  .replace(/[:.]/g, '-')
+                  .slice(0, 19);
+                void createNote({
+                  folderId: note.folderId,
+                  title: `${note.title} (Conflict ${stamp})`,
+                  content: draftContent,
+                  ...(note.type ? { type: note.type } : {}),
+                  ...(note.language ? { language: note.language } : {}),
+                }).then(async () => {
+                  draft.reset();
+                  setExternalConflict(null);
+                  await useNotesStore.getState().refreshVault();
+                });
+              }}
+              className="rounded border border-border bg-background px-2.5 py-1 text-xs hover:bg-muted cursor-pointer"
+            >
+              Save conflict copy
+            </button>
+          </div>
+        </div>
+      ) : (
+        <NoteDraftConflict draft={draft} />
+      )}
 
       {canvasMode ? null : codeMode ? (
         <CodeToolbar

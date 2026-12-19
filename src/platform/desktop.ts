@@ -6,12 +6,22 @@ import type {
   DesktopOAuthPath,
   DesktopShortcutBindingResult,
   DesktopShortcutConfig,
+  LocalAttachmentDataDto,
+  LocalAttachmentMetaDto,
   LocalBackupEntry,
   LocalBackupWriteResult,
   LocalCodeRunRequest,
   LocalCodeRunResult,
+  LocalCreateNoteInput,
+  LocalFolderDto,
+  LocalNoteDto,
+  LocalNoteUpdateResult,
   LocalToolchainInfo,
   LocalToolchainOverrides,
+  LocalWorkspaceEntityTable,
+  LocalWorkspaceFsEvent,
+  LocalWorkspaceInfo,
+  LocalWorkspaceReconcileSummary,
   PlatformAdapter,
   PlatformNotificationPermission,
   SaveFileOptions,
@@ -444,6 +454,232 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
         return new File([new Uint8Array(bytes)], fileName, {
           type: 'application/zip',
         });
+      },
+      localWorkspace: {
+        async create(rootPath: string, name?: string): Promise<LocalWorkspaceInfo> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          return invoke<LocalWorkspaceInfo>('local_workspace_create', {
+            rootPath,
+            name: name ?? null,
+          });
+        },
+        async open(rootPath: string): Promise<LocalWorkspaceInfo> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          return invoke<LocalWorkspaceInfo>('local_workspace_open', {
+            rootPath,
+          });
+        },
+        async close(): Promise<void> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          await invoke('local_workspace_close');
+        },
+        async reconcile(): Promise<LocalWorkspaceReconcileSummary> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          return invoke<LocalWorkspaceReconcileSummary>(
+            'local_workspace_reconcile',
+          );
+        },
+        async startWatch(): Promise<void> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          await invoke('local_workspace_start_watch');
+        },
+        async stopWatch(): Promise<void> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          await invoke('local_workspace_stop_watch');
+        },
+        listenFsEvents(handler): () => void {
+          let disposed = false;
+          let unlistenFn: (() => void) | null = null;
+          void import('@tauri-apps/api/event')
+            .then(async ({ listen }) => {
+              if (disposed) return;
+              const unlisten = await listen<LocalWorkspaceFsEvent>(
+                'local-workspace-fs-event',
+                (event) => {
+                  if (event.payload) {
+                    void handler(event.payload);
+                  }
+                },
+              );
+              if (disposed) {
+                unlisten();
+              } else {
+                unlistenFn = unlisten;
+              }
+            })
+            .catch(() => undefined);
+
+          return () => {
+            disposed = true;
+            unlistenFn?.();
+            unlistenFn = null;
+          };
+        },
+        async listFolders(): Promise<LocalFolderDto[]> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          return invoke<LocalFolderDto[]>('local_workspace_list_folders');
+        },
+        async createFolder(
+          name: string,
+          parentId?: string | null,
+        ): Promise<LocalFolderDto> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          return invoke<LocalFolderDto>('local_workspace_create_folder', {
+            name,
+            parentId: parentId ?? null,
+          });
+        },
+        async renameFolder(
+          folderId: string,
+          newName: string,
+        ): Promise<LocalFolderDto> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          return invoke<LocalFolderDto>('local_workspace_rename_folder', {
+            folderId,
+            newName,
+          });
+        },
+        async deleteFolder(
+          folderId: string,
+          mode: 'delete_all' | 'move_to_root',
+        ): Promise<void> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          await invoke('local_workspace_delete_folder', { folderId, mode });
+        },
+        async setFolderSkill(
+          folderId: string,
+          skillId: string | null,
+        ): Promise<LocalFolderDto> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          return invoke<LocalFolderDto>('local_workspace_set_folder_skill', {
+            folderId,
+            skillId,
+          });
+        },
+        async listNotes(): Promise<LocalNoteDto[]> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          return invoke<LocalNoteDto[]>('local_workspace_list_notes');
+        },
+        async getNote(noteId: string): Promise<LocalNoteDto | null> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          return invoke<LocalNoteDto | null>('local_workspace_get_note', {
+            noteId,
+          });
+        },
+        async createNote(input: LocalCreateNoteInput): Promise<LocalNoteDto> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          return invoke<LocalNoteDto>('local_workspace_create_note', {
+            input,
+          });
+        },
+        async updateNoteContent(
+          noteId: string,
+          content: string,
+          options?: { readonly expectedHash?: string; readonly force?: boolean },
+        ): Promise<LocalNoteUpdateResult> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          return invoke<LocalNoteUpdateResult>(
+            'local_workspace_update_note_content',
+            {
+              noteId,
+              content,
+              expectedHash: options?.expectedHash ?? null,
+              force: options?.force ?? false,
+            },
+          );
+        },
+        async renameNote(
+          noteId: string,
+          newTitle: string,
+        ): Promise<LocalNoteDto> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          return invoke<LocalNoteDto>('local_workspace_rename_note', {
+            noteId,
+            newTitle,
+          });
+        },
+        async moveNote(
+          noteId: string,
+          targetFolderId: string | null,
+        ): Promise<LocalNoteDto> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          return invoke<LocalNoteDto>('local_workspace_move_note', {
+            noteId,
+            targetFolderId,
+          });
+        },
+        async updateNoteMeta(
+          noteId: string,
+          patch: { readonly isFavorite?: boolean; readonly language?: string },
+        ): Promise<LocalNoteDto> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          return invoke<LocalNoteDto>('local_workspace_update_note_meta', {
+            noteId,
+            isFavorite: patch.isFavorite ?? null,
+            language: patch.language ?? null,
+          });
+        },
+        async deleteNote(noteId: string): Promise<void> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          await invoke('local_workspace_delete_note', { noteId });
+        },
+        async saveAttachment(params): Promise<LocalAttachmentMetaDto> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          return invoke<LocalAttachmentMetaDto>(
+            'local_workspace_save_attachment',
+            {
+              noteId: params.noteId,
+              fileName: params.fileName,
+              mimeType: params.mimeType,
+              base64Data: params.base64Data,
+            },
+          );
+        },
+        async getAttachment(
+          attachmentId: string,
+        ): Promise<LocalAttachmentDataDto | null> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          return invoke<LocalAttachmentDataDto | null>(
+            'local_workspace_get_attachment',
+            { attachmentId },
+          );
+        },
+        async listAttachmentsForNote(
+          noteId: string,
+        ): Promise<LocalAttachmentMetaDto[]> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          return invoke<LocalAttachmentMetaDto[]>(
+            'local_workspace_list_attachments_for_note',
+            { noteId },
+          );
+        },
+        async deleteAttachment(attachmentId: string): Promise<void> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          await invoke('local_workspace_delete_attachment', { attachmentId });
+        },
+        async listEntities(
+          table: LocalWorkspaceEntityTable,
+        ): Promise<string[]> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          return invoke<string[]>('local_workspace_list_entities', { table });
+        },
+        async upsertEntity(params): Promise<void> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          await invoke('local_workspace_upsert_entity', {
+            table: params.table,
+            id: params.id,
+            parentId: params.parentId ?? null,
+            updatedAt: params.updatedAt,
+            payloadJson: params.payloadJson,
+          });
+        },
+        async deleteEntity(
+          table: LocalWorkspaceEntityTable,
+          id: string,
+        ): Promise<void> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          await invoke('local_workspace_delete_entity', { table, id });
+        },
       },
     },
     filesystem: {

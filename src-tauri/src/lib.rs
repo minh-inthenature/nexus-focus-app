@@ -1,9 +1,11 @@
 pub mod code_runner;
 pub mod local_backup;
 pub mod local_fs;
+pub mod local_workspace;
 pub mod oauth_loopback;
 pub mod shortcuts;
 pub mod tray;
+pub mod workspace_watcher;
 
 use std::sync::atomic::Ordering;
 use tauri::{Manager, WindowEvent};
@@ -67,6 +69,8 @@ pub fn run() {
         .manage(tray::DesktopState::default())
         .manage(shortcuts::ShortcutRegistry::default())
         .manage(code_runner::CodeRunManager::default())
+        .manage(local_workspace::LocalWorkspaceManager::default())
+        .manage(workspace_watcher::WorkspaceWatcherManager::default())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -86,6 +90,32 @@ pub fn run() {
             code_runner::desktop_cancel_code_run,
             local_backup::desktop_write_local_backup,
             local_backup::desktop_list_local_backups,
+            local_workspace::local_workspace_create,
+            local_workspace::local_workspace_open,
+            local_workspace::local_workspace_close,
+            local_workspace::local_workspace_reconcile,
+            local_workspace::local_workspace_list_folders,
+            local_workspace::local_workspace_create_folder,
+            local_workspace::local_workspace_rename_folder,
+            local_workspace::local_workspace_delete_folder,
+            local_workspace::local_workspace_set_folder_skill,
+            local_workspace::local_workspace_list_notes,
+            local_workspace::local_workspace_get_note,
+            local_workspace::local_workspace_create_note,
+            local_workspace::local_workspace_update_note_content,
+            local_workspace::local_workspace_rename_note,
+            local_workspace::local_workspace_move_note,
+            local_workspace::local_workspace_update_note_meta,
+            local_workspace::local_workspace_delete_note,
+            local_workspace::local_workspace_save_attachment,
+            local_workspace::local_workspace_get_attachment,
+            local_workspace::local_workspace_list_attachments_for_note,
+            local_workspace::local_workspace_delete_attachment,
+            local_workspace::local_workspace_list_entities,
+            local_workspace::local_workspace_upsert_entity,
+            local_workspace::local_workspace_delete_entity,
+            workspace_watcher::local_workspace_start_watch,
+            workspace_watcher::local_workspace_stop_watch,
         ])
         .setup(|app| {
             tray::setup_tray(app)?;

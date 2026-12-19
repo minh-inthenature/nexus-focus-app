@@ -182,6 +182,159 @@ export type DesktopActionKind =
   | 'quick_note_saved'
   | 'request_quit';
 
+export type LocalWorkspaceEntityTable =
+  | 'tasks'
+  | 'calendar_events'
+  | 'habits'
+  | 'habit_logs'
+  | 'focus_sessions'
+  | 'skills'
+  | 'skill_topics';
+
+export interface LocalWorkspaceInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly rootPath: string;
+  readonly schemaVersion: number;
+  readonly createdAt: string;
+  readonly noteCount: number;
+  readonly folderCount: number;
+}
+
+export interface LocalWorkspaceReconcileSummary {
+  readonly addedFolders: number;
+  readonly removedFolders: number;
+  readonly addedNotes: number;
+  readonly updatedNotes: number;
+  readonly removedNotes: number;
+}
+
+export interface LocalFolderDto {
+  readonly id: string;
+  readonly name: string;
+  readonly parentId: string | null;
+  readonly relPath: string;
+  readonly skillId: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface LocalNoteDto {
+  readonly id: string;
+  readonly folderId: string | null;
+  readonly relPath: string;
+  readonly title: string;
+  readonly content: string;
+  readonly type: 'markdown' | 'code' | 'canvas' | 'text';
+  readonly language: string | null;
+  readonly isFavorite: boolean;
+  readonly isDaily: boolean;
+  readonly dailyDate: string | null;
+  readonly revision: number;
+  readonly mtimeMs: number;
+  readonly contentHash: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface LocalCreateNoteInput {
+  readonly folderId: string | null;
+  readonly title: string;
+  readonly content: string;
+  readonly type?: 'markdown' | 'code' | 'canvas' | 'text';
+  readonly language?: string | null;
+  readonly isDaily?: boolean;
+  readonly dailyDate?: string | null;
+}
+
+export interface LocalNoteUpdateResult {
+  readonly status: 'ok' | 'conflict';
+  readonly note: LocalNoteDto;
+  readonly diskContent: string | null;
+  readonly diskHash: string | null;
+  readonly diskMtimeMs: number | null;
+}
+
+export interface LocalAttachmentMetaDto {
+  readonly id: string;
+  readonly noteId: string;
+  readonly fileName: string;
+  readonly mimeType: string;
+  readonly size: number;
+  readonly relPath: string;
+  readonly createdAt: string;
+}
+
+export interface LocalAttachmentDataDto {
+  readonly meta: LocalAttachmentMetaDto;
+  readonly base64Data: string;
+}
+
+export interface LocalWorkspaceFsEvent {
+  readonly workspaceId: string;
+  readonly kind: string;
+  readonly paths: readonly string[];
+}
+
+export interface LocalWorkspaceAdapter {
+  create(rootPath: string, name?: string): Promise<LocalWorkspaceInfo>;
+  open(rootPath: string): Promise<LocalWorkspaceInfo>;
+  close(): Promise<void>;
+  reconcile(): Promise<LocalWorkspaceReconcileSummary>;
+  startWatch(): Promise<void>;
+  stopWatch(): Promise<void>;
+  listenFsEvents(
+    handler: (event: LocalWorkspaceFsEvent) => void | Promise<void>,
+  ): () => void;
+  listFolders(): Promise<LocalFolderDto[]>;
+  createFolder(name: string, parentId?: string | null): Promise<LocalFolderDto>;
+  renameFolder(folderId: string, newName: string): Promise<LocalFolderDto>;
+  deleteFolder(
+    folderId: string,
+    mode: 'delete_all' | 'move_to_root',
+  ): Promise<void>;
+  setFolderSkill(
+    folderId: string,
+    skillId: string | null,
+  ): Promise<LocalFolderDto>;
+  listNotes(): Promise<LocalNoteDto[]>;
+  getNote(noteId: string): Promise<LocalNoteDto | null>;
+  createNote(input: LocalCreateNoteInput): Promise<LocalNoteDto>;
+  updateNoteContent(
+    noteId: string,
+    content: string,
+    options?: { readonly expectedHash?: string; readonly force?: boolean },
+  ): Promise<LocalNoteUpdateResult>;
+  renameNote(noteId: string, newTitle: string): Promise<LocalNoteDto>;
+  moveNote(
+    noteId: string,
+    targetFolderId: string | null,
+  ): Promise<LocalNoteDto>;
+  updateNoteMeta(
+    noteId: string,
+    patch: { readonly isFavorite?: boolean; readonly language?: string },
+  ): Promise<LocalNoteDto>;
+  deleteNote(noteId: string): Promise<void>;
+  saveAttachment(params: {
+    readonly noteId: string;
+    readonly fileName: string;
+    readonly mimeType: string;
+    readonly base64Data: string;
+  }): Promise<LocalAttachmentMetaDto>;
+  getAttachment(attachmentId: string): Promise<LocalAttachmentDataDto | null>;
+  listAttachmentsForNote(noteId: string): Promise<LocalAttachmentMetaDto[]>;
+  deleteAttachment(attachmentId: string): Promise<void>;
+  listEntities(table: LocalWorkspaceEntityTable): Promise<string[]>;
+  upsertEntity(params: {
+    readonly table: LocalWorkspaceEntityTable;
+    readonly id: string;
+    readonly parentId?: string | null;
+    readonly updatedAt: string;
+    readonly payloadJson: string;
+  }): Promise<void>;
+  deleteEntity(table: LocalWorkspaceEntityTable, id: string): Promise<void>;
+}
+
 export interface DesktopNativeAdapter {
   updateTrayState(params: {
     readonly syncLabel: string;
@@ -213,6 +366,7 @@ export interface DesktopNativeAdapter {
   }): Promise<LocalBackupWriteResult>;
   listLocalBackups(directory: string): Promise<LocalBackupEntry[]>;
   readLocalBackupFile(filePath: string, fileName: string): Promise<File>;
+  readonly localWorkspace?: LocalWorkspaceAdapter;
 }
 
 export interface PlatformAdapter {

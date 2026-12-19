@@ -1,8 +1,18 @@
-import { AlertCircle, HardDrive, Loader2 } from 'lucide-react';
+import { useState } from 'react';
+import {
+  AlertCircle,
+  FolderOpen,
+  FolderPlus,
+  HardDrive,
+  Loader2,
+  Trash2,
+} from 'lucide-react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { LoadingState } from '@/components/common/LoadingState';
 import { Button } from '@/components/ui/button';
+import { getPlatform } from '@/platform';
 import { useAuthStore } from '@/stores/useAuthStore';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 
 function GoogleMark() {
   return (
@@ -56,6 +66,27 @@ export function LoginPage() {
   const signInWithGoogle = useAuthStore((state) => state.signInWithGoogle);
   const enterLocalMode = useAuthStore((state) => state.enterLocalMode);
 
+  const platform = getPlatform();
+  const isDesktop = platform.runtime.isDesktop;
+  const workspaceMode = useWorkspaceStore((state) => state.mode);
+  const activeLocalWorkspace = useWorkspaceStore(
+    (state) => state.activeLocalWorkspace,
+  );
+  const recentWorkspaces = useWorkspaceStore((state) => state.recentWorkspaces);
+  const isSwitchingWorkspace = useWorkspaceStore((state) => state.isSwitching);
+  const isRestoringWorkspace = useWorkspaceStore((state) => state.isRestoring);
+  const workspaceError = useWorkspaceStore((state) => state.error);
+  const openLocalWorkspace = useWorkspaceStore(
+    (state) => state.openLocalWorkspace,
+  );
+  const createLocalWorkspace = useWorkspaceStore(
+    (state) => state.createLocalWorkspace,
+  );
+  const removeRecentWorkspace = useWorkspaceStore(
+    (state) => state.removeRecentWorkspace,
+  );
+  const [newWorkspaceName, setNewWorkspaceName] = useState('');
+
   const fromState = (location.state as { from?: string } | null)?.from;
   let storedRedirect: string | null = null;
   try {
@@ -74,12 +105,21 @@ export function LoginPage() {
         ? safeStored
         : '/';
 
-  if (status === 'loading') {
+  if (status === 'loading' || (isDesktop && isRestoringWorkspace)) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background">
-        <LoadingState label="Checking session…" />
+        <LoadingState label="Checking workspace…" />
       </div>
     );
+  }
+
+  if (
+    isDesktop &&
+    workspaceMode === 'local' &&
+    activeLocalWorkspace !== null &&
+    !destination.startsWith('/oauth/consent')
+  ) {
+    return <Navigate to={destination} replace />;
   }
 
   if (status === 'authenticated') {
@@ -99,9 +139,28 @@ export function LoginPage() {
 
   const isUnconfigured = status === 'unconfigured';
 
+  const handleOpenLocalFolder = async () => {
+    const dir = await platform.filesystem.pickDirectoryPath(
+      'Open Local Workspace Folder',
+    );
+    if (!dir) return;
+    await openLocalWorkspace(dir);
+    navigate(destination, { replace: true });
+  };
+
+  const handleCreateLocalFolder = async () => {
+    const dir = await platform.filesystem.pickDirectoryPath(
+      'Select Directory for New Local Workspace',
+    );
+    if (!dir) return;
+    await createLocalWorkspace(dir, newWorkspaceName.trim() || undefined);
+    setNewWorkspaceName('');
+    navigate(destination, { replace: true });
+  };
+
   return (
     <main className="flex min-h-screen items-center justify-center bg-background px-6 py-12 text-foreground">
-      <div className="w-full max-w-sm space-y-6 rounded-lg border border-border bg-card p-7">
+      <div className="w-full max-w-md space-y-6 rounded-lg border border-border bg-card p-7">
         <div className="space-y-2.5">
           <div className="flex items-center gap-2.5">
             <NexusBrandMark />
@@ -110,12 +169,13 @@ export function LoginPage() {
             </h1>
           </div>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            A calm, local-first workspace for Markdown notes, personal calendar
-            events, and focused tasks.
+            {isDesktop
+              ? 'Choose between your synchronized Cloud Workspace or a self-contained Local Folder workspace stored directly on disk.'
+              : 'A calm, local-first workspace for Markdown notes, personal calendar events, and focused tasks.'}
           </p>
         </div>
 
-        {error ? (
+        {error || workspaceError ? (
           <div
             role="alert"
             className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-xs text-foreground"
@@ -124,8 +184,102 @@ export function LoginPage() {
               className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive"
               aria-hidden="true"
             />
-            <span>{error}</span>
+            <span>{workspaceError ?? error}</span>
           </div>
+        ) : null}
+
+        {isDesktop ? (
+          <section
+            aria-label="Local folder workspace"
+            data-testid="desktop-local-workspace-picker"
+            className="space-y-3 rounded-lg border border-border bg-muted/25 p-4"
+          >
+            <div className="space-y-0.5">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-foreground">
+                Local Workspace
+              </h2>
+              <p className="text-[11px] text-muted-foreground">
+                Notes live as real Markdown, code, and canvas files inside your
+                folder. Works 100% offline with zero account required.
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Button
+                type="button"
+                variant="default"
+                disabled={isSwitchingWorkspace}
+                onClick={() => void handleOpenLocalFolder()}
+                className="h-9 flex-1 justify-center gap-2 text-xs"
+              >
+                <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Open Local Workspace</span>
+              </Button>
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <input
+                type="text"
+                value={newWorkspaceName}
+                onChange={(e) => setNewWorkspaceName(e.target.value)}
+                placeholder="New workspace name (optional)"
+                aria-label="New local workspace name"
+                className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isSwitchingWorkspace}
+                onClick={() => void handleCreateLocalFolder()}
+                className="h-8 shrink-0 gap-1.5 px-3 text-xs"
+              >
+                <FolderPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Create</span>
+              </Button>
+            </div>
+
+            {recentWorkspaces.length > 0 ? (
+              <div className="space-y-1.5 border-t border-border pt-2.5">
+                <p className="text-[11px] font-medium text-muted-foreground">
+                  Recent Workspaces
+                </p>
+                <div className="max-h-32 space-y-1 overflow-y-auto">
+                  {recentWorkspaces.map((item) => (
+                    <div
+                      key={item.rootPath}
+                      className="flex items-center gap-1 rounded-md border border-border/70 bg-background/80 px-2.5 py-1.5"
+                    >
+                      <button
+                        type="button"
+                        disabled={isSwitchingWorkspace}
+                        onClick={() => {
+                          void openLocalWorkspace(item.rootPath).then(() => {
+                            navigate(destination, { replace: true });
+                          });
+                        }}
+                        className="min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        <span className="block truncate text-xs font-medium text-foreground">
+                          {item.name}
+                        </span>
+                        <span className="block truncate font-mono text-[10px] text-muted-foreground">
+                          {item.rootPath}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeRecentWorkspace(item.rootPath)}
+                        aria-label={`Remove ${item.name}`}
+                        className="rounded p-1 text-muted-foreground hover:text-destructive cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </section>
         ) : null}
 
         {isUnconfigured ? (
@@ -137,9 +291,14 @@ export function LoginPage() {
         ) : null}
 
         <div className="space-y-2.5">
+          {isDesktop ? (
+            <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+              Cloud Workspace
+            </p>
+          ) : null}
           <Button
             type="button"
-            variant="default"
+            variant={isDesktop ? 'outline' : 'default'}
             disabled={isUnconfigured || isSigningIn}
             onClick={() => void signInWithGoogle()}
             className="h-9 w-full justify-center"
@@ -152,14 +311,18 @@ export function LoginPage() {
             ) : (
               <>
                 <GoogleMark />
-                <span>Continue with Google</span>
+                <span>
+                  {isDesktop
+                    ? 'Sign in to Cloud Workspace'
+                    : 'Continue with Google'}
+                </span>
               </>
             )}
           </Button>
 
           <Button
             type="button"
-            variant="outline"
+            variant={isDesktop ? 'ghost' : 'outline'}
             onClick={() => {
               enterLocalMode();
               navigate(destination, { replace: true });
@@ -167,13 +330,14 @@ export function LoginPage() {
             className="h-9 w-full justify-center text-xs"
           >
             <HardDrive className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Continue offline in Local Mode</span>
+            <span>Continue offline in Cloud Local Mode</span>
           </Button>
         </div>
 
         <p className="text-[11px] leading-relaxed text-muted-foreground">
-          Signing in verifies your Nexus account only. Google Drive access is
-          requested separately if you choose to connect your Drive folder.
+          {isDesktop
+            ? 'Local folder workspaces never upload files or sync automatically to your Cloud Workspace.'
+            : 'Signing in verifies your Nexus account only. Google Drive access is requested separately if you choose to connect your Drive folder.'}
         </p>
       </div>
     </main>

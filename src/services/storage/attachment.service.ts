@@ -3,6 +3,14 @@ import {
   enqueueSyncChangeInTx,
   notifySyncQueueMutated,
 } from '@/services/sync/syncQueue';
+import { isLocalWorkspaceActive } from '@/stores/useWorkspaceStore';
+import {
+  localDeleteAttachment,
+  localDeleteUnusedAttachmentsForNote,
+  localGetAttachment,
+  localListAttachmentsForNote,
+  localSaveAttachment,
+} from './localWorkspace.repository';
 import { createUuid, db, type AttachmentRecord } from './db';
 
 export const MAX_LOCAL_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -73,6 +81,9 @@ export class IndexedDBAttachmentService implements AttachmentStorageAdapter {
     noteId: string,
     fileName?: string,
   ): Promise<AttachmentRecord> {
+    if (isLocalWorkspaceActive()) {
+      return localSaveAttachment(file, noteId, fileName);
+    }
     const rawName =
       fileName ?? (file instanceof File ? file.name : 'attachment');
     const resolvedName = sanitizeAttachmentFileName(rawName);
@@ -97,6 +108,9 @@ export class IndexedDBAttachmentService implements AttachmentStorageAdapter {
   }
 
   public async getAttachment(id: string): Promise<AttachmentRecord | null> {
+    if (isLocalWorkspaceActive()) {
+      return localGetAttachment(id);
+    }
     const record = await db.attachments.get(id);
     if (!record || record.deletedAt) return null;
     return record;
@@ -105,11 +119,17 @@ export class IndexedDBAttachmentService implements AttachmentStorageAdapter {
   public async listAttachmentsForNote(
     noteId: string,
   ): Promise<AttachmentRecord[]> {
+    if (isLocalWorkspaceActive()) {
+      return localListAttachmentsForNote(noteId);
+    }
     const rows = await db.attachments.where('noteId').equals(noteId).toArray();
     return rows.filter((r) => !r.deletedAt);
   }
 
   public async deleteAttachment(id: string): Promise<void> {
+    if (isLocalWorkspaceActive()) {
+      return localDeleteAttachment(id);
+    }
     await db.transaction('rw', [db.attachments, db.sync_changes], async () => {
       const existing = await db.attachments.get(id);
       if (!existing) return;
@@ -131,6 +151,9 @@ export class IndexedDBAttachmentService implements AttachmentStorageAdapter {
     noteId: string,
     referencedIds: readonly string[],
   ): Promise<number> {
+    if (isLocalWorkspaceActive()) {
+      return localDeleteUnusedAttachmentsForNote(noteId, referencedIds);
+    }
     const keep = new Set(referencedIds);
     let deleted = 0;
 

@@ -6,6 +6,17 @@ import {
   enqueueSyncChangeInTx,
   notifySyncQueueMutated,
 } from '@/services/sync/syncQueue';
+import { isLocalWorkspaceActive } from '@/stores/useWorkspaceStore';
+import {
+  localCreateTask,
+  localDeleteTask,
+  localGetTaskById,
+  localListTasks,
+  localListTasksForNote,
+  localToggleTaskCompleted,
+  localToggleTaskStarred,
+  localUpdateTask,
+} from './localWorkspace.repository';
 import {
   createUuid,
   db,
@@ -76,6 +87,9 @@ function dedupeIds(ids: readonly string[] | undefined): string[] {
  * Lists all active (non-deleted) tasks ordered by `updatedAt` descending.
  */
 export async function listTasks(): Promise<TaskRecord[]> {
+  if (isLocalWorkspaceActive()) {
+    return localListTasks();
+  }
   const all = await db.tasks.filter((t) => !t.deletedAt).toArray();
   return all.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
@@ -88,6 +102,9 @@ export async function listAllTasksIncludingDeleted(): Promise<TaskRecord[]> {
 }
 
 export async function getTaskById(taskId: string): Promise<TaskRecord | null> {
+  if (isLocalWorkspaceActive()) {
+    return localGetTaskById(taskId);
+  }
   const record = await db.tasks.get(taskId);
   if (!record || record.deletedAt) return null;
   return record;
@@ -97,6 +114,9 @@ export async function getTaskById(taskId: string): Promise<TaskRecord | null> {
  * Lists active tasks linked to a specific note UUID.
  */
 export async function listTasksForNote(noteId: string): Promise<TaskRecord[]> {
+  if (isLocalWorkspaceActive()) {
+    return localListTasksForNote(noteId);
+  }
   const all = await db.tasks
     .filter((t) => !t.deletedAt && t.linkedNoteIds.includes(noteId))
     .toArray();
@@ -107,6 +127,9 @@ export async function listTasksForNote(noteId: string): Promise<TaskRecord[]> {
  * Creates a task in IndexedDB with atomic sync outbox tracking.
  */
 export async function createTask(input: CreateTaskInput): Promise<TaskRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localCreateTask(input);
+  }
   const title = input.title.trim();
   if (!title) {
     throw new Error('Task title is required.');
@@ -174,6 +197,9 @@ export async function updateTask(
   patch: UpdateTaskPatch,
   expected?: TaskRecord,
 ): Promise<TaskRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localUpdateTask(taskId, patch, expected);
+  }
   const updated = await db.transaction(
     'rw',
     [db.tasks, db.sync_changes],
@@ -350,6 +376,9 @@ export async function updateTask(
  * Toggles a task between `'done'` and `'todo'`.
  */
 export async function toggleTaskCompleted(taskId: string): Promise<TaskRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localToggleTaskCompleted(taskId);
+  }
   const existing = await db.tasks.get(taskId);
   if (!existing || existing.deletedAt) {
     throw new Error('Task not found.');
@@ -362,6 +391,9 @@ export async function toggleTaskCompleted(taskId: string): Promise<TaskRecord> {
  * Toggles a task's pinned/starred flag (`isStarred`).
  */
 export async function toggleTaskStarred(taskId: string): Promise<TaskRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localToggleTaskStarred(taskId);
+  }
   const existing = await db.tasks.get(taskId);
   if (!existing || existing.deletedAt) {
     throw new Error('Task not found.');
@@ -374,6 +406,9 @@ export async function toggleTaskStarred(taskId: string): Promise<TaskRecord> {
  * remote Supabase deletion completes, or deletes immediately if unsynced.
  */
 export async function deleteTask(taskId: string): Promise<void> {
+  if (isLocalWorkspaceActive()) {
+    return localDeleteTask(taskId);
+  }
   await db.transaction('rw', [db.tasks, db.sync_changes], async () => {
     const existing = await db.tasks.get(taskId);
     if (!existing) return;

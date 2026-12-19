@@ -2,6 +2,16 @@ import {
   enqueueSyncChangeInTx,
   notifySyncQueueMutated,
 } from '@/services/sync/syncQueue';
+import { isLocalWorkspaceActive } from '@/stores/useWorkspaceStore';
+import {
+  localCreateFolder,
+  localDeleteFolder,
+  localEnsureFolderHierarchy,
+  localGetFolderDescendantStats,
+  localListFolders,
+  localRenameFolder,
+  localSetFolderSkill,
+} from './localWorkspace.repository';
 import { createUuid, db, type FolderRecord, type NoteRecord } from './db';
 
 export interface FolderDescendantStats {
@@ -15,6 +25,9 @@ export type DeleteFolderMode = 'move-to-root' | 'delete-all';
  * Lists all active (non-deleted) folders sorted alphabetically.
  */
 export async function listFolders(): Promise<FolderRecord[]> {
+  if (isLocalWorkspaceActive()) {
+    return localListFolders();
+  }
   const all = await db.folders.filter((f) => !f.deletedAt).toArray();
   return all.sort((a, b) =>
     a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
@@ -73,6 +86,9 @@ export async function createFolder(
   name: string,
   parentId: string | null = null,
 ): Promise<FolderRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localCreateFolder(name, parentId);
+  }
   const trimmed = name.trim() || 'Untitled Folder';
   const now = new Date().toISOString();
   const folder: FolderRecord = {
@@ -99,6 +115,9 @@ export async function createFolder(
 export async function ensureFolderHierarchy(
   segments: readonly string[],
 ): Promise<string | null> {
+  if (isLocalWorkspaceActive()) {
+    return localEnsureFolderHierarchy(segments);
+  }
   if (segments.length === 0) return null;
 
   let currentParentId: string | null = null;
@@ -133,6 +152,9 @@ export async function renameFolder(
   folderId: string,
   newName: string,
 ): Promise<FolderRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localRenameFolder(folderId, newName);
+  }
   const trimmed = newName.trim();
   if (!trimmed) {
     throw new Error('Folder name cannot be empty.');
@@ -190,6 +212,9 @@ function collectDescendantIds(
 export async function getFolderDescendantStats(
   folderId: string,
 ): Promise<FolderDescendantStats> {
+  if (isLocalWorkspaceActive()) {
+    return localGetFolderDescendantStats(folderId);
+  }
   const folders = await listFolders();
   const descendantIds = collectDescendantIds(folderId, folders);
   const subfolderCount = Math.max(0, descendantIds.size - 1);
@@ -214,6 +239,9 @@ export async function deleteFolder(
   folderId: string,
   mode: DeleteFolderMode,
 ): Promise<void> {
+  if (isLocalWorkspaceActive()) {
+    return localDeleteFolder(folderId, mode);
+  }
   await db.transaction(
     'rw',
     [
@@ -390,6 +418,9 @@ export async function setFolderSkill(
   folderId: string,
   skillId: string | null,
 ): Promise<FolderRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localSetFolderSkill(folderId, skillId);
+  }
   const updated = await db.transaction(
     'rw',
     [db.folders, db.sync_changes],

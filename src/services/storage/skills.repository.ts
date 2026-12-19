@@ -3,6 +3,23 @@ import {
   enqueueSyncChangeInTx,
   notifySyncQueueMutated,
 } from '@/services/sync/syncQueue';
+import { isLocalWorkspaceActive } from '@/stores/useWorkspaceStore';
+import {
+  localAddTopic,
+  localCreateSkill,
+  localDeleteSkill,
+  localDeleteTopic,
+  localDeleteTopicSection,
+  localListSkillTopics,
+  localListSkills,
+  localRenameTopicSection,
+  localReorderTopics,
+  localToggleTopic,
+  localUpdateSkill,
+  localUpdateSkillMindmap,
+  localUpdateTopic,
+  localUpdateTopicNote,
+} from './localWorkspace.repository';
 import {
   createUuid,
   db,
@@ -75,6 +92,9 @@ function isMissingSkillsTableError(error: { code?: string; message?: string }): 
  * Lists all active (non-deleted) skills sorted by `order_index` ascending.
  */
 export async function listSkills(): Promise<SkillRecord[]> {
+  if (isLocalWorkspaceActive()) {
+    return localListSkills();
+  }
   const all = await db.skills.filter((s) => !s.deleted_at).toArray();
   return all.sort(
     (a, b) => a.order_index - b.order_index || a.created_at.localeCompare(b.created_at),
@@ -85,6 +105,9 @@ export async function listSkills(): Promise<SkillRecord[]> {
  * Lists active (non-deleted) skill topics, optionally scoped to one skill.
  */
 export async function listSkillTopics(skillId?: string): Promise<SkillTopicRecord[]> {
+  if (isLocalWorkspaceActive()) {
+    return localListSkillTopics(skillId);
+  }
   const rows = skillId
     ? await db.skill_topics
         .where('skill_id')
@@ -103,6 +126,9 @@ export async function listSkillTopics(skillId?: string): Promise<SkillTopicRecor
  * mutation in `sync_changes`.
  */
 export async function createSkill(input: CreateSkillInput): Promise<SkillRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localCreateSkill(input);
+  }
   const name = input.name.trim();
   if (!name) {
     throw new Error('Skill name is required.');
@@ -156,6 +182,9 @@ export async function updateSkill(
   skillId: string,
   patch: UpdateSkillPatch,
 ): Promise<SkillRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localUpdateSkill(skillId, patch);
+  }
   const updated = await db.transaction(
     'rw',
     [db.skills, db.sync_changes],
@@ -219,6 +248,9 @@ export async function updateSkillMindmap(
   skillId: string,
   mindmapData: Record<string, unknown> | null,
 ): Promise<SkillRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localUpdateSkillMindmap(skillId, mindmapData);
+  }
   return updateSkill(skillId, { mindmap_data: mindmapData });
 }
 
@@ -227,6 +259,9 @@ export async function updateSkillMindmap(
  * a single atomic transaction with outbox sync entries.
  */
 export async function deleteSkill(skillId: string): Promise<void> {
+  if (isLocalWorkspaceActive()) {
+    return localDeleteSkill(skillId);
+  }
   await db.transaction(
     'rw',
     [db.skills, db.skill_topics, db.sync_changes],
@@ -267,6 +302,9 @@ export async function deleteSkill(skillId: string): Promise<void> {
 export async function addTopic(
   input: CreateSkillTopicInput,
 ): Promise<SkillTopicRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localAddTopic(input);
+  }
   const title = input.title.trim();
   if (!title) {
     throw new Error('Topic title is required.');
@@ -323,6 +361,9 @@ export async function updateTopic(
   topicId: string,
   patch: UpdateSkillTopicPatch,
 ): Promise<SkillTopicRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localUpdateTopic(topicId, patch);
+  }
   const updated = await db.transaction(
     'rw',
     [db.skill_topics, db.sync_changes],
@@ -384,6 +425,9 @@ export async function updateTopicNote(
   topicId: string,
   note: string | null,
 ): Promise<SkillTopicRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localUpdateTopicNote(topicId, note);
+  }
   return updateTopic(topicId, { progress_note: note });
 }
 
@@ -391,6 +435,9 @@ export async function updateTopicNote(
  * Toggles completion state of a syllabus topic atomically.
  */
 export async function toggleTopic(topicId: string): Promise<SkillTopicRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localToggleTopic(topicId);
+  }
   const existing = await db.skill_topics.get(topicId);
   if (!existing || existing.deleted_at) {
     throw new Error('Topic not found.');
@@ -402,6 +449,9 @@ export async function toggleTopic(topicId: string): Promise<SkillTopicRecord> {
  * Soft-deletes a syllabus topic with `'skill_topics'` outbox tracking.
  */
 export async function deleteTopic(topicId: string): Promise<void> {
+  if (isLocalWorkspaceActive()) {
+    return localDeleteTopic(topicId);
+  }
   await db.transaction(
     'rw',
     [db.skill_topics, db.sync_changes],
@@ -430,6 +480,9 @@ export async function reorderTopics(
   skillId: string,
   orderedTopicIds: readonly string[],
 ): Promise<SkillTopicRecord[]> {
+  if (isLocalWorkspaceActive()) {
+    return localReorderTopics(skillId, orderedTopicIds);
+  }
   const reordered = await db.transaction(
     'rw',
     [db.skill_topics, db.sync_changes],
@@ -492,6 +545,9 @@ export async function renameTopicSection(
   oldSectionName: string,
   newSectionName: string,
 ): Promise<SkillTopicRecord[]> {
+  if (isLocalWorkspaceActive()) {
+    return localRenameTopicSection(skillId, oldSectionName, newSectionName);
+  }
   const nextSection = newSectionName.trim();
   if (!nextSection || nextSection === oldSectionName) {
     return listSkillTopics(skillId);
@@ -541,6 +597,9 @@ export async function deleteTopicSection(
   sectionName: string,
   mode: 'move_to_general' | 'delete_all',
 ): Promise<void> {
+  if (isLocalWorkspaceActive()) {
+    return localDeleteTopicSection(skillId, sectionName, mode);
+  }
   await db.transaction(
     'rw',
     [db.skill_topics, db.sync_changes],

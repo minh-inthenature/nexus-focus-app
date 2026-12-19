@@ -30,6 +30,23 @@ import {
   type NoteRevisionRecord,
   type NoteType,
 } from './db';
+import { isLocalWorkspaceActive } from '@/stores/useWorkspaceStore';
+import {
+  localCreateNote,
+  localDeleteNote,
+  localDisambiguateWikiLink,
+  localGetAdjacentDailyNotes,
+  localGetBacklinks,
+  localGetNoteById,
+  localGetOrCreateDailyNote,
+  localListNotes,
+  localListTagsAndMappings,
+  localMoveNote,
+  localRenameNote,
+  localToggleFavoriteNote,
+  localUpdateNoteContent,
+  localUpdateNoteLanguage,
+} from './localWorkspace.repository';
 import { buildFolderPathMap, ensureFolderHierarchy } from './folders.repository';
 
 export interface CreateNoteInput {
@@ -232,6 +249,9 @@ async function appendRevisionSnapshot(note: NoteRecord): Promise<void> {
  * Lists all active notes sorted alphabetically by title.
  */
 export async function listNotes(): Promise<NoteRecord[]> {
+  if (isLocalWorkspaceActive()) {
+    return localListNotes();
+  }
   const notes = await db.notes.filter((n) => !n.deletedAt).toArray();
   return notes.sort((a, b) =>
     a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }),
@@ -249,6 +269,9 @@ export async function listAllNotesIncludingDeleted(): Promise<NoteRecord[]> {
  * Fetches a single active note by UUID.
  */
 export async function getNoteById(noteId: string): Promise<NoteRecord | null> {
+  if (isLocalWorkspaceActive()) {
+    return localGetNoteById(noteId);
+  }
   const note = await db.notes.get(noteId);
   if (!note || note.deletedAt) return null;
   return note;
@@ -261,6 +284,9 @@ export async function getNoteById(noteId: string): Promise<NoteRecord | null> {
 export async function createNote(
   input: CreateNoteInput = {},
 ): Promise<NoteRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localCreateNote(input);
+  }
   const created = await db.transaction(
     'rw',
     [
@@ -352,6 +378,9 @@ export async function updateNoteContent(
   content: string,
   expectedContent?: string,
 ): Promise<NoteRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localUpdateNoteContent(noteId, content);
+  }
   let didWrite = false;
 
   const updated = await db.transaction(
@@ -414,6 +443,9 @@ export async function renameNote(
   newTitle: string,
   expectedTitle?: string,
 ): Promise<NoteRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localRenameNote(noteId, newTitle);
+  }
   const trimmed = newTitle.trim();
   if (!trimmed) {
     throw new Error('Note title cannot be empty.');
@@ -588,6 +620,9 @@ export async function moveNote(
   noteId: string,
   folderId: string | null,
 ): Promise<NoteRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localMoveNote(noteId, folderId);
+  }
   let didWrite = false;
 
   const updated = await db.transaction(
@@ -628,6 +663,9 @@ export async function updateNoteLanguage(
   noteId: string,
   language: CodeLanguage,
 ): Promise<NoteRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localUpdateNoteLanguage(noteId, language);
+  }
   let didWrite = false;
 
   const updated = await db.transaction(
@@ -673,6 +711,9 @@ export async function updateNoteLanguage(
  * Toggles the favorite flag on a note with outbox tracking.
  */
 export async function toggleFavoriteNote(noteId: string): Promise<NoteRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localToggleFavoriteNote(noteId);
+  }
   const updated = await db.transaction(
     'rw',
     [db.notes, db.sync_changes],
@@ -703,6 +744,9 @@ export async function toggleFavoriteNote(noteId: string): Promise<NoteRecord> {
  * create), preserves a `deletedAt` tombstone until remote deletion succeeds.
  */
 export async function deleteNote(noteId: string): Promise<void> {
+  if (isLocalWorkspaceActive()) {
+    return localDeleteNote(noteId);
+  }
   await db.transaction(
     'rw',
     [
@@ -855,6 +899,9 @@ export async function disambiguateWikiLink(
   oldTargetText: string,
   targetNoteId: string,
 ): Promise<NoteRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localDisambiguateWikiLink(sourceNoteId, oldTargetText, targetNoteId);
+  }
   const updated = await db.transaction(
     'rw',
     [
@@ -934,6 +981,9 @@ export async function disambiguateWikiLink(
  * Returns source notes that link to `noteId` via `note_links`.
  */
 export async function getBacklinks(noteId: string): Promise<NoteRecord[]> {
+  if (isLocalWorkspaceActive()) {
+    return localGetBacklinks(noteId);
+  }
   const incoming = await db.note_links
     .where('targetNoteId')
     .equals(noteId)
@@ -962,6 +1012,9 @@ export async function listTagsAndMappings(): Promise<{
   tags: TagWithCount[];
   noteTagsMap: Map<string, string[]>;
 }> {
+  if (isLocalWorkspaceActive()) {
+    return localListTagsAndMappings();
+  }
   const [allTags, allMappings, activeNotes] = await Promise.all([
     db.tags.toArray(),
     db.note_tags.toArray(),
@@ -1002,6 +1055,9 @@ export async function listTagsAndMappings(): Promise<{
 export async function getOrCreateDailyNote(
   dateStr: string = formatDailyNoteDate(),
 ): Promise<NoteRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localGetOrCreateDailyNote(dateStr);
+  }
   const existing = await db.notes
     .where('dailyDate')
     .equals(dateStr)
@@ -1072,6 +1128,9 @@ export async function getAdjacentDailyNotes(dailyDate: string): Promise<{
   prev: NoteRecord | null;
   next: NoteRecord | null;
 }> {
+  if (isLocalWorkspaceActive()) {
+    return localGetAdjacentDailyNotes(dailyDate);
+  }
   const dailyNotes = await db.notes
     .filter((n) => !n.deletedAt && n.isDaily && Boolean(n.dailyDate))
     .toArray();

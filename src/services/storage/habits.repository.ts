@@ -8,6 +8,15 @@ import {
   enqueueSyncChangeInTx,
   notifySyncQueueMutated,
 } from '@/services/sync/syncQueue';
+import { isLocalWorkspaceActive } from '@/stores/useWorkspaceStore';
+import {
+  localCreateHabit,
+  localDeleteHabit,
+  localListHabitLogs,
+  localListHabits,
+  localToggleHabitLog,
+  localUpdateHabit,
+} from './localWorkspace.repository';
 import {
   createUuid,
   db,
@@ -91,6 +100,9 @@ export function isMissingHabitTableError(
 }
 
 export async function listHabits(): Promise<HabitRecord[]> {
+  if (isLocalWorkspaceActive()) {
+    return localListHabits();
+  }
   const all = await db.habits.toArray();
   return all.sort((a, b) => {
     if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
@@ -99,10 +111,16 @@ export async function listHabits(): Promise<HabitRecord[]> {
 }
 
 export async function listHabitLogs(): Promise<HabitLogRecord[]> {
+  if (isLocalWorkspaceActive()) {
+    return localListHabitLogs();
+  }
   return db.habit_logs.toArray();
 }
 
 export async function createHabit(input: CreateHabitInput): Promise<HabitRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localCreateHabit(input);
+  }
   const title = input.title.trim();
   if (!title) {
     throw new Error('Habit title is required.');
@@ -144,6 +162,9 @@ export async function updateHabit(
   habitId: string,
   patch: UpdateHabitPatch,
 ): Promise<HabitRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localUpdateHabit(habitId, patch);
+  }
   const existing = await db.habits.get(habitId);
   if (!existing) {
     throw new Error('Habit not found.');
@@ -197,6 +218,9 @@ export async function updateHabit(
 }
 
 export async function deleteHabit(habitId: string): Promise<void> {
+  if (isLocalWorkspaceActive()) {
+    return localDeleteHabit(habitId);
+  }
   await db.transaction(
     'rw',
     [db.habits, db.habit_logs, db.sync_changes],
@@ -224,6 +248,9 @@ export async function toggleHabitLog(
   completedDate: string,
   userId = 'local',
 ): Promise<{ completed: boolean; log: HabitLogRecord | null }> {
+  if (isLocalWorkspaceActive()) {
+    return localToggleHabitLog(habitId, completedDate, userId);
+  }
   const entityKey = habitLogEntityId(habitId, completedDate);
   const result = await db.transaction(
     'rw',

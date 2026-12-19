@@ -7,6 +7,16 @@ import {
   enqueueSyncChangeInTx,
   notifySyncQueueMutated,
 } from '@/services/sync/syncQueue';
+import { isLocalWorkspaceActive } from '@/stores/useWorkspaceStore';
+import {
+  localCreateCalendarEvent,
+  localDeleteCalendarEvent,
+  localGetCalendarEventById,
+  localListCalendarEvents,
+  localListEventsForNote,
+  localListEventsForTask,
+  localUpdateCalendarEvent,
+} from './localWorkspace.repository';
 import {
   createUuid,
   db,
@@ -56,6 +66,9 @@ function dedupeIds(ids: readonly string[] | undefined): string[] {
  * Lists all active (non-deleted) calendar events sorted chronologically by `startAt`.
  */
 export async function listCalendarEvents(): Promise<CalendarEventRecord[]> {
+  if (isLocalWorkspaceActive()) {
+    return localListCalendarEvents();
+  }
   const all = await db.calendar_events.filter((ev) => !ev.deletedAt).toArray();
   return all.sort((a, b) => a.startAt.localeCompare(b.startAt));
 }
@@ -72,6 +85,9 @@ export async function listAllCalendarEventsIncludingDeleted(): Promise<
 export async function getCalendarEventById(
   eventId: string,
 ): Promise<CalendarEventRecord | null> {
+  if (isLocalWorkspaceActive()) {
+    return localGetCalendarEventById(eventId);
+  }
   const record = await db.calendar_events.get(eventId);
   if (!record || record.deletedAt) return null;
   return record;
@@ -83,6 +99,9 @@ export async function getCalendarEventById(
 export async function listEventsForNote(
   noteId: string,
 ): Promise<CalendarEventRecord[]> {
+  if (isLocalWorkspaceActive()) {
+    return localListEventsForNote(noteId);
+  }
   const all = await db.calendar_events
     .filter((ev) => !ev.deletedAt && ev.linkedNoteIds.includes(noteId))
     .toArray();
@@ -95,6 +114,9 @@ export async function listEventsForNote(
 export async function listEventsForTask(
   taskId: string,
 ): Promise<CalendarEventRecord[]> {
+  if (isLocalWorkspaceActive()) {
+    return localListEventsForTask(taskId);
+  }
   const all = await db.calendar_events
     .filter((ev) => !ev.deletedAt && ev.linkedTaskIds.includes(taskId))
     .toArray();
@@ -107,6 +129,9 @@ export async function listEventsForTask(
 export async function createCalendarEvent(
   input: CreateCalendarEventInput,
 ): Promise<CalendarEventRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localCreateCalendarEvent(input);
+  }
   const title = input.title.trim();
   if (!title) {
     throw new Error('Event title is required.');
@@ -177,6 +202,9 @@ export async function updateCalendarEvent(
   eventId: string,
   patch: UpdateCalendarEventPatch,
 ): Promise<CalendarEventRecord> {
+  if (isLocalWorkspaceActive()) {
+    return localUpdateCalendarEvent(eventId, patch);
+  }
   const updated = await db.transaction(
     'rw',
     [db.calendar_events, db.sync_changes],
@@ -311,6 +339,9 @@ export async function updateCalendarEvent(
  * until remote Supabase deletion completes, or deletes immediately if unsynced.
  */
 export async function deleteCalendarEvent(eventId: string): Promise<void> {
+  if (isLocalWorkspaceActive()) {
+    return localDeleteCalendarEvent(eventId);
+  }
   await db.transaction(
     'rw',
     [db.calendar_events, db.sync_changes],
