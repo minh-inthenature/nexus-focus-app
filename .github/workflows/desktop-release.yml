@@ -27,8 +27,10 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Install root dependencies
-        run: npm ci
+      - name: Install root and MCP server dependencies
+        run: |
+          npm ci
+          npm ci --prefix mcp-server
 
       - name: TypeScript & Frontend Tests
         run: |
