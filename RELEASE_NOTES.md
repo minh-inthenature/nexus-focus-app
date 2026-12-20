@@ -1,3 +1,16 @@
+# Nexus Release Notes — v2.2.1
+
+## Summary
+
+Patch release fixing Cloud Workspace Google Sign-In in GitHub-built desktop installers (`Windows` and `Ubuntu`).
+
+## Bug Fixes
+
+- **Desktop CI Environment Configuration (`.github/workflows/desktop-release.yml`):** Passed `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and `VITE_GOOGLE_CLIENT_ID` from GitHub Actions secrets into `tauri-apps/tauri-action@v0` so release installers ship with Cloud Workspace sign-in enabled.
+- Added a pre-build fail-fast guard to prevent future desktop release builds from succeeding with missing client-side OAuth/Supabase environment variables.
+
+---
+
 # Nexus Release Notes — v2.2.0
 
 ## Summary
