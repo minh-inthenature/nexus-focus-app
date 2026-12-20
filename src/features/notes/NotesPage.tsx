@@ -6,12 +6,7 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
-import {
-  CalendarPlus,
-  FileText,
-  Menu,
-  PanelLeftOpen,
-} from 'lucide-react';
+import { FileText } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { EmptyState } from '@/components/common/EmptyState';
@@ -19,9 +14,9 @@ import { LoadingState } from '@/components/common/LoadingState';
 import { Button } from '@/components/ui/button';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { cn } from '@/utils/cn';
-import { NewNoteMenu } from './components/NewNoteMenu';
 import { NoteEditorWorkspace } from './components/NoteEditorWorkspace';
 import { NotesExplorer } from './components/NotesExplorer';
+import { VaultFolderExplorer } from './components/VaultFolderExplorer';
 import { useNotesStore } from './stores/useNotesStore';
 
 const DEFAULT_VAULT_WIDTH = 260;
@@ -81,11 +76,8 @@ export function NotesPage() {
     setActivePane,
     toggleSplitView,
     closePane,
-    toggleExplorer,
-    toggleMobileExplorer,
     setMobileExplorerOpen,
-    createNote,
-    openDailyNote,
+    setCurrentFolderId,
   } = useNotesStore(useShallow((state) => ({
     notes: state.notes,
     activeNoteId: state.activeNoteId,
@@ -102,11 +94,8 @@ export function NotesPage() {
     setActivePane: state.setActivePane,
     toggleSplitView: state.toggleSplitView,
     closePane: state.closePane,
-    toggleExplorer: state.toggleExplorer,
-    toggleMobileExplorer: state.toggleMobileExplorer,
     setMobileExplorerOpen: state.setMobileExplorerOpen,
-    createNote: state.createNote,
-    openDailyNote: state.openDailyNote,
+    setCurrentFolderId: state.setCurrentFolderId,
   })));
 
   const [vaultWidth, setVaultWidth] = useState<number>(loadVaultWidth);
@@ -214,6 +203,19 @@ export function NotesPage() {
       secondaryFlushSignalRef.current?.() ?? Promise.resolve(),
     ]);
   }, []);
+
+  const handleBackToFolder = useCallback(
+    async (folderId: string | null) => {
+      await flushActiveSave();
+      setCurrentFolderId(folderId);
+      if (useNotesStore.getState().splitViewOpen) {
+        closePane('right');
+      }
+      await setActiveNoteId(null);
+      navigate('/notes');
+    },
+    [closePane, flushActiveSave, navigate, setActiveNoteId, setCurrentFolderId],
+  );
 
   useEffect(() => {
     void initialize();
@@ -341,6 +343,7 @@ export function NotesPage() {
                 splitViewOpen={showDualPane}
                 onToggleSplitView={compact ? undefined : toggleSplitView}
                 onClosePane={showDualPane ? () => closePane('left') : undefined}
+                onBackToFolder={() => void handleBackToFolder(activeNote.folderId ?? null)}
               />
             </div>
 
@@ -398,67 +401,10 @@ export function NotesPage() {
             />
           </div>
         ) : (
-          <div className="flex h-full w-full min-w-0 flex-1 flex-col">
-            <div
-              className={cn(
-                'border-b border-border px-3 py-2',
-                compact || explorerCollapsed ? 'block' : 'hidden',
-              )}
-            >
-              <button
-                type="button"
-                onClick={toggleMobileExplorer}
-                aria-label="Open vault sidebar"
-                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer lg:hidden"
-              >
-                <Menu className="h-4 w-4" aria-hidden="true" />
-                <span>Vault files</span>
-              </button>
-              {explorerCollapsed ? (
-                <button
-                  type="button"
-                  onClick={toggleExplorer}
-                  aria-label="Show notes explorer"
-                  className="hidden items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer lg:inline-flex"
-                >
-                  <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
-                  <span>Show explorer</span>
-                </button>
-              ) : null}
-            </div>
-
-            <div className="flex w-full flex-1 items-center justify-center p-6">
-              <EmptyState
-                icon={FileText}
-                title={
-                  notes.length === 0
-                    ? 'Your knowledge vault is empty'
-                    : 'Select a note to start writing'
-                }
-                description="Create a Markdown note, Code File (.cpp, .py, .c, .ts, .js), or Canvas drawing, open today's daily note, or import files from your computer."
-                action={
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    <NewNoteMenu
-                      variant="button"
-                      label="New Note"
-                      onCreateNote={(input) => createNote(input)}
-                    />
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void openDailyNote()}
-                    >
-                      <CalendarPlus
-                        className="h-3.5 w-3.5"
-                        aria-hidden="true"
-                      />
-                      <span>Today&apos;s Daily Note</span>
-                    </Button>
-                  </div>
-                }
-              />
-            </div>
-          </div>
+          <VaultFolderExplorer
+            onBeforeSelectNote={flushActiveSave}
+            compact={compact}
+          />
         )}
       </div>
     </div>

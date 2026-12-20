@@ -1,4 +1,5 @@
 pub mod code_runner;
+pub mod local_assets;
 pub mod local_backup;
 pub mod local_fs;
 pub mod local_workspace;
@@ -90,6 +91,17 @@ pub fn run() {
             code_runner::desktop_cancel_code_run,
             local_backup::desktop_write_local_backup,
             local_backup::desktop_list_local_backups,
+            local_assets::local_assets_get_default_dir,
+            local_assets::local_assets_import_file,
+            local_assets::local_assets_save_bytes,
+            local_assets::local_assets_read_bytes,
+            local_assets::local_assets_stat_batch,
+            local_assets::local_assets_scan_directory,
+            local_assets::local_assets_write_manifest,
+            local_assets::local_assets_rename,
+            local_assets::local_assets_delete,
+            local_assets::local_assets_open_external,
+            local_assets::local_assets_backup_directory,
             local_workspace::local_workspace_create,
             local_workspace::local_workspace_open,
             local_workspace::local_workspace_close,

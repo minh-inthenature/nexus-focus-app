@@ -89,6 +89,10 @@ export interface FilesystemPlatformAdapter {
     readonly extensions?: readonly string[];
     readonly filterName?: string;
   }): Promise<File[]>;
+  pickFilePaths?(options?: {
+    readonly title?: string;
+    readonly multiple?: boolean;
+  }): Promise<string[]>;
   pickDirectoryFiles(): Promise<File[] | null>;
   pickDirectoryPath(title?: string): Promise<string | null>;
   writeDirectoryEntries?(
@@ -335,6 +339,69 @@ export interface LocalWorkspaceAdapter {
   deleteEntity(table: LocalWorkspaceEntityTable, id: string): Promise<void>;
 }
 
+export interface LocalAssetFileMetaDto {
+  readonly relativePath: string;
+  readonly fileName: string;
+  readonly sizeBytes: number;
+  readonly modifiedAt: string;
+}
+
+export interface LocalAssetStatDto {
+  readonly relativePath: string;
+  readonly exists: boolean;
+  readonly sizeBytes: number;
+  readonly modifiedAt: string | null;
+}
+
+export interface LocalAssetScanResultDto {
+  readonly files: LocalAssetFileMetaDto[];
+  readonly manifestJson: string | null;
+}
+
+export interface LocalAssetBackupResultDto {
+  readonly backupPath: string;
+  readonly fileCount: number;
+  readonly totalBytes: number;
+}
+
+export interface DesktopLocalAssetsAdapter {
+  getDefaultDir(): Promise<string>;
+  importFile(params: {
+    readonly rootDir: string;
+    readonly sourcePath: string;
+    readonly targetSubdir: string;
+    readonly suggestedName?: string;
+  }): Promise<LocalAssetFileMetaDto>;
+  saveBytes(params: {
+    readonly rootDir: string;
+    readonly targetSubdir: string;
+    readonly fileName: string;
+    readonly bytes: Uint8Array;
+  }): Promise<LocalAssetFileMetaDto>;
+  readBytes(params: {
+    readonly rootDir: string;
+    readonly relativePath: string;
+    readonly maxBytes?: number;
+  }): Promise<Uint8Array>;
+  statBatch(
+    rootDir: string,
+    relativePaths: readonly string[],
+  ): Promise<LocalAssetStatDto[]>;
+  scanDirectory(rootDir: string): Promise<LocalAssetScanResultDto>;
+  writeManifest(rootDir: string, manifestJson: string): Promise<void>;
+  rename(params: {
+    readonly rootDir: string;
+    readonly oldRelativePath: string;
+    readonly newFileName: string;
+  }): Promise<LocalAssetFileMetaDto>;
+  delete(rootDir: string, relativePath: string): Promise<void>;
+  openExternal(rootDir: string, relativePath: string): Promise<void>;
+  backupDirectory(
+    rootDir: string,
+    destDir: string,
+  ): Promise<LocalAssetBackupResultDto>;
+}
+
 export interface DesktopNativeAdapter {
   updateTrayState(params: {
     readonly syncLabel: string;
@@ -367,6 +434,7 @@ export interface DesktopNativeAdapter {
   listLocalBackups(directory: string): Promise<LocalBackupEntry[]>;
   readLocalBackupFile(filePath: string, fileName: string): Promise<File>;
   readonly localWorkspace?: LocalWorkspaceAdapter;
+  readonly localAssets?: DesktopLocalAssetsAdapter;
 }
 
 export interface PlatformAdapter {

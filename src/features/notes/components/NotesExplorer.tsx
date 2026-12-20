@@ -103,6 +103,7 @@ export function NotesExplorer({
     activeNoteId,
     expandedFolderIds,
     isolatedFolderId,
+    currentFolderId,
     searchQuery,
     selectedTag,
     selectedFolderFilterId,
@@ -110,6 +111,7 @@ export function NotesExplorer({
     openInSplitView,
     toggleFolderExpanded,
     setIsolatedFolderId,
+    setCurrentFolderId,
     getCurrentTargetFolderId,
     setSearchQuery,
     setSelectedTag,
@@ -133,6 +135,7 @@ export function NotesExplorer({
     activeNoteId: state.activeNoteId,
     expandedFolderIds: state.expandedFolderIds,
     isolatedFolderId: state.isolatedFolderId,
+    currentFolderId: state.currentFolderId,
     searchQuery: state.searchQuery,
     selectedTag: state.selectedTag,
     selectedFolderFilterId: state.selectedFolderFilterId,
@@ -140,6 +143,7 @@ export function NotesExplorer({
     openInSplitView: state.openInSplitView,
     toggleFolderExpanded: state.toggleFolderExpanded,
     setIsolatedFolderId: state.setIsolatedFolderId,
+    setCurrentFolderId: state.setCurrentFolderId,
     getCurrentTargetFolderId: state.getCurrentTargetFolderId,
     setSearchQuery: state.setSearchQuery,
     setSelectedTag: state.setSelectedTag,
@@ -419,7 +423,7 @@ export function NotesExplorer({
     setCreatingRootFolder(false);
     setNewFolderName('');
     if (trimmed) {
-      await createFolder(trimmed, isolatedFolder?.id ?? null);
+      await createFolder(trimmed, isolatedFolder?.id ?? currentFolderId ?? null);
       setActiveTab('files');
     }
   };
@@ -523,9 +527,17 @@ export function NotesExplorer({
     >
       {/* Top Action Strip */}
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
-        <span className="font-serif text-[15px] font-medium tracking-[-0.02em] text-foreground">
+        <button
+          type="button"
+          onClick={() => {
+            setCurrentFolderId(null);
+            setIsolatedFolderId(null);
+          }}
+          title="Return to Vault overview"
+          className="rounded px-1 font-serif text-[15px] font-medium tracking-[-0.02em] text-foreground transition-colors hover:bg-accent cursor-pointer"
+        >
           Vault
-        </span>
+        </button>
         <div className="flex items-center gap-0.5">
           <NewNoteMenu
             onCreateNote={(input) => handleCreateNote(input)}
@@ -894,8 +906,10 @@ export function NotesExplorer({
               activeNoteId={activeNoteId}
               expandedFolderIds={expandedFolderIds}
               isolatedFolderId={isolatedFolder?.id ?? null}
+              selectedFolderId={currentFolderId}
               onToggleFolder={toggleFolderExpanded}
               onIsolateFolder={setIsolatedFolder}
+              onSelectFolder={setCurrentFolderId}
               onSelectNote={handleTreeSelectNote}
               onOpenInSplitView={onCloseMobile ? undefined : (noteId) => void handleOpenNoteInSplitView(noteId)}
               onCreateNote={handleTreeCreateNote}

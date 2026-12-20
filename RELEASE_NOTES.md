@@ -1,3 +1,60 @@
+# Nexus Release Notes — v2.2.0
+
+## Summary
+
+Nexus `v2.2.0` adds the shared **Visual Folder Explorer** across Web and Desktop, introduces **Unified Hybrid Storage & Local File Management** for Nexus Desktop (Windows & Linux), includes an offline **PDF viewer**, and fixes desktop Google Sign-In issues while preserving full upgrade compatibility (`com.minh.nexus` on Desktop, `com.minh.vault` on Android, `nexus_db` schema, sync engine, and independent Local Workspaces unchanged).
+
+---
+
+## New Features
+
+- **Visual Folder Explorer (`src/features/notes/components/VaultFolderExplorer.tsx`):** Replaces the empty editor placeholder when no note is selected across both desktop-sized Web and native Desktop.
+  - Responsive folder **Grid** and **List** views (preference persisted) with item counts and files shown separately below folders.
+  - Unlimited nested folder navigation, clickable drag-drop breadcrumbs (`Vault / Folder / Subfolder`), and back navigation.
+  - Local in-folder search (preserves Global Search `Ctrl+K`), sorting by **Name** or **Modified** date (`asc` / `desc`), and empty states for empty vaults, empty folders, and no search matches.
+  - Drag-and-drop moves onto folder cards and breadcrumbs, plus folder/note context menus and inline rename.
+- **Unified Hybrid Storage & Local Asset Library (Desktop):** Extends Cloud Workspace with a device-local asset library (`src-tauri/src/local_assets.rs`, `src/stores/useLocalAssetsStore.ts`).
+  - **Cloud Synced:** Markdown/plain-text/code/canvas notes, tasks, calendar, habits, skills, and focus sessions continue syncing via Dexie/Supabase.
+  - **Local Only:** Images, screenshots, PDFs, Office docs, datasets, archives, model weights, and general binaries stay directly on disk and are never automatically uploaded to Supabase or Google Drive.
+  - **Hybrid References:** Cloud notes reference local files via portable `nexus-asset://<id>` URIs without embedding Base64 blobs or machine-specific absolute paths.
+  - Unified explorer displays cloud notes and local files in the same logical folder with `All` / `Cloud` / `Local` filtering, lazy image thumbnails, `Local` and `Missing` indicators, smart import auto-routing, OS file drag-and-drop, and safe external-app opening (executable extensions blocked).
+- **Clipboard Image Paste (`Ctrl+V`):** Pasting screenshots/images into Markdown notes on Desktop Cloud Workspace saves the binary image locally under `clipboard/YYYY-MM/`, inserts a portable `![name](nexus-asset://<id>)` reference, and renders inline on the current device. Devices without the local file display a non-breaking placeholder (with manual **Relink** on Desktop).
+- **Lazy-Loaded Offline PDF Viewer (`pdfjs-dist`):** Integrated 100% offline PDF reader code-split into a lazy chunk (`LocalPdfViewer-*.js`) with bundled local worker, page navigation, zoom, embedded text search, and persisted last-viewed page per asset.
+- **Integrated File Preview Modal (`LocalAssetViewerModal.tsx`):** Zoomable image preview, offline PDF viewer, bounded UTF-8 text preview (5 MB cap), and safe external-app handoff for unsupported binaries.
+- **Storage Management Settings (`Settings -> Storage Management`):** Displays the local asset directory (change / open in file manager), storage usage, missing-file verification & per-file relinking, default file storage policies, cloud sync ownership notice, local asset directory backup, and opt-in combined `.zip` export (`workspace-notes.json` + local assets + manifest).
+
+## UI Improvements
+
+- Added a **Back to folder** button in the editor top bar showing the containing folder name (or `Vault`) and restoring the previous folder on return.
+- Synchronized the active folder between the collapsible Vault sidebar (`FolderTree`) and the main Visual Folder Explorer, highlighting the active folder and allowing the `Vault` title to jump back to root overview.
+- Removed the `GraduationCap` icon and `"Link to Skill"` hover/context-menu action from the Notes/Vault folder tree to reclaim horizontal space for folder names. Underlying `skill_id` relationships, passive dot indicator, database schema, and the Skills module remain intact.
+- Long folder names in the Vault tree now truncate with an ellipsis (`title` tooltip shows the full name on hover).
+
+## Bug Fixes
+
+- Added `"opener:allow-default-urls"` to `src-tauri/capabilities/default.json` so Desktop Google OAuth properly opens `https://` sign-in URLs in the system browser.
+- Preserved non-`Error` string rejections from Tauri IPC in `src/platform/desktop.ts` and `src/stores/useAuthStore.ts` instead of masking them as `"Google sign-in failed."`.
+- Fixed **Sign in with Google** in Settings silently redirecting back to Home when inside a Desktop Local Workspace (`SettingsPage.tsx` now switches out of the local workspace before navigating to `/login`).
+
+## Storage & Portability Improvements
+
+- Device-local asset registry persisted separately per `${workspaceMode}:${accountId ?? 'offline'}` scope (strictly isolated across accounts and workspaces; zero writes to Supabase or Dexie sync outbox).
+- Portable `.nexus-assets/manifest.json` written atomically inside the asset directory with forward-slash relative paths so libraries can be moved across drives or between Windows and Ubuntu without losing asset IDs.
+- Strict Rust relative-path validation preventing path traversal (`..`), absolute paths, drive prefixes, and null bytes, plus symlink skipping during scans and backups.
+
+## Upgrade Compatibility
+
+- Preserves application identifiers (`com.minh.nexus` on Desktop, `com.minh.vault` on Android), installation paths, IndexedDB databases (`nexus_db`), cloud sync state, local workspaces, local asset directories, user settings, and existing notes/attachments.
+
+## Known Limitations
+
+- Windows desktop binaries are currently unsigned (SmartScreen prompt may appear on first install).
+- Local binary assets are intentionally not synchronized across devices; Web/Android and other Desktop devices show a clear placeholder where local files are unavailable.
+- PDF text search searches embedded text layers only (scanned image-only PDFs without OCR are not searchable).
+- Existing `npm audit` upstream advisories via `remark-math`/`rehype-katex` remain unchanged.
+
+---
+
 # Nexus Release Notes — v2.1.0 Desktop Extension (Release Candidate)
 
 ## Desktop Extension Summary (Phases 0–5)

@@ -116,6 +116,7 @@ export interface MarkdownEditorProps {
   onTogglePreview: () => void;
   onEditDiagram?: (request: DiagramEditRequest) => void;
   onCreateTaskFromSelection?: (selectedText: string) => Promise<void> | void;
+  onPasteImage?: (file: File) => Promise<void> | void;
   onHistoryChange?: (state: { canUndo: boolean; canRedo: boolean }) => void;
 }
 
@@ -601,6 +602,7 @@ export const MarkdownEditor = forwardRef<
     onTogglePreview,
     onEditDiagram,
     onCreateTaskFromSelection,
+    onPasteImage,
     onHistoryChange,
     searchJump,
   },
@@ -622,6 +624,7 @@ export const MarkdownEditor = forwardRef<
   const onTogglePreviewRef = useRef(onTogglePreview);
   const onEditDiagramRef = useRef(onEditDiagram);
   const onHistoryChangeRef = useRef(onHistoryChange);
+  const onPasteImageRef = useRef(onPasteImage);
   const notesRef = useRef(notes);
   const foldersRef = useRef(folders);
   const lastEmittedRef = useRef(value);
@@ -631,6 +634,7 @@ export const MarkdownEditor = forwardRef<
   onTogglePreviewRef.current = onTogglePreview;
   onEditDiagramRef.current = onEditDiagram;
   onHistoryChangeRef.current = onHistoryChange;
+  onPasteImageRef.current = onPasteImage;
   notesRef.current = notes;
   foldersRef.current = folders;
 
@@ -862,6 +866,25 @@ export const MarkdownEditor = forwardRef<
           indentWithTab,
           ...defaultKeymap,
         ]),
+        EditorView.domEventHandlers({
+          paste: (event) => {
+            const handler = onPasteImageRef.current;
+            if (!handler) return false;
+            const items = event.clipboardData?.items;
+            if (!items) return false;
+            for (const item of Array.from(items)) {
+              if (item.kind === 'file' && item.type.startsWith('image/')) {
+                const file = item.getAsFile();
+                if (file) {
+                  event.preventDefault();
+                  void handler(file);
+                  return true;
+                }
+              }
+            }
+            return false;
+          },
+        }),
         EditorView.updateListener.of((update) => {
           if (update.selectionSet || update.docChanged) {
             const { from, to } = update.state.selection.main;

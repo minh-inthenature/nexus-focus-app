@@ -59,6 +59,7 @@ import {
 import { localForceSaveNoteContent } from '@/services/storage/localWorkspace.repository';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useDriveStore } from '@/stores/useDriveStore';
+import { useLocalAssetsStore } from '@/stores/useLocalAssetsStore';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { cn } from '@/utils/cn';
 import { BacklinksPanel } from './BacklinksPanel';
@@ -118,6 +119,7 @@ export interface NoteEditorWorkspaceProps {
   splitViewOpen?: boolean;
   onToggleSplitView?: () => void;
   onClosePane?: () => void;
+  onBackToFolder?: () => void;
 }
 
 const AUTOSAVE_DEBOUNCE_MS = 450;
@@ -135,6 +137,7 @@ export function NoteEditorWorkspace({
   splitViewOpen = false,
   onToggleSplitView,
   onClosePane,
+  onBackToFolder,
 }: NoteEditorWorkspaceProps) {
   const {
     notes,
@@ -436,6 +439,23 @@ export function NoteEditorWorkspace({
     }
   };
 
+  const handlePasteImage = async (file: File) => {
+    const platform = getPlatform();
+    const workspaceMode = useWorkspaceStore.getState().mode;
+    if (workspaceMode === 'cloud' && platform.desktop?.localAssets) {
+      const { markdown } = await useLocalAssetsStore
+        .getState()
+        .saveClipboardImage(file, note.folderId ?? null);
+      editorRef.current?.insertText(`\n${markdown}\n`);
+      return;
+    }
+    const saved = await attachmentService.saveAttachment(file, note.id);
+    editorRef.current?.insertText(
+      `\n![${saved.fileName}](nexus-attachment://${saved.id})\n`,
+    );
+    await refreshAttachments();
+  };
+
   const handleOpenWikiLink = async (target: string) => {
     await flushPendingSave();
     const resolution = resolveWikiLinkTargets(target);
@@ -531,6 +551,7 @@ export function NoteEditorWorkspace({
         splitViewOpen={splitViewOpen}
         onToggleSplitView={pane === 'left' ? onToggleSplitView : undefined}
         onClosePane={onClosePane}
+        onBackToFolder={pane === 'left' ? onBackToFolder : undefined}
         onToggleExplorer={toggleExplorer}
         onToggleMobileExplorer={toggleMobileExplorer}
         onToggleMetadataPanel={toggleMetadataPanel}
@@ -790,6 +811,7 @@ export function NoteEditorWorkspace({
                     setEditingDiagram({ mode: 'edit', ...request })
                   }
                   onCreateTaskFromSelection={handleCreateTaskFromSelection}
+                  onPasteImage={handlePasteImage}
                 />
               ) : (
                 <MarkdownPreview

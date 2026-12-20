@@ -3,6 +3,7 @@ import { NoteDraftConflict } from './NoteDraftConflict';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -73,6 +74,7 @@ export interface NoteTopBarProps {
   splitViewOpen?: boolean;
   onToggleSplitView?: () => void;
   onClosePane?: () => void;
+  onBackToFolder?: () => void;
   hideExplorerToggle?: boolean;
   pane: 'left' | 'right';
 }
@@ -108,6 +110,7 @@ export function NoteTopBar({
   splitViewOpen = false,
   onToggleSplitView,
   onClosePane,
+  onBackToFolder,
   hideExplorerToggle = false,
   pane,
 }: NoteTopBarProps) {
@@ -218,6 +221,27 @@ export function NoteTopBar({
                 )}
               </button>
             </>
+          ) : null}
+
+          {onBackToFolder && !isFullscreen ? (
+            <button
+              type="button"
+              onClick={onBackToFolder}
+              title={`Back to ${
+                note.folderId
+                  ? folders.find((f) => f.id === note.folderId)?.name ?? 'folder'
+                  : 'Vault'
+              }`}
+              aria-label="Back to folder"
+              className="inline-flex h-7 max-w-36 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground cursor-pointer"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                {note.folderId
+                  ? folders.find((f) => f.id === note.folderId)?.name ?? 'Folder'
+                  : 'Vault'}
+              </span>
+            </button>
           ) : null}
 
           <input

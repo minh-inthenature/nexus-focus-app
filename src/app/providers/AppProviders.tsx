@@ -22,6 +22,7 @@ import { useAppStore } from '@/stores/useAppStore';
 import { useDesktopSettingsStore } from '@/stores/useDesktopSettingsStore';
 import { useDriveStore } from '@/stores/useDriveStore';
 import { useGoogleCalendarStore } from '@/stores/useGoogleCalendarStore';
+import { useLocalAssetsStore } from '@/stores/useLocalAssetsStore';
 import { useSyncStore } from '@/stores/useSyncStore';
 import {
   isLocalWorkspaceActive,
@@ -354,6 +355,14 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
       void syncGoogleCalendar();
     }
   }, [workspaceMode, userId, isolatedUserId, calendarStatus, syncGoogleCalendar]);
+
+  useEffect(() => {
+    const accountId = workspaceMode === 'local' ? activeLocalWorkspaceId : userId ?? null;
+    useLocalAssetsStore.getState().setActiveScope(workspaceMode, accountId);
+    if (getPlatform().desktop?.localAssets && useLocalAssetsStore.getState().rootDir) {
+      void useLocalAssetsStore.getState().verifyAssets();
+    }
+  }, [workspaceMode, userId, activeLocalWorkspaceId]);
 
   useEffect(() => {
     if (workspaceMode === 'local') {

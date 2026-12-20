@@ -289,7 +289,11 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
       set({
         isSigningIn: false,
         error:
-          err instanceof Error ? err.message : 'Google sign-in failed.',
+          err instanceof Error
+            ? err.message
+            : typeof err === 'string' && err.trim()
+              ? err
+              : 'Google sign-in failed.',
       });
     }
   },

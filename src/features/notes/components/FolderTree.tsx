@@ -10,9 +10,7 @@ import {
 import { createPortal } from 'react-dom';
 import {
   AlignLeft,
-  ArrowLeft,
   Calendar,
-  Check,
   ChevronDown,
   ChevronRight,
   FileCode2,
@@ -22,7 +20,6 @@ import {
   FolderOpen,
   FolderPlus,
   FolderSearch,
-  GraduationCap,
   MoreHorizontal,
   Pencil,
   Shapes,
@@ -51,8 +48,10 @@ export interface FolderTreeProps {
   activeNoteId: string | null;
   expandedFolderIds: readonly string[];
   isolatedFolderId?: string | null;
+  selectedFolderId?: string | null;
   onToggleFolder: (folderId: string) => void;
   onIsolateFolder?: (folderId: string | null) => void;
+  onSelectFolder?: (folderId: string | null) => void;
   onSelectNote: (noteId: string) => void;
   onOpenInSplitView?: (noteId: string) => void;
   onCreateNote: (folderId: string | null) => void;
@@ -105,8 +104,10 @@ export const FolderTree = memo(function FolderTree({
   activeNoteId,
   expandedFolderIds,
   isolatedFolderId,
+  selectedFolderId,
   onToggleFolder,
   onIsolateFolder,
+  onSelectFolder,
   onSelectNote,
   onOpenInSplitView,
   onCreateNote,
@@ -127,7 +128,6 @@ export const FolderTree = memo(function FolderTree({
     folder: FolderRecord;
     x: number;
     y: number;
-    view: 'actions' | 'link-skill';
   } | null>(null);
   const folderMenuRef = useRef<HTMLDivElement | null>(null);
   const [folderMenuCoords, setFolderMenuCoords] = useState<{
@@ -140,7 +140,6 @@ export const FolderTree = memo(function FolderTree({
 
   const skills = useSkillStore((s) => s.skills);
   const loadSkills = useSkillStore((s) => s.loadSkills);
-  const linkFolderToSkill = useSkillStore((s) => s.linkFolderToSkill);
 
   useEffect(() => {
     void loadSkills();
@@ -408,12 +407,12 @@ export const FolderTree = memo(function FolderTree({
               folder,
               x: e.clientX,
               y: e.clientY,
-              view: 'actions',
             });
           }}
           style={{ paddingLeft: `${depth * 14 + 4}px` }}
           className={cn(
-            'group flex items-start justify-between gap-1 rounded-md py-1.5 pr-1 transition-colors hover:bg-accent/60',
+            'group flex items-center justify-between gap-1 rounded-md py-1.5 pr-1 transition-colors hover:bg-accent/60',
+            selectedFolderId === folder.id && 'bg-accent/70 text-foreground',
             isDragTarget && 'bg-accent ring-1 ring-ring',
           )}
         >
@@ -434,35 +433,39 @@ export const FolderTree = memo(function FolderTree({
             <>
               <button
                 type="button"
-                onClick={() => onToggleFolder(folder.id)}
+                onClick={() => {
+                  onToggleFolder(folder.id);
+                  onSelectFolder?.(folder.id);
+                }}
                 aria-expanded={isExpanded}
-                className="flex min-w-0 flex-1 items-start gap-1.5 text-left cursor-pointer"
+                className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
               >
                 {isExpanded ? (
                   <ChevronDown
-                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground [.forest_&]:text-[#6E7D76]"
+                    className="h-3.5 w-3.5 shrink-0 text-muted-foreground [.forest_&]:text-[#6E7D76]"
                     aria-hidden="true"
                   />
                 ) : (
                   <ChevronRight
-                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground [.forest_&]:text-[#6E7D76]"
+                    className="h-3.5 w-3.5 shrink-0 text-muted-foreground [.forest_&]:text-[#6E7D76]"
                     aria-hidden="true"
                   />
                 )}
                 {isExpanded ? (
                   <FolderOpen
-                    className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground [.forest_&]:text-[#6E9E88]"
+                    className="h-4 w-4 shrink-0 text-muted-foreground [.forest_&]:text-[#6E9E88]"
                     aria-hidden="true"
                   />
                 ) : (
                   <Folder
-                    className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground [.forest_&]:text-[#6E9E88]/85"
+                    className="h-4 w-4 shrink-0 text-muted-foreground [.forest_&]:text-[#6E9E88]/85"
                     aria-hidden="true"
                   />
                 )}
                 <span
+                  title={folder.name}
                   className={cn(
-                    'min-w-0 flex-1 whitespace-normal break-words leading-snug',
+                    'min-w-0 flex-1 truncate leading-snug',
                     depth === 0
                       ? 'text-[14px] font-semibold tracking-[-0.01em] text-foreground [.forest_&]:text-[#F0F4F2]'
                       : 'text-[13.5px] font-medium text-sidebar-foreground/90 [.forest_&]:text-[#D5DDD9]',
@@ -481,7 +484,7 @@ export const FolderTree = memo(function FolderTree({
                         <span
                           title={`Linked to skill: ${linkedSkill.name}`}
                           className={cn(
-                            'mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full',
+                            'h-1.5 w-1.5 shrink-0 rounded-full',
                             colorMeta.dotClass,
                           )}
                         />
@@ -490,25 +493,7 @@ export const FolderTree = memo(function FolderTree({
                   : null}
               </button>
 
-              <div className="mt-0.5 hidden shrink-0 items-center gap-0.5 group-hover:flex">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    setFolderMenu({
-                      folder,
-                      x: rect.left,
-                      y: rect.bottom + 4,
-                      view: 'link-skill',
-                    });
-                  }}
-                  title="Link to Skill"
-                  aria-label={`Link ${folder.name} to Skill`}
-                  className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-background/60 hover:text-[#6E9E88] cursor-pointer"
-                >
-                  <GraduationCap className="h-3 w-3" aria-hidden="true" />
-                </button>
+              <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
                 <button
                   type="button"
                   onClick={() => onCreateNote(folder.id)}
@@ -708,9 +693,8 @@ export const FolderTree = memo(function FolderTree({
               onContextMenu={(e) => e.preventDefault()}
               className="fixed z-[90] w-56 rounded-lg border border-[#1E2623] bg-[#0D1210] p-1.5 text-[13px] text-[#E4E8E6] shadow-[0_12px_32px_rgba(0,0,0,0.55)] select-none"
             >
-              {folderMenu.view === 'actions' ? (
-                <div className="space-y-0.5">
-                  {onIsolateFolder ? (
+              <div className="space-y-0.5">
+                {onIsolateFolder ? (
                     <button
                       type="button"
                       role="menuitem"
@@ -802,29 +786,6 @@ export const FolderTree = memo(function FolderTree({
                     <span>Rename Folder</span>
                   </button>
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() =>
-                      setFolderMenu((prev) =>
-                        prev ? { ...prev, view: 'link-skill' } : null,
-                      )
-                    }
-                    className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] text-[#E4E8E6] transition-colors hover:bg-white/[0.06] cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <GraduationCap
-                        className="h-3.5 w-3.5 shrink-0 text-[#8E9B95]"
-                        aria-hidden="true"
-                      />
-                      <span>Link to Skill</span>
-                    </span>
-                    <ChevronRight
-                      className="h-3.5 w-3.5 shrink-0 text-[#7E8B85]"
-                      aria-hidden="true"
-                    />
-                  </button>
-
                   <div className="my-1 h-px bg-[#1E2623]" role="separator" />
 
                   <button
@@ -841,83 +802,6 @@ export const FolderTree = memo(function FolderTree({
                     <span>Delete Folder</span>
                   </button>
                 </div>
-              ) : (
-                <div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setFolderMenu((prev) =>
-                        prev ? { ...prev, view: 'actions' } : null,
-                      )
-                    }
-                    className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs font-medium text-[#8E9B95] transition-colors hover:bg-white/[0.06] hover:text-[#E4E8E6] cursor-pointer"
-                  >
-                    <ArrowLeft
-                      className="h-3.5 w-3.5 shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">
-                      Link &ldquo;{folderMenu.folder.name}&rdquo; to Skill
-                    </span>
-                  </button>
-                  <div className="my-1 h-px bg-[#1E2623]" role="separator" />
-                  <div className="max-h-56 space-y-0.5 overflow-y-auto">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        const fId = folderMenu.folder.id;
-                        setFolderMenu(null);
-                        void linkFolderToSkill(fId, null);
-                      }}
-                      className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] text-[#E4E8E6] transition-colors hover:bg-white/[0.06] cursor-pointer"
-                    >
-                      <span className="truncate text-[#8E9B95]">
-                        No Skill (Unlink)
-                      </span>
-                      {!folderMenu.folder.skill_id ? (
-                        <Check className="h-3.5 w-3.5 shrink-0 text-[#6FA38C]" />
-                      ) : null}
-                    </button>
-                    {skills.length === 0 ? (
-                      <p className="px-2.5 py-1.5 text-xs text-[#7E8B85]">
-                        No skills created yet.
-                      </p>
-                    ) : (
-                      skills.map((skill) => {
-                        const colorMeta = getSkillColorMeta(skill.color);
-                        const linked = folderMenu.folder.skill_id === skill.id;
-                        return (
-                          <button
-                            key={skill.id}
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              const fId = folderMenu.folder.id;
-                              setFolderMenu(null);
-                              void linkFolderToSkill(fId, skill.id);
-                            }}
-                            className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] text-[#E4E8E6] transition-colors hover:bg-white/[0.06] cursor-pointer"
-                          >
-                            <span className="flex min-w-0 items-center gap-2">
-                              <span
-                                className={cn(
-                                  'h-2 w-2 shrink-0 rounded-full',
-                                  colorMeta.dotClass,
-                                )}
-                              />
-                              <span className="truncate">{skill.name}</span>
-                            </span>
-                            {linked ? (
-                              <Check className="h-3.5 w-3.5 shrink-0 text-[#6FA38C]" />
-                            ) : null}
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-              )}
             </div>,
             document.body,
           )

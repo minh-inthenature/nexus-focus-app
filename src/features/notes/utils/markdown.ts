@@ -10,6 +10,7 @@ export interface MarkdownMetrics {
 }
 
 const ATTACHMENT_URI_RE = /nexus-attachment:\/\/([a-zA-Z0-9-]+)/g;
+const LOCAL_ASSET_URI_RE = /nexus-asset:\/\/([a-zA-Z0-9-]+)/g;
 const WIKI_LINK_RE = /\[\[([^[\]\n|]+?)(?:\|([^[\]\n]+?))?\]\]/g;
 const TAG_RE = /(^|[\s(])#([a-zA-Z][a-zA-Z0-9_/-]*)/gm;
 
@@ -151,6 +152,20 @@ export function extractAttachmentIds(markdown: string): string[] {
   ATTACHMENT_URI_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = ATTACHMENT_URI_RE.exec(markdown)) !== null) {
+    const id = match[1];
+    if (id) seen.add(id);
+  }
+  return Array.from(seen);
+}
+
+/**
+ * Extracts unique `nexus-asset://<id>` local asset identifiers referenced in Markdown.
+ */
+export function extractLocalAssetIds(markdown: string): string[] {
+  const seen = new Set<string>();
+  LOCAL_ASSET_URI_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = LOCAL_ASSET_URI_RE.exec(markdown)) !== null) {
     const id = match[1];
     if (id) seen.add(id);
   }

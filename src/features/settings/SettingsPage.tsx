@@ -26,6 +26,7 @@ import { useAuthStore } from '@/stores/useAuthStore';
 import { useDriveStore } from '@/stores/useDriveStore';
 import { useGoogleCalendarStore } from '@/stores/useGoogleCalendarStore';
 import { useSyncStore } from '@/stores/useSyncStore';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import type { ThemePreference } from '@/types/theme';
 import { cn } from '@/utils/cn';
 import { getIntegrationConfigStatus } from '@/utils/env';
@@ -41,6 +42,7 @@ import {
 } from '@/utils/notifications';
 import { DataBackupSection } from './components/DataBackupSection';
 import { DesktopSettingsSection } from './components/DesktopSettingsSection';
+import { StorageManagementSection } from './components/StorageManagementSection';
 
 interface ThemeOption {
   readonly value: ThemePreference;
@@ -103,6 +105,13 @@ export function SettingsPage() {
   const localMode = useAuthStore((state) => state.localMode);
   const signOut = useAuthStore((state) => state.signOut);
   const exitLocalMode = useAuthStore((state) => state.exitLocalMode);
+  const workspaceMode = useWorkspaceStore((state) => state.mode);
+  const activeLocalWorkspace = useWorkspaceStore(
+    (state) => state.activeLocalWorkspace,
+  );
+  const switchToCloudWorkspace = useWorkspaceStore(
+    (state) => state.switchToCloudWorkspace,
+  );
 
   const driveConnection = useDriveStore((state) => state.connection);
   const driveBusy = useDriveStore((state) => state.busyAction);
@@ -191,7 +200,10 @@ export function SettingsPage() {
     }
   };
 
-  const handleGoToSignIn = () => {
+  const handleGoToSignIn = async () => {
+    if (workspaceMode === 'local' && activeLocalWorkspace !== null) {
+      await switchToCloudWorkspace();
+    }
     exitLocalMode();
     navigate('/login');
   };
@@ -305,7 +317,7 @@ export function SettingsPage() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={handleGoToSignIn}
+                  onClick={() => void handleGoToSignIn()}
                 >
                   <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Sign in with Google</span>
@@ -638,6 +650,9 @@ export function SettingsPage() {
           </div>
         </div>
       </section>
+
+      {/* Hybrid Storage Management */}
+      <StorageManagementSection />
 
       {/* Data Backup & Recovery */}
       <DataBackupSection />

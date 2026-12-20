@@ -56,8 +56,13 @@ export const MARKDOWN_SANITIZE_SCHEMA: SanitizeSchema = {
       'nexus-wikilink',
       'nexus-tag',
       'nexus-attachment',
+      'nexus-asset',
     ],
-    src: [...(defaultSchema.protocols?.src ?? []), 'nexus-attachment'],
+    src: [
+      ...(defaultSchema.protocols?.src ?? []),
+      'nexus-attachment',
+      'nexus-asset',
+    ],
   },
   attributes: {
     ...baseAttributes,

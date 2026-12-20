@@ -6,6 +6,10 @@ import type {
   DesktopOAuthPath,
   DesktopShortcutBindingResult,
   DesktopShortcutConfig,
+  LocalAssetBackupResultDto,
+  LocalAssetFileMetaDto,
+  LocalAssetScanResultDto,
+  LocalAssetStatDto,
   LocalAttachmentDataDto,
   LocalAttachmentMetaDto,
   LocalBackupEntry,
@@ -96,7 +100,13 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
   const openExternalUrl = async (url: string): Promise<void> => {
     if (!isAllowedExternalUrl(url)) return;
     const { openUrl } = await import('@tauri-apps/plugin-opener');
-    await openUrl(url);
+    try {
+      await openUrl(url);
+    } catch (err) {
+      throw err instanceof Error
+        ? err
+        : new Error(typeof err === 'string' && err ? err : 'Failed to open external URL.');
+    }
   };
 
   return {
@@ -681,6 +691,148 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
           await invoke('local_workspace_delete_entity', { table, id });
         },
       },
+      localAssets: {
+        async getDefaultDir(): Promise<string> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          try {
+            return await invoke<string>('local_assets_get_default_dir');
+          } catch (err) {
+            throw err instanceof Error
+              ? err
+              : new Error(typeof err === 'string' && err ? err : 'Failed to resolve local assets directory.');
+          }
+        },
+        async importFile(params): Promise<LocalAssetFileMetaDto> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          try {
+            return await invoke<LocalAssetFileMetaDto>('local_assets_import_file', {
+              rootDir: params.rootDir,
+              sourcePath: params.sourcePath,
+              targetSubdir: params.targetSubdir,
+              suggestedName: params.suggestedName ?? null,
+            });
+          } catch (err) {
+            throw err instanceof Error
+              ? err
+              : new Error(typeof err === 'string' && err ? err : 'Failed to import local asset file.');
+          }
+        },
+        async saveBytes(params): Promise<LocalAssetFileMetaDto> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          try {
+            return await invoke<LocalAssetFileMetaDto>('local_assets_save_bytes', {
+              rootDir: params.rootDir,
+              targetSubdir: params.targetSubdir,
+              fileName: params.fileName,
+              bytes: Array.from(params.bytes),
+            });
+          } catch (err) {
+            throw err instanceof Error
+              ? err
+              : new Error(typeof err === 'string' && err ? err : 'Failed to save local asset.');
+          }
+        },
+        async readBytes(params): Promise<Uint8Array> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          try {
+            const raw = await invoke<number[]>('local_assets_read_bytes', {
+              rootDir: params.rootDir,
+              relativePath: params.relativePath,
+              maxBytes: params.maxBytes ?? null,
+            });
+            return new Uint8Array(raw);
+          } catch (err) {
+            throw err instanceof Error
+              ? err
+              : new Error(typeof err === 'string' && err ? err : 'Failed to read local asset.');
+          }
+        },
+        async statBatch(rootDir, relativePaths): Promise<LocalAssetStatDto[]> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          try {
+            return await invoke<LocalAssetStatDto[]>('local_assets_stat_batch', {
+              rootDir,
+              relativePaths: [...relativePaths],
+            });
+          } catch (err) {
+            throw err instanceof Error
+              ? err
+              : new Error(typeof err === 'string' && err ? err : 'Failed to verify local assets.');
+          }
+        },
+        async scanDirectory(rootDir): Promise<LocalAssetScanResultDto> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          try {
+            return await invoke<LocalAssetScanResultDto>('local_assets_scan_directory', {
+              rootDir,
+            });
+          } catch (err) {
+            throw err instanceof Error
+              ? err
+              : new Error(typeof err === 'string' && err ? err : 'Failed to scan local asset directory.');
+          }
+        },
+        async writeManifest(rootDir, manifestJson): Promise<void> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          try {
+            await invoke('local_assets_write_manifest', { rootDir, manifestJson });
+          } catch (err) {
+            throw err instanceof Error
+              ? err
+              : new Error(typeof err === 'string' && err ? err : 'Failed to write asset manifest.');
+          }
+        },
+        async rename(params): Promise<LocalAssetFileMetaDto> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          try {
+            return await invoke<LocalAssetFileMetaDto>('local_assets_rename', {
+              rootDir: params.rootDir,
+              oldRelativePath: params.oldRelativePath,
+              newFileName: params.newFileName,
+            });
+          } catch (err) {
+            throw err instanceof Error
+              ? err
+              : new Error(typeof err === 'string' && err ? err : 'Failed to rename local asset.');
+          }
+        },
+        async delete(rootDir, relativePath): Promise<void> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          try {
+            await invoke('local_assets_delete', { rootDir, relativePath });
+          } catch (err) {
+            throw err instanceof Error
+              ? err
+              : new Error(typeof err === 'string' && err ? err : 'Failed to delete local asset.');
+          }
+        },
+        async openExternal(rootDir, relativePath): Promise<void> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          try {
+            await invoke('local_assets_open_external', { rootDir, relativePath });
+          } catch (err) {
+            throw err instanceof Error
+              ? err
+              : new Error(typeof err === 'string' && err ? err : 'Failed to open local asset.');
+          }
+        },
+        async backupDirectory(
+          rootDir,
+          destDir,
+        ): Promise<LocalAssetBackupResultDto> {
+          const { invoke } = await import('@tauri-apps/api/core');
+          try {
+            return await invoke<LocalAssetBackupResultDto>('local_assets_backup_directory', {
+              rootDir,
+              destDir,
+            });
+          } catch (err) {
+            throw err instanceof Error
+              ? err
+              : new Error(typeof err === 'string' && err ? err : 'Failed to back up local asset directory.');
+          }
+        },
+      },
     },
     filesystem: {
       async saveFile(options: SaveFileOptions): Promise<SaveFileResult> {
@@ -810,6 +962,17 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
 
         await walk(selected, [], 0);
         return collected;
+      },
+
+      async pickFilePaths(options): Promise<string[]> {
+        const { open } = await import('@tauri-apps/plugin-dialog');
+        const selected = await open({
+          multiple: options?.multiple ?? true,
+          directory: false,
+          ...(options?.title ? { title: options.title } : {}),
+        });
+        if (!selected) return [];
+        return Array.isArray(selected) ? selected : [selected];
       },
 
       async pickDirectoryPath(title?: string): Promise<string | null> {

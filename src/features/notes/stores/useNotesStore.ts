@@ -31,6 +31,12 @@ import {
   type TagWithCount,
 } from '@/services';
 
+import type {
+  FolderExplorerSortBy,
+  FolderExplorerSortDir,
+  FolderExplorerViewMode,
+} from '@/features/notes/utils/folderExplorer';
+
 export type SaveStatus = 'saved' | 'saving' | 'unsaved' | 'error';
 export type EditorMode = 'edit' | 'preview';
 export type EditorPane = 'left' | 'right';
@@ -42,6 +48,7 @@ export interface WikiLinkResolution {
 
 const FOLDER_FILTER_STORAGE_KEY = 'nexus_vault_folder_filter';
 export const ISOLATED_FOLDER_STORAGE_KEY = 'nexus_vault_isolated_folder_id';
+export const CURRENT_FOLDER_STORAGE_KEY = 'nexus_vault_current_folder_id';
 export const QUICK_NOTE_UNCATEGORIZED_SENTINEL = '__uncategorized__';
 
 function loadFolderSelection(key: string): string | null {
@@ -85,6 +92,7 @@ function collectFolderAndAncestors(
 export interface TargetFolderResolutionState {
   readonly isolatedFolderId: string | null;
   readonly selectedFolderFilterId: string | null;
+  readonly currentFolderId?: string | null;
   readonly activeNoteId: string | null;
   readonly secondaryNoteId: string | null;
   readonly splitViewOpen: boolean;
@@ -98,7 +106,8 @@ export interface TargetFolderResolutionState {
  * 1. Currently isolated folder in the Vault sidebar (`isolatedFolderId`)
  * 2. Active folder filter dropdown (`selectedFolderFilterId`)
  * 3. Folder of the currently open note (`activeNote?.folderId`)
- * 4. `null` (`Uncategorized`)
+ * 4. Active folder in the visual folder explorer (`currentFolderId`)
+ * 5. `null` (`Uncategorized`)
  */
 export function resolveTargetFolderId(
   state: TargetFolderResolutionState,
@@ -124,6 +133,10 @@ export function resolveTargetFolderId(
     }
   }
 
+  if (folderExists(state.currentFolderId)) {
+    return state.currentFolderId;
+  }
+
   return null;
 }
 
@@ -146,6 +159,10 @@ interface NotesStoreState {
   metadataPanelCollapsed: boolean;
   expandedFolderIds: string[];
   isolatedFolderId: string | null;
+  currentFolderId: string | null;
+  folderExplorerViewMode: FolderExplorerViewMode;
+  folderExplorerSortBy: FolderExplorerSortBy;
+  folderExplorerSortDir: FolderExplorerSortDir;
   searchQuery: string;
   selectedTag: string | null;
   selectedFolderFilterId: string | null;
@@ -176,6 +193,12 @@ interface NotesStoreState {
   toggleFolderExpanded: (folderId: string) => void;
   expandFolder: (folderId: string) => void;
   setIsolatedFolderId: (folderId: string | null) => void;
+  setCurrentFolderId: (folderId: string | null) => void;
+  setFolderExplorerViewMode: (mode: FolderExplorerViewMode) => void;
+  setFolderExplorerSort: (
+    sortBy: FolderExplorerSortBy,
+    sortDir?: FolderExplorerSortDir,
+  ) => void;
   getCurrentTargetFolderId: () => string | null;
   setSearchQuery: (query: string) => void;
   setSelectedTag: (tag: string | null) => void;
@@ -230,6 +253,12 @@ export const useNotesStore = create<NotesStoreState>()(
       metadataPanelCollapsed: false,
       expandedFolderIds: [],
       isolatedFolderId: loadFolderSelection(ISOLATED_FOLDER_STORAGE_KEY),
+      currentFolderId:
+        loadFolderSelection(CURRENT_FOLDER_STORAGE_KEY) ??
+        loadFolderSelection(ISOLATED_FOLDER_STORAGE_KEY),
+      folderExplorerViewMode: 'grid',
+      folderExplorerSortBy: 'name',
+      folderExplorerSortDir: 'asc',
       searchQuery: '',
       selectedTag: null,
       selectedFolderFilterId: loadFolderSelection(FOLDER_FILTER_STORAGE_KEY),
@@ -387,18 +416,57 @@ export const useNotesStore = create<NotesStoreState>()(
 
       setIsolatedFolderId: (folderId) => {
         saveFolderSelection(ISOLATED_FOLDER_STORAGE_KEY, folderId);
+        saveFolderSelection(CURRENT_FOLDER_STORAGE_KEY, folderId);
         set((state) => {
           if (!folderId) {
-            return { isolatedFolderId: null };
+            return { isolatedFolderId: null, currentFolderId: null };
           }
           const toAdd = collectFolderAndAncestors(state.folders, folderId);
           const merged = new Set([...state.expandedFolderIds, folderId, ...toAdd]);
           return {
             isolatedFolderId: folderId,
+            currentFolderId: folderId,
             expandedFolderIds: Array.from(merged),
           };
         });
       },
+
+      setCurrentFolderId: (folderId) => {
+        saveFolderSelection(CURRENT_FOLDER_STORAGE_KEY, folderId);
+        set((state) => {
+          if (!folderId) {
+            return { currentFolderId: null };
+          }
+          const toAdd = collectFolderAndAncestors(state.folders, folderId);
+          const merged = new Set([...state.expandedFolderIds, folderId, ...toAdd]);
+          return {
+            currentFolderId: folderId,
+            expandedFolderIds: Array.from(merged),
+          };
+        });
+      },
+
+      setFolderExplorerViewMode: (mode) => set({ folderExplorerViewMode: mode }),
+
+      setFolderExplorerSort: (sortBy, sortDir) =>
+        set((state) => {
+          if (sortDir) {
+            return {
+              folderExplorerSortBy: sortBy,
+              folderExplorerSortDir: sortDir,
+            };
+          }
+          if (state.folderExplorerSortBy === sortBy) {
+            return {
+              folderExplorerSortDir:
+                state.folderExplorerSortDir === 'asc' ? 'desc' : 'asc',
+            };
+          }
+          return {
+            folderExplorerSortBy: sortBy,
+            folderExplorerSortDir: sortBy === 'modified' ? 'desc' : 'asc',
+          };
+        }),
 
       getCurrentTargetFolderId: () => resolveTargetFolderId(get()),
 
@@ -614,6 +682,9 @@ export const useNotesStore = create<NotesStoreState>()(
         expandedFolderIds: state.expandedFolderIds,
         defaultQuickNoteFolderId: state.defaultQuickNoteFolderId,
         lastQuickNoteFolderId: state.lastQuickNoteFolderId,
+        folderExplorerViewMode: state.folderExplorerViewMode,
+        folderExplorerSortBy: state.folderExplorerSortBy,
+        folderExplorerSortDir: state.folderExplorerSortDir,
       }),
     },
   ),
@@ -656,6 +727,12 @@ function applyVault(snapshot: Awaited<ReturnType<typeof readVault>>) {
   if (isolated && folders.length > 0 && !isolatedExists) {
     saveFolderSelection(ISOLATED_FOLDER_STORAGE_KEY, null);
   }
+  const currentFolder = state.currentFolderId;
+  const currentFolderExists =
+    currentFolder !== null && folders.some((folder) => folder.id === currentFolder);
+  if (currentFolder && folders.length > 0 && !currentFolderExists) {
+    saveFolderSelection(CURRENT_FOLDER_STORAGE_KEY, null);
+  }
   const expanded = isolated && isolatedExists
     ? Array.from(new Set([...state.expandedFolderIds, ...collectFolderAndAncestors(folders, isolated)]))
     : state.expandedFolderIds;
@@ -666,6 +743,7 @@ function applyVault(snapshot: Awaited<ReturnType<typeof readVault>>) {
     ...snapshot,
     expandedFolderIds: expanded,
     isolatedFolderId: folders.length > 0 && !isolatedExists ? null : isolated,
+    currentFolderId: folders.length > 0 && !currentFolderExists ? null : currentFolder,
     ...(secondaryWasRemoved ? {
       secondaryNoteId: null,
       splitViewOpen: false,

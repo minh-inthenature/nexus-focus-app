@@ -1,5 +1,5 @@
 import { isValidElement, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ExternalLink, FileDown, Paperclip } from 'lucide-react';
+import { ExternalLink, FileDown, HardDrive, ImageOff, Paperclip } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { getPlatform } from '@/platform';
 import 'katex/dist/katex.min.css';
@@ -15,8 +15,13 @@ import remarkMath from 'remark-math';
 import { findExcalidrawBlocks } from '@/features/notes/utils/canvasNote';
 import { attachmentService, type NoteRecord } from '@/services';
 import type { WikiLinkResolution } from '@/features/notes/stores/useNotesStore';
+import {
+  useLocalAssetsStore,
+  type LocalAssetRecord,
+} from '@/stores/useLocalAssetsStore';
 import { cn } from '@/utils/cn';
 import { InlineDiagramCard } from './InlineDiagramCard';
+import { LocalAssetViewerModal } from './LocalAssetViewerModal';
 
 export interface MarkdownPreviewProps {
   searchJump?: NoteSearchRequest;
@@ -27,7 +32,7 @@ export interface MarkdownPreviewProps {
   onEditDiagramBlock?: (blockIndex: number, rawJson: string) => void;
 }
 
-const SAFE_URL_PROTOCOLS = /^(https?:|mailto:|tel:|nexus-wikilink:|nexus-tag:|nexus-attachment:)/i;
+const SAFE_URL_PROTOCOLS = /^(https?:|mailto:|tel:|nexus-wikilink:|nexus-tag:|nexus-attachment:|nexus-asset:)/i;
 
 function safeDecodeURIComponent(value: string): string {
   try {
@@ -107,6 +112,130 @@ function transformWikiLinksAndTags(markdown: string): string {
   }
 
   return text;
+}
+
+function LocalAssetImage({
+  assetId,
+  alt,
+  onPreview,
+}: {
+  assetId: string;
+  alt?: string;
+  onPreview: (asset: LocalAssetRecord) => void;
+}) {
+  const asset = useLocalAssetsStore((s) => s.assets.find((a) => a.id === assetId));
+  const getAssetObjectUrl = useLocalAssetsStore((s) => s.getAssetObjectUrl);
+  const relinkAsset = useLocalAssetsStore((s) => s.relinkAsset);
+  const isDesktop = getPlatform().runtime.isDesktop;
+  const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setObjectUrl(null);
+    setUnavailable(false);
+
+    if (!isDesktop || !asset || asset.missing) {
+      setUnavailable(true);
+      return;
+    }
+
+    void getAssetObjectUrl(assetId).then((url) => {
+      if (!active) return;
+      if (!url) {
+        setUnavailable(true);
+      } else {
+        setObjectUrl(url);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [asset, assetId, getAssetObjectUrl, isDesktop]);
+
+  if (unavailable || !asset) {
+    return (
+      <span className="my-2 inline-flex flex-wrap items-center gap-2 rounded-md border border-dashed border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+        <ImageOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>
+          {alt || asset?.fileName || 'Local image'} —{' '}
+          {isDesktop ? 'Local file missing on disk' : 'Stored locally on desktop'}
+        </span>
+        {isDesktop && asset ? (
+          <button
+            type="button"
+            onClick={() => void relinkAsset(asset.id)}
+            className="rounded border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent cursor-pointer"
+          >
+            Relink
+          </button>
+        ) : null}
+      </span>
+    );
+  }
+
+  if (!objectUrl) {
+    return (
+      <span className="inline-block rounded bg-muted px-2 py-1 text-xs text-muted-foreground">
+        Loading local image…
+      </span>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => onPreview(asset)}
+      title={`Click to inspect ${asset.fileName} (Local Only)`}
+      className="my-3 block cursor-pointer rounded-md border border-border transition-opacity hover:opacity-95"
+    >
+      <img
+        src={objectUrl}
+        alt={alt || asset.fileName}
+        className="max-h-[480px] rounded-md object-contain"
+      />
+    </button>
+  );
+}
+
+function LocalAssetLink({
+  assetId,
+  label,
+  onPreview,
+}: {
+  assetId: string;
+  label: string;
+  onPreview: (asset: LocalAssetRecord) => void;
+}) {
+  const asset = useLocalAssetsStore((s) => s.assets.find((a) => a.id === assetId));
+  const isDesktop = getPlatform().runtime.isDesktop;
+
+  if (!isDesktop || !asset) {
+    return (
+      <span
+        title="This document is stored locally on desktop and is unavailable on this device."
+        className="inline-flex items-center gap-1 rounded border border-dashed border-border bg-muted/30 px-1.5 py-0.5 text-xs text-muted-foreground"
+      >
+        <HardDrive className="h-3 w-3 shrink-0" aria-hidden="true" />
+        <span>{label}</span>
+        <span className="text-[10px] opacity-75">
+          ({isDesktop ? 'missing local file' : 'local on desktop'})
+        </span>
+      </span>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => onPreview(asset)}
+      className="inline-flex cursor-pointer items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+    >
+      <HardDrive className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <span>{label || asset.fileName}</span>
+    </button>
+  );
 }
 
 function AttachmentImage({
@@ -253,6 +382,7 @@ export function MarkdownPreview({
     return () => { delete active.dataset.searchActive; };
   }, [content, flashing, searchJump]);
 
+  const [previewAsset, setPreviewAsset] = useState<LocalAssetRecord | null>(null);
   const transformed = useMemo(
     () => transformWikiLinksAndTags(content),
     [content],
@@ -382,6 +512,17 @@ export function MarkdownPreview({
               );
             }
 
+            if (href?.startsWith('nexus-asset://')) {
+              const id = href.slice('nexus-asset://'.length);
+              return (
+                <LocalAssetLink
+                  assetId={id}
+                  label={String(children || 'Local file')}
+                  onPreview={setPreviewAsset}
+                />
+              );
+            }
+
             if (href?.startsWith('nexus-attachment://')) {
               const id = href.slice('nexus-attachment://'.length);
               return (
@@ -404,6 +545,16 @@ export function MarkdownPreview({
             );
           },
           img: ({ src, alt }) => {
+            if (src?.startsWith('nexus-asset://')) {
+              const id = src.slice('nexus-asset://'.length);
+              return (
+                <LocalAssetImage
+                  assetId={id}
+                  alt={alt}
+                  onPreview={setPreviewAsset}
+                />
+              );
+            }
             if (src?.startsWith('nexus-attachment://')) {
               const id = src.slice('nexus-attachment://'.length);
               return <AttachmentImage attachmentId={id} alt={alt} />;
@@ -420,6 +571,10 @@ export function MarkdownPreview({
       >
         {transformed}
       </ReactMarkdown>
+      <LocalAssetViewerModal
+        asset={previewAsset}
+        onClose={() => setPreviewAsset(null)}
+      />
     </div>
   );
 }
