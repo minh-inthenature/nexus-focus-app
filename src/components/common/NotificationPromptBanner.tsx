@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Bell, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { getPlatform } from '@/platform';
 import {
   NOTIFICATIONS_PREF_EVENT,
   dismissNotificationPrompt,
@@ -11,11 +12,15 @@ import {
 } from '@/utils/notifications';
 
 /**
- * Subtle, dismissible one-time prompt inviting the user to enable browser
- * notifications when permission is still in the default (unasked) state.
+ * Subtle, dismissible one-time prompt inviting Web/Android users to enable
+ * browser notifications when permission is still in the default (unasked) state.
+ * Suppressed on Desktop (Tauri), which uses native OS notifications managed in Settings.
  */
 export function NotificationPromptBanner() {
+  const isDesktop = getPlatform().runtime.isDesktop;
+
   const [visible, setVisible] = useState(() => {
+    if (isDesktop) return false;
     return (
       isNotificationSupported() &&
       getNotificationPermission() === 'default' &&
@@ -24,6 +29,10 @@ export function NotificationPromptBanner() {
   });
 
   useEffect(() => {
+    if (isDesktop) {
+      setVisible(false);
+      return;
+    }
     const syncVisibility = () => {
       setVisible(
         isNotificationSupported() &&
@@ -35,7 +44,7 @@ export function NotificationPromptBanner() {
     return () => {
       window.removeEventListener(NOTIFICATIONS_PREF_EVENT, syncVisibility);
     };
-  }, []);
+  }, [isDesktop]);
 
   if (!visible) return null;
 

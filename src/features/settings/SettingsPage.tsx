@@ -22,6 +22,7 @@ import { PageHeader } from '@/components/common/PageHeader';
 import { Button } from '@/components/ui/button';
 import { Kbd } from '@/components/ui/kbd';
 import { useTheme } from '@/hooks/useTheme';
+import { getPlatform } from '@/platform';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useDriveStore } from '@/stores/useDriveStore';
 import { useGoogleCalendarStore } from '@/stores/useGoogleCalendarStore';
@@ -665,8 +666,9 @@ export function SettingsPage() {
         <div>
           <h2 className="text-sm font-medium text-foreground">Notifications</h2>
           <p className="text-xs text-muted-foreground">
-            Receive browser alerts when Focus sessions finish, linked focus tasks
-            complete, or Tasks and Calendar events reach their scheduled time.
+            {getPlatform().runtime.isDesktop
+              ? 'Receive native desktop alerts when Focus sessions finish, linked focus tasks complete, or Tasks and Calendar events reach their scheduled time.'
+              : 'Receive browser alerts when Focus sessions finish, linked focus tasks complete, or Tasks and Calendar events reach their scheduled time.'}
           </p>
         </div>
 
@@ -678,15 +680,23 @@ export function SettingsPage() {
               </div>
               <div className="space-y-0.5">
                 <p className="text-sm font-medium text-foreground">
-                  Browser notifications
+                  {getPlatform().runtime.isDesktop
+                    ? 'Desktop notifications'
+                    : 'Browser notifications'}
                 </p>
                 <p className="text-xs text-muted-foreground">
                   {!notificationsSupported
-                    ? 'Web Notifications are not supported in this browser.'
+                    ? getPlatform().runtime.isDesktop
+                      ? 'System notifications are not available on this device.'
+                      : 'Web Notifications are not supported in this browser.'
                     : notifPermission === 'denied'
-                      ? 'Notifications are blocked in your browser site settings.'
+                      ? getPlatform().runtime.isDesktop
+                        ? 'Notifications are blocked in your OS notification settings.'
+                        : 'Notifications are blocked in your browser site settings.'
                       : notifPermission === 'default'
-                        ? 'Permission not yet granted. Toggle on to request access.'
+                        ? getPlatform().runtime.isDesktop
+                          ? 'System permission not yet granted. Toggle on to enable desktop alerts.'
+                          : 'Permission not yet granted. Toggle on to request access.'
                         : notifEnabled
                           ? 'Active for Focus, Tasks, and Calendar reminders.'
                           : 'Paused. Toggle on to resume alerts.'}
@@ -716,7 +726,11 @@ export function SettingsPage() {
                 type="button"
                 role="switch"
                 aria-checked={notificationsActive}
-                aria-label="Toggle browser notifications"
+                aria-label={
+                  getPlatform().runtime.isDesktop
+                    ? 'Toggle desktop notifications'
+                    : 'Toggle browser notifications'
+                }
                 disabled={!notificationsSupported || notifPermission === 'denied'}
                 onClick={() => void handleToggleNotifications()}
                 data-testid="notifications-toggle"

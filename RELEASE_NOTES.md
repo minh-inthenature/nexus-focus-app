@@ -1,3 +1,16 @@
+# Nexus Release Notes — v2.2.2
+
+## Summary
+
+Patch release improving Desktop notification permissions and removing the unnecessary browser notification prompt inside the Tauri desktop app.
+
+## Bug Fixes & UX Improvements
+
+- **Suppressed Browser Notification Prompt on Desktop (`NotificationPromptBanner.tsx`):** Desktop (Tauri) uses native OS notifications managed in Settings rather than browser site permissions. Previously, the synchronous permission check always returned `'default'` on Desktop, causing the browser prompt banner to appear persistently.
+- **Native Desktop Notification Copy (`SettingsPage.tsx`):** Updated the **Notifications** section copy on Desktop to refer to **Desktop notifications** and **OS notification settings** while preserving browser copy on Web and Android.
+
+---
+
 # Nexus Release Notes — v2.2.1
 
 ## Summary
