@@ -404,12 +404,11 @@ pub fn local_assets_save_bytes(
     build_file_meta(&root, &canon_dest)
 }
 
-#[tauri::command]
-pub fn local_assets_read_bytes(
+fn read_asset_bytes_inner(
     root_dir: String,
     relative_path: String,
     max_bytes: Option<u64>,
-) -> Result<tauri::ipc::Response, String> {
+) -> Result<Vec<u8>, String> {
     let root = canonicalize_root(&root_dir)?;
     let full = resolve_safe_relative_path(&root, &relative_path)?;
     if !full.exists() || !full.is_file() {
@@ -427,7 +426,16 @@ pub fn local_assets_read_bytes(
             cap / (1024 * 1024)
         ));
     }
-    let bytes = fs::read(&full).map_err(|e| format!("Failed to read local asset: {e}"))?;
+    fs::read(&full).map_err(|e| format!("Failed to read local asset: {e}"))
+}
+
+#[tauri::command]
+pub fn local_assets_read_bytes(
+    root_dir: String,
+    relative_path: String,
+    max_bytes: Option<u64>,
+) -> Result<tauri::ipc::Response, String> {
+    let bytes = read_asset_bytes_inner(root_dir, relative_path, max_bytes)?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -640,9 +648,11 @@ mod tests {
         assert_eq!(saved.relative_path, "clipboard/2026-12/shot.png");
         assert_eq!(saved.size_bytes, 8);
 
-        let bytes = local_assets_read_bytes(root_str.clone(), saved.relative_path.clone(), None)
+        let bytes = read_asset_bytes_inner(root_str.clone(), saved.relative_path.clone(), None)
             .unwrap();
         assert_eq!(bytes, vec![137, 80, 78, 71, 1, 2, 3, 4]);
+        let _ipc_resp =
+            local_assets_read_bytes(root_str.clone(), saved.relative_path.clone(), None).unwrap();
 
         let renamed = local_assets_rename(
             root_str.clone(),
