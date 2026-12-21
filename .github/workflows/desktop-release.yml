@@ -125,7 +125,19 @@ jobs:
             exit 1
           fi
 
-      - name: Build Tauri Bundles (${{ matrix.bundles }})
+      - name: Determine Tauri Bundles
+        id: bundles
+        shell: bash
+        run: |
+          APP_VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          if [ "${{ matrix.platform }}" = "windows-latest" ] && echo "$APP_VERSION" | grep -Eq '-[A-Za-z]'; then
+            echo "args=nsis" >> "$GITHUB_OUTPUT"
+            echo "Windows pre-release version $APP_VERSION uses NSIS (.exe) bundle (WiX MSI requires numeric-only prerelease)."
+          else
+            echo "args=${{ matrix.bundles }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Tauri Bundles (${{ steps.bundles.outputs.args }})
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -135,7 +147,7 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
         with:
-          args: --bundles ${{ matrix.bundles }}
+          args: --bundles ${{ steps.bundles.outputs.args }}
 
       - name: Upload Installer Artifacts
         uses: actions/upload-artifact@v4
