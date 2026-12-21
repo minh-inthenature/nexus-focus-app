@@ -42,7 +42,7 @@ import { isLocalWorkspaceActive } from '@/stores/useWorkspaceStore';
 
 export const NEXUS_BACKUP_FORMAT = 'nexus-backup' as const;
 export const NEXUS_BACKUP_SCHEMA_VERSION = 2;
-export const NEXUS_APP_VERSION = '2.2.2';
+export const NEXUS_APP_VERSION = '2.3.0-rc.1';
 
 export interface BackupManifest {
   readonly format: typeof NEXUS_BACKUP_FORMAT;
