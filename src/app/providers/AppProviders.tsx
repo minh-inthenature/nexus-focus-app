@@ -6,11 +6,7 @@ import { useHabitsStore } from '@/features/habits/stores/useHabitsStore';
 import { observeNotesVault, useNotesStore } from '@/features/notes/stores/useNotesStore';
 import { useSkillStore } from '@/features/skills/useSkillStore';
 import { observeTasks, useTasksStore } from '@/features/tasks/stores/useTasksStore';
-import { syncEngine } from '@/services';
-import {
-  isAutoBackupDue,
-  runLocalAutoBackupNow,
-} from '@/services/storage/localBackup.service';
+import { syncEngine } from '@/services/sync/syncEngine';
 import { getPlatform } from '@/platform';
 import { ensureAccountIsolation } from '@/services/storage/accountIsolation.service';
 import {
@@ -58,9 +54,14 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
   const resetCalendar = useGoogleCalendarStore((state) => state.reset);
   const initializeSyncStore = useSyncStore((state) => state.initialize);
   const workspaceMode = useWorkspaceStore((state) => state.mode);
+  const pendingInitialRestore = useWorkspaceStore(
+    (state) => state.pendingInitialRestore,
+  );
   const activeLocalWorkspaceId = useWorkspaceStore(
     (state) => state.activeLocalWorkspace?.id ?? null,
   );
+  const isQuickNoteWindow =
+    typeof window !== 'undefined' && window.location.pathname === '/quick-note';
   const [isolatedUserId, setIsolatedUserId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -112,6 +113,10 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
   }, [completeNativeOAuthUrl]);
 
   useEffect(() => {
+    if (isQuickNoteWindow) {
+      return;
+    }
+
     syncEngine.configure({
       getContext: () => {
         if (isLocalWorkspaceActive()) {
@@ -155,9 +160,13 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
       unsubStore();
       syncEngine.stop();
     };
-  }, [initializeSyncStore]);
+  }, [initializeSyncStore, isQuickNoteWindow]);
 
   useEffect(() => {
+    if (isQuickNoteWindow) {
+      return;
+    }
+
     const platform = getPlatform();
     if (!platform.runtime.isDesktop || !platform.desktop) {
       return;
@@ -179,11 +188,20 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
       return 'Synced';
     };
 
+    let lastSyncLabel: string | null = null;
+    let lastFocusRunning: boolean | null = null;
+
     const pushTrayState = () => {
+      const syncLabel = formatTraySyncLabel();
       const focusRunning = useFocusStore.getState().status === 'running';
+      if (syncLabel === lastSyncLabel && focusRunning === lastFocusRunning) {
+        return;
+      }
+      lastSyncLabel = syncLabel;
+      lastFocusRunning = focusRunning;
       void desktop
         .updateTrayState({
-          syncLabel: formatTraySyncLabel(),
+          syncLabel,
           focusRunning,
         })
         .catch(() => undefined);
@@ -278,8 +296,17 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
       if (isLocalWorkspaceActive()) return;
       const cfg = useDesktopSettingsStore.getState();
       if (!cfg.autoBackupEnabled || !cfg.autoBackupDirectory) return;
-      if (!isAutoBackupDue(cfg.autoBackupSchedule, cfg.lastAutoBackupAt)) return;
-      void runLocalAutoBackupNow().catch(() => undefined);
+      void import('@/services/storage/localBackup.service')
+        .then(({ isAutoBackupDue, runLocalAutoBackupNow }) => {
+          if (isLocalWorkspaceActive()) return;
+          const latest = useDesktopSettingsStore.getState();
+          if (!latest.autoBackupEnabled || !latest.autoBackupDirectory) return;
+          if (!isAutoBackupDue(latest.autoBackupSchedule, latest.lastAutoBackupAt)) {
+            return;
+          }
+          return runLocalAutoBackupNow();
+        })
+        .catch(() => undefined);
     };
 
     maybeRunAutoBackup();
@@ -294,9 +321,13 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
       unsubActions();
       bc?.close();
     };
-  }, []);
+  }, [isQuickNoteWindow]);
 
   useEffect(() => {
+    if (isQuickNoteWindow || pendingInitialRestore) {
+      return;
+    }
+
     let cancelled = false;
 
     if (workspaceMode === 'local' && activeLocalWorkspaceId) {
@@ -330,9 +361,11 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
         void refreshDriveStatus(userId);
         void refreshCalendarStatus();
       })
-      .catch(() => {
+      .catch((err) => {
+        // AUD-006: Fail closed so sync cannot run against an unisolated DB.
+        console.error('[Nexus] Account isolation failed; blocking sync.', err);
         if (!cancelled) {
-          setIsolatedUserId(userId);
+          setIsolatedUserId(null);
         }
       });
 
@@ -342,6 +375,8 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
   }, [
     userId,
     workspaceMode,
+    pendingInitialRestore,
+    isQuickNoteWindow,
     activeLocalWorkspaceId,
     refreshDriveStatus,
     resetDrive,
@@ -350,11 +385,19 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
   ]);
 
   useEffect(() => {
-    if (workspaceMode === 'local') return;
+    if (isQuickNoteWindow || pendingInitialRestore || workspaceMode === 'local') return;
     if (userId && isolatedUserId === userId && calendarStatus === 'connected') {
       void syncGoogleCalendar();
     }
-  }, [workspaceMode, userId, isolatedUserId, calendarStatus, syncGoogleCalendar]);
+  }, [
+    isQuickNoteWindow,
+    pendingInitialRestore,
+    workspaceMode,
+    userId,
+    isolatedUserId,
+    calendarStatus,
+    syncGoogleCalendar,
+  ]);
 
   useEffect(() => {
     const accountId = workspaceMode === 'local' ? activeLocalWorkspaceId : userId ?? null;
@@ -365,6 +408,9 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
   }, [workspaceMode, userId, activeLocalWorkspaceId]);
 
   useEffect(() => {
+    if (isQuickNoteWindow || pendingInitialRestore) {
+      return;
+    }
     if (workspaceMode === 'local') {
       void syncEngine.refreshStatusOnly();
       return;
@@ -374,7 +420,15 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
     } else if (!userId) {
       void syncEngine.refreshStatusOnly();
     }
-  }, [workspaceMode, userId, isolatedUserId, driveStatus, notesFolderId]);
+  }, [
+    isQuickNoteWindow,
+    pendingInitialRestore,
+    workspaceMode,
+    userId,
+    isolatedUserId,
+    driveStatus,
+    notesFolderId,
+  ]);
 
   return <>{children}</>;
 }

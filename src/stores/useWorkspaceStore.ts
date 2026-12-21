@@ -49,6 +49,7 @@ interface WorkspaceStoreState {
   readonly lastWorkspace: LastWorkspaceRef | null;
   readonly isSwitching: boolean;
   readonly isRestoring: boolean;
+  readonly pendingInitialRestore: boolean;
   readonly error: string | null;
   readonly externalConflict: ExternalNoteConflict | null;
 
@@ -97,6 +98,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>()(
       lastWorkspace: null,
       isSwitching: false,
       isRestoring: false,
+      pendingInitialRestore: getPlatform().runtime.isDesktop,
       error: null,
       externalConflict: null,
 
@@ -196,8 +198,17 @@ export const useWorkspaceStore = create<WorkspaceStoreState>()(
       restoreLastWorkspace: async () => {
         const platform = getPlatform();
         if (!platform.runtime.isDesktop || !platform.desktop?.localWorkspace) {
-          if (get().mode !== 'cloud' || get().activeLocalWorkspace !== null) {
-            set({ mode: 'cloud', activeLocalWorkspace: null, isRestoring: false });
+          if (
+            get().mode !== 'cloud' ||
+            get().activeLocalWorkspace !== null ||
+            get().pendingInitialRestore
+          ) {
+            set({
+              mode: 'cloud',
+              activeLocalWorkspace: null,
+              isRestoring: false,
+              pendingInitialRestore: false,
+            });
           }
           return;
         }
@@ -208,14 +219,26 @@ export const useWorkspaceStore = create<WorkspaceStoreState>()(
 
         const target = get().lastWorkspace;
         if (!target || target.mode !== 'local') {
-          if (get().mode !== 'cloud' || get().activeLocalWorkspace !== null) {
-            set({ mode: 'cloud', activeLocalWorkspace: null, isRestoring: false });
+          if (
+            get().mode !== 'cloud' ||
+            get().activeLocalWorkspace !== null ||
+            get().pendingInitialRestore
+          ) {
+            set({
+              mode: 'cloud',
+              activeLocalWorkspace: null,
+              isRestoring: false,
+              pendingInitialRestore: false,
+            });
           }
           return;
         }
 
         // Only restore once per active session if not already mounted in Rust
         if (get().activeLocalWorkspace?.rootPath === target.rootPath) {
+          if (get().pendingInitialRestore) {
+            set({ pendingInitialRestore: false });
+          }
           return;
         }
 
@@ -234,7 +257,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>()(
               error: message,
             });
           } finally {
-            set({ isRestoring: false });
+            set({ isRestoring: false, pendingInitialRestore: false });
             bootRestorePromise = null;
           }
         })();

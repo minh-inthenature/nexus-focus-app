@@ -149,7 +149,9 @@ export async function createTask(input: CreateTaskInput): Promise<TaskRecord> {
   const description = input.description?.trim() || undefined;
   const category = input.category?.trim() || undefined;
   const group = input.group?.trim() || undefined;
-  const isBacklog = Boolean(input.isBacklog);
+  // AUD-023: Canonical (status, isBacklog, dueDate) invariant.
+  const isBacklog =
+    status === 'done' || Boolean(dueDate) ? false : Boolean(input.isBacklog);
   const isStarred = Boolean(input.isStarred);
   const skillId = input.skill_id ?? undefined;
   const topicId = input.topic_id ?? undefined;
@@ -282,10 +284,12 @@ export async function updateTask(
             ? patch.group.trim() || undefined
             : existing.group;
 
-      const nextIsBacklog =
+      const rawIsBacklog =
         patch.isBacklog !== undefined
           ? Boolean(patch.isBacklog)
           : existing.isBacklog ?? false;
+      const nextIsBacklog =
+        nextStatus === 'done' || Boolean(nextDueDate) ? false : rawIsBacklog;
 
       const nextIsStarred =
         patch.isStarred !== undefined
@@ -445,4 +449,74 @@ export async function purgeDeletedTaskTombstone(
   taskId: string,
 ): Promise<void> {
   await db.tasks.delete(taskId);
+}
+
+/**
+ * Updates sync baseline fields on a task only if its local revision still
+ * matches the revision that was pushed, preventing in-flight push races from
+ * clobbering newer user edits (AUD-008).
+ */
+export async function markTaskSyncedIfRevisionMatches(
+  taskId: string,
+  pushedRevision: number,
+  userId: string,
+  syncedRevision: number,
+  syncedUpdatedAt: string,
+): Promise<boolean> {
+  return db.transaction('rw', [db.tasks], async () => {
+    const current = await db.tasks.get(taskId);
+    if (!current || current.revision !== pushedRevision) {
+      return false;
+    }
+    await db.tasks.put({
+      ...current,
+      userId,
+      revision: syncedRevision,
+      lastSyncedRevision: syncedRevision,
+      lastSyncedUpdatedAt: syncedUpdatedAt,
+    });
+    return true;
+  });
+}
+
+/**
+ * Applies a remote task upsert atomically only when no unflushed local change
+ * exists in `db.sync_changes` for that task (AUD-008).
+ */
+export async function applyRemoteTaskUpsertIfClean(
+  task: TaskRecord,
+): Promise<boolean> {
+  return db.transaction('rw', [db.tasks, db.sync_changes], async () => {
+    const dirtyCount = await db.sync_changes
+      .where('[entityType+entityId]')
+      .equals(['task', task.id])
+      .filter((c) => c.status !== 'synced')
+      .count();
+    if (dirtyCount > 0) {
+      return false;
+    }
+    await db.tasks.put(task);
+    return true;
+  });
+}
+
+/**
+ * Deletes a local task atomically only when no unflushed local change exists
+ * in `db.sync_changes` for that task (AUD-008).
+ */
+export async function deleteLocalTaskIfClean(
+  taskId: string,
+): Promise<boolean> {
+  return db.transaction('rw', [db.tasks, db.sync_changes], async () => {
+    const dirtyCount = await db.sync_changes
+      .where('[entityType+entityId]')
+      .equals(['task', taskId])
+      .filter((c) => c.status !== 'synced')
+      .count();
+    if (dirtyCount > 0) {
+      return false;
+    }
+    await db.tasks.delete(taskId);
+    return true;
+  });
 }

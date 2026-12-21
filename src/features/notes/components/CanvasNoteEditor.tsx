@@ -31,44 +31,47 @@ export function CanvasNoteEditor({
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
-  const initialScene = useMemo(() => parseCanvasScene(value), [value]);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+
+  const initialScene = useMemo(
+    () => parseCanvasScene(valueRef.current),
+    // Parse once per noteId to avoid re-running JSON.parse on every canvas edit
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [noteId],
+  );
   const lastSigRef = useRef<string>(
     computeCanvasChangeSignature(
       initialScene.elements,
-      { viewBackgroundColor: '#141414' },
+      { viewBackgroundColor: initialScene.appState.viewBackgroundColor ?? '#141414' },
       initialScene.files,
     ),
   );
 
   // Reset signature tracker when switching notes
   useEffect(() => {
-    const scene = parseCanvasScene(value);
     lastSigRef.current = computeCanvasChangeSignature(
-      scene.elements,
-      { viewBackgroundColor: scene.appState.viewBackgroundColor ?? '#141414' },
-      scene.files,
+      initialScene.elements,
+      { viewBackgroundColor: initialScene.appState.viewBackgroundColor ?? '#141414' },
+      initialScene.files,
     );
-    // Only reset on note switch
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [noteId]);
+  }, [initialScene]);
 
-  const initialData = useMemo(() => {
-    const parsed = parseCanvasScene(value);
-    return {
-      elements: parsed.elements as never,
+  const initialData = useMemo(
+    () => ({
+      elements: initialScene.elements as never,
       appState: {
-        ...parsed.appState,
+        ...initialScene.appState,
         viewBackgroundColor: normalizeCanvasBgForTheme(
-          parsed.appState.viewBackgroundColor,
+          initialScene.appState.viewBackgroundColor,
           isDark,
         ),
         theme: isDark ? ('dark' as const) : ('light' as const),
       },
-      files: parsed.files as never,
-    };
-    // Initial scene data should only seed when noteId changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [noteId]);
+      files: initialScene.files as never,
+    }),
+    [initialScene],
+  );
 
   const handleSceneChange = useCallback(
     (

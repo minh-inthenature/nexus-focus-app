@@ -158,6 +158,11 @@ pub fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                             action: "request_quit".to_string(),
                         },
                     );
+                    let app_handle = app.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(4));
+                        app_handle.exit(0);
+                    });
                 } else {
                     app.exit(0);
                 }

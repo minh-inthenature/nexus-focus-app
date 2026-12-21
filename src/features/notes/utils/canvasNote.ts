@@ -105,6 +105,33 @@ export function normalizeCanvasBgForTheme(
   return bg;
 }
 
+const SAFE_IMAGE_DATA_URL_RE =
+  /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
+
+function sanitizeCanvasFiles(
+  rawFiles: unknown,
+): Record<string, unknown> {
+  if (!rawFiles || typeof rawFiles !== 'object' || Array.isArray(rawFiles)) {
+    return {};
+  }
+  const clean: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(rawFiles as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      continue;
+    }
+    const fileRec = value as Record<string, unknown>;
+    if (
+      typeof fileRec.dataURL === 'string' &&
+      !SAFE_IMAGE_DATA_URL_RE.test(fileRec.dataURL.trim())
+    ) {
+      // AUD-012: Strip external tracking URLs or SVG payloads from embedded canvas files.
+      continue;
+    }
+    clean[key] = fileRec;
+  }
+  return clean;
+}
+
 export function parseCanvasScene(
   raw: string,
   fallbackBg = '#141414',
@@ -126,10 +153,7 @@ export function parseCanvasScene(
             Boolean(el) && typeof el === 'object',
         )
       : [];
-    const files =
-      parsed.files && typeof parsed.files === 'object'
-        ? { ...(parsed.files as Record<string, unknown>) }
-        : {};
+    const files = sanitizeCanvasFiles(parsed.files);
 
     return {
       type: 'excalidraw',

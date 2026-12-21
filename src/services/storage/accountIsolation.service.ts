@@ -1,6 +1,56 @@
 import { db } from './db';
 
 const ACTIVE_USER_META_KEY = 'active_user_id';
+const SENSITIVE_LOCAL_STORAGE_KEYS = [
+  'nexus_gemini_api_key',
+  'nexus-local-asset-registry-v1',
+];
+const NOTE_DRAFT_PREFIX = 'nexus:note-draft:';
+
+/**
+ * Clears user-sensitive secrets and unsaved note drafts from browser storage
+ * on account switch or explicit sign-out (AUD-006).
+ */
+export function clearSensitiveClientStorage(): void {
+  if (typeof window === 'undefined') return;
+
+  try {
+    if (window.localStorage) {
+      for (const key of SENSITIVE_LOCAL_STORAGE_KEYS) {
+        window.localStorage.removeItem(key);
+      }
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const key = window.localStorage.key(i);
+        if (key && key.startsWith(NOTE_DRAFT_PREFIX)) {
+          keysToRemove.push(key);
+        }
+      }
+      for (const key of keysToRemove) {
+        window.localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Ignore storage access errors in restricted WebViews
+  }
+
+  try {
+    if (window.sessionStorage) {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < window.sessionStorage.length; i += 1) {
+        const key = window.sessionStorage.key(i);
+        if (key && key.startsWith(NOTE_DRAFT_PREFIX)) {
+          keysToRemove.push(key);
+        }
+      }
+      for (const key of keysToRemove) {
+        window.sessionStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Ignore storage access errors in restricted WebViews
+  }
+}
 
 export interface AccountIsolationResult {
   readonly switchedAccount: boolean;
@@ -37,6 +87,15 @@ export async function ensureAccountIsolation(
       : null;
 
   if (previousUserId && previousUserId !== userId) {
+    // AUD-006: Flush/settle any in-flight sync pass before wiping Dexie so
+    // User A's records cannot race into User B's account.
+    try {
+      const { syncEngine } = await import('@/services/sync/syncEngine');
+      await syncEngine.flushBeforeClose(2000);
+    } catch {
+      // Proceed with isolation wipe even if sync flush fails
+    }
+
     await db.transaction('rw', db.tables, async () => {
       for (const table of db.tables) {
         await table.clear();
@@ -47,6 +106,8 @@ export async function ensureAccountIsolation(
         updatedAt: new Date().toISOString(),
       });
     });
+
+    clearSensitiveClientStorage();
 
     return {
       switchedAccount: true,

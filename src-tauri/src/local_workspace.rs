@@ -219,6 +219,9 @@ impl LocalWorkspaceManager {
         let db_path = nexus_dir.join("workspace.db");
         let conn = Connection::open(&db_path)
             .map_err(|e| format!("Failed to open SQLite workspace database: {e}"))?;
+        let _ = conn.busy_timeout(std::time::Duration::from_millis(5000));
+        conn.execute_batch("PRAGMA busy_timeout = 5000;")
+            .map_err(|e| format!("Failed to configure SQLite busy_timeout: {e}"))?;
         init_sqlite_schema(&conn)?;
 
         let mut ws = ActiveLocalWorkspace {
@@ -371,7 +374,7 @@ pub fn resolve_contained_path(root: &Path, rel_path: &str) -> Result<PathBuf, St
         match comp {
             Component::Normal(seg) => {
                 let s = seg.to_string_lossy().to_string();
-                if s == ".nexus" || s == ".git" {
+                if s.eq_ignore_ascii_case(".nexus") || s.eq_ignore_ascii_case(".git") {
                     return Err("Access to internal workspace metadata directory is denied".into());
                 }
                 clean_parts.push(s);
@@ -1426,15 +1429,14 @@ fn rename_folder_internal(
     )
     .map_err(|e| format!("SQLite update folder failed: {e}"))?;
 
-    // Update descendant folders and notes
+    // Update descendant folders and notes using exact binary prefix matching (AUD-004)
     let mut sub_folders = Vec::new();
     {
         let mut stmt = tx
-            .prepare("SELECT id, rel_path FROM folder_index WHERE rel_path LIKE ?1")
+            .prepare("SELECT id, rel_path FROM folder_index WHERE substr(rel_path, 1, length(?1)) = ?1")
             .map_err(|e| format!("SQLite prepare failed: {e}"))?;
-        let pattern = format!("{old_prefix}%");
         let rows = stmt
-            .query_map(params![pattern], |r| {
+            .query_map(params![old_prefix], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
             })
             .map_err(|e| format!("SQLite query failed: {e}"))?;
@@ -1443,22 +1445,23 @@ fn rename_folder_internal(
         }
     }
     for (id, rel) in sub_folders {
-        let updated_rel = format!("{new_prefix}{}", &rel[old_prefix.len()..]);
-        tx.execute(
-            "UPDATE folder_index SET rel_path = ?1, updated_at = ?2 WHERE id = ?3",
-            params![updated_rel, now, id],
-        )
-        .map_err(|e| format!("SQLite update child folder failed: {e}"))?;
+        if let Some(suffix) = rel.strip_prefix(&old_prefix) {
+            let updated_rel = format!("{new_prefix}{suffix}");
+            tx.execute(
+                "UPDATE folder_index SET rel_path = ?1, updated_at = ?2 WHERE id = ?3",
+                params![updated_rel, now, id],
+            )
+            .map_err(|e| format!("SQLite update child folder failed: {e}"))?;
+        }
     }
 
     let mut sub_notes = Vec::new();
     {
         let mut stmt = tx
-            .prepare("SELECT id, rel_path FROM note_index WHERE rel_path LIKE ?1")
+            .prepare("SELECT id, rel_path FROM note_index WHERE substr(rel_path, 1, length(?1)) = ?1")
             .map_err(|e| format!("SQLite prepare failed: {e}"))?;
-        let pattern = format!("{old_prefix}%");
         let rows = stmt
-            .query_map(params![pattern], |r| {
+            .query_map(params![old_prefix], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
             })
             .map_err(|e| format!("SQLite query failed: {e}"))?;
@@ -1467,12 +1470,14 @@ fn rename_folder_internal(
         }
     }
     for (id, rel) in sub_notes {
-        let updated_rel = format!("{new_prefix}{}", &rel[old_prefix.len()..]);
-        tx.execute(
-            "UPDATE note_index SET rel_path = ?1, updated_at = ?2 WHERE id = ?3",
-            params![updated_rel, now, id],
-        )
-        .map_err(|e| format!("SQLite update child note failed: {e}"))?;
+        if let Some(suffix) = rel.strip_prefix(&old_prefix) {
+            let updated_rel = format!("{new_prefix}{suffix}");
+            tx.execute(
+                "UPDATE note_index SET rel_path = ?1, updated_at = ?2 WHERE id = ?3",
+                params![updated_rel, now, id],
+            )
+            .map_err(|e| format!("SQLite update child note failed: {e}"))?;
+        }
     }
 
     tx.commit()
@@ -1494,11 +1499,10 @@ fn delete_folder_internal(
     {
         let mut stmt = ws
             .conn
-            .prepare("SELECT id FROM folder_index WHERE rel_path LIKE ?1")
+            .prepare("SELECT id FROM folder_index WHERE substr(rel_path, 1, length(?1)) = ?1")
             .map_err(|e| format!("SQLite prepare failed: {e}"))?;
-        let pattern = format!("{prefix}%");
         let rows = stmt
-            .query_map(params![pattern], |r| r.get::<_, String>(0))
+            .query_map(params![prefix], |r| r.get::<_, String>(0))
             .map_err(|e| format!("SQLite query failed: {e}"))?;
         for r in rows {
             affected_folder_ids.push(r.map_err(|e| format!("SQLite row error: {e}"))?);
@@ -1510,12 +1514,11 @@ fn delete_folder_internal(
         let mut stmt = ws
             .conn
             .prepare(
-                "SELECT id, rel_path, title, note_type, language FROM note_index WHERE folder_id = ?1 OR rel_path LIKE ?2",
+                "SELECT id, rel_path, title, note_type, language FROM note_index WHERE folder_id = ?1 OR substr(rel_path, 1, length(?2)) = ?2",
             )
             .map_err(|e| format!("SQLite prepare failed: {e}"))?;
-        let pattern = format!("{prefix}%");
         let rows = stmt
-            .query_map(params![folder_id, pattern], |r| {
+            .query_map(params![folder_id, prefix], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -1560,11 +1563,16 @@ fn delete_folder_internal(
             .map_err(|e| format!("Failed to delete folder directory: {e}"))?;
     }
 
+    let tx = ws
+        .conn
+        .transaction()
+        .map_err(|e| format!("SQLite transaction start failed: {e}"))?;
     for fid in affected_folder_ids {
-        ws.conn
-            .execute("DELETE FROM folder_index WHERE id = ?1", params![fid])
+        tx.execute("DELETE FROM folder_index WHERE id = ?1", params![fid])
             .map_err(|e| format!("SQLite delete folder failed: {e}"))?;
     }
+    tx.commit()
+        .map_err(|e| format!("SQLite commit delete_folder failed: {e}"))?;
 
     Ok(())
 }
@@ -1943,8 +1951,16 @@ pub fn local_workspace_delete_attachment(
     manager: State<'_, LocalWorkspaceManager>,
 ) -> Result<(), String> {
     manager.with_active(|ws| {
-        if let Some(att) = get_attachment_internal(ws, &attachment_id)? {
-            let abs = resolve_attachment_contained_path(&ws.root_path, &att.meta.rel_path)?;
+        let rel_path: Option<String> = ws
+            .conn
+            .query_row(
+                "SELECT rel_path FROM attachment_index WHERE id = ?1",
+                params![attachment_id],
+                |r| r.get(0),
+            )
+            .ok();
+        if let Some(rel) = rel_path {
+            let abs = resolve_attachment_contained_path(&ws.root_path, &rel)?;
             if abs.exists() {
                 let _ = fs::remove_file(abs);
             }
@@ -2205,6 +2221,82 @@ mod tests {
             .with_active(|ws| list_entities_internal(ws, "tasks"))
             .unwrap()
             .is_empty());
+
+        manager.close_workspace().unwrap();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn folder_rename_and_delete_ignore_sql_like_wildcards_and_utf8() {
+        let root = temp_workspace_dir("like_wildcard_utf8");
+        let manager = LocalWorkspaceManager::default();
+        manager
+            .create_workspace(&root.to_string_lossy(), Some("WildcardTest"))
+            .unwrap();
+
+        let make_folder_with_note = |name: &str, note_title: &str| {
+            let folder = manager
+                .with_active(|ws| create_folder_internal(ws, name, None))
+                .unwrap();
+            let note = manager
+                .with_active(|ws| {
+                    create_note_internal(
+                        ws,
+                        LocalCreateNoteInput {
+                            folder_id: Some(folder.id.clone()),
+                            title: note_title.to_string(),
+                            content: format!("content in {name}"),
+                            note_type: Some("markdown".to_string()),
+                            language: None,
+                            is_daily: None,
+                            daily_date: None,
+                        },
+                    )
+                })
+                .unwrap();
+            (folder, note)
+        };
+
+        let (f_a_underscore_1, n_a_underscore_1) = make_folder_with_note("A_1", "Target");
+        let (f_a21, n_a21) = make_folder_with_note("A21", "Sibling");
+        let (f_pct, _n_pct) = make_folder_with_note("100%", "PctNote");
+        let (f_1000, n_1000) = make_folder_with_note("1000", "ThousandNote");
+        let (f_utf8, n_utf8) = make_folder_with_note("100é", "Utf8Note");
+
+        // Deleting A_1 must NOT match A21 via '_' wildcard
+        manager
+            .with_active_mut(|ws| delete_folder_internal(ws, &f_a_underscore_1.id, "delete_all"))
+            .unwrap();
+        assert!(!root.join(&n_a_underscore_1.rel_path).exists());
+        assert!(root.join(&n_a21.rel_path).exists());
+        assert!(manager
+            .with_active(|ws| get_folder_dto_by_id(ws, &f_a21.id))
+            .unwrap()
+            .is_some());
+
+        // Renaming 100% must NOT match 1000 or 100é via '%' wildcard or panic on UTF-8 boundary
+        let renamed = manager
+            .with_active_mut(|ws| rename_folder_internal(ws, &f_pct.id, "PercentRenamed"))
+            .unwrap();
+        assert_eq!(renamed.rel_path, "PercentRenamed");
+        assert!(root.join(&n_1000.rel_path).exists());
+        assert!(root.join(&n_utf8.rel_path).exists());
+        assert_eq!(
+            manager
+                .with_active(|ws| get_folder_dto_by_id(ws, &f_1000.id))
+                .unwrap()
+                .unwrap()
+                .rel_path,
+            "1000"
+        );
+        assert_eq!(
+            manager
+                .with_active(|ws| get_folder_dto_by_id(ws, &f_utf8.id))
+                .unwrap()
+                .unwrap()
+                .rel_path,
+            "100é"
+        );
 
         manager.close_workspace().unwrap();
         let _ = fs::remove_dir_all(&root);

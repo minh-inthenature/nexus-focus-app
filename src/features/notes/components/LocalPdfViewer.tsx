@@ -48,18 +48,16 @@ export default function LocalPdfViewer({
   const [searching, setSearching] = useState(false);
   const [searchMatches, setSearchMatches] = useState<number[]>([]);
   const [activeMatchIdx, setActiveMatchIdx] = useState(-1);
+  const searchRunIdRef = useRef(0);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError(null);
 
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-
     const initialPage =
       useLocalAssetsStore.getState().pdfLastPageByAssetId[assetId] ?? 1;
-    const task = pdfjsLib.getDocument({ data: copy });
+    const task = pdfjsLib.getDocument({ data: bytes });
     void task.promise
       .then((doc) => {
         if (!active) {
@@ -82,6 +80,7 @@ export default function LocalPdfViewer({
 
     return () => {
       active = false;
+      searchRunIdRef.current += 1;
       renderTaskRef.current?.cancel();
       void task.destroy();
     };
@@ -92,30 +91,35 @@ export default function LocalPdfViewer({
     let cancelled = false;
     renderTaskRef.current?.cancel();
 
-    void pdfDoc.getPage(pageNumber).then((page) => {
-      if (cancelled || !canvasRef.current) return;
-      const viewport = page.getViewport({ scale });
-      const canvas = canvasRef.current;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
+    void pdfDoc
+      .getPage(pageNumber)
+      .then((page) => {
+        if (cancelled || !canvasRef.current) return;
+        const viewport = page.getViewport({ scale });
+        const canvas = canvasRef.current;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.floor(viewport.width * dpr);
-      canvas.height = Math.floor(viewport.height * dpr);
-      canvas.style.width = `${Math.floor(viewport.width)}px`;
-      canvas.style.height = `${Math.floor(viewport.height)}px`;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(viewport.width * dpr);
+        canvas.height = Math.floor(viewport.height * dpr);
+        canvas.style.width = `${Math.floor(viewport.width)}px`;
+        canvas.style.height = `${Math.floor(viewport.height)}px`;
 
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const renderTask = page.render({
-        canvas,
-        canvasContext: ctx,
-        viewport,
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const renderTask = page.render({
+          canvas,
+          canvasContext: ctx,
+          viewport,
+        });
+        renderTaskRef.current = renderTask;
+        void renderTask.promise.catch(() => {
+          // cancelled render
+        });
+      })
+      .catch(() => {
+        // Document destroyed or page load cancelled
       });
-      renderTaskRef.current = renderTask;
-      void renderTask.promise.catch(() => {
-        // cancelled render
-      });
-    });
 
     return () => {
       cancelled = true;
@@ -136,10 +140,12 @@ export default function LocalPdfViewer({
 
   const runSearch = useCallback(async () => {
     if (!pdfDoc) return;
+    const runId = ++searchRunIdRef.current;
     const query = searchQuery.trim().toLowerCase();
     if (!query) {
       setSearchMatches([]);
       setActiveMatchIdx(-1);
+      setSearching(false);
       return;
     }
 
@@ -147,16 +153,22 @@ export default function LocalPdfViewer({
     try {
       const matchedPages: number[] = [];
       for (let i = 1; i <= pdfDoc.numPages; i += 1) {
+        if (searchRunIdRef.current !== runId) return;
         const page = await pdfDoc.getPage(i);
-        const textContent = await page.getTextContent();
-        const text = textContent.items
-          .map((item) => ('str' in item ? item.str : ''))
-          .join(' ')
-          .toLowerCase();
-        if (text.includes(query)) {
-          matchedPages.push(i);
+        try {
+          const textContent = await page.getTextContent();
+          const text = textContent.items
+            .map((item) => ('str' in item ? item.str : ''))
+            .join(' ')
+            .toLowerCase();
+          if (text.includes(query)) {
+            matchedPages.push(i);
+          }
+        } finally {
+          page.cleanup();
         }
       }
+      if (searchRunIdRef.current !== runId) return;
       setSearchMatches(matchedPages);
       if (matchedPages.length > 0 && matchedPages[0] !== undefined) {
         setActiveMatchIdx(0);
@@ -164,8 +176,12 @@ export default function LocalPdfViewer({
       } else {
         setActiveMatchIdx(-1);
       }
+    } catch {
+      // Ignore cancelled search errors when PDF changes or closes
     } finally {
-      setSearching(false);
+      if (searchRunIdRef.current === runId) {
+        setSearching(false);
+      }
     }
   }, [goToPage, pdfDoc, searchQuery]);
 

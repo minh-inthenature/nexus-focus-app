@@ -140,9 +140,17 @@ export const CalendarMonthView = memo(function CalendarMonthView({
             return (
               <div
                 key={dateKey}
-                role="gridcell"
-                aria-selected={isSelected}
+                role="button"
+                tabIndex={0}
+                aria-pressed={isSelected}
                 onClick={() => onSelectDate(dateKey)}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectDate(dateKey);
+                  }
+                }}
                 className={cn(
                   'group flex min-h-[112px] flex-col border-b border-r border-border/70 p-1.5 transition-colors cursor-pointer',
                   (idx + 1) % 7 === 0 && 'border-r-0',

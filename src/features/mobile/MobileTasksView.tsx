@@ -12,7 +12,7 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useFocusStore } from '@/features/focus/stores/useFocusStore';
 import {
   AnimatedTaskCheckbox,
@@ -61,6 +61,7 @@ const PRIORITY_TONE: Record<TaskPriority, string> = {
  */
 export function MobileTasksView() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const launchForTask = useFocusStore((s) => s.launchForTask);
   const tasks = useTasksStore((s) => s.tasks);
   const initialized = useTasksStore((s) => s.initialized);
@@ -88,6 +89,18 @@ export function MobileTasksView() {
   useEffect(() => {
     if (!initialized) void initialize();
   }, [initialized, initialize]);
+
+  useEffect(() => {
+    const taskIdParam = searchParams.get('taskId');
+    if (!taskIdParam || tasks.length === 0) return;
+    if (tasks.some((t) => t.id === taskIdParam && !t.deletedAt)) {
+      setEditingTaskId(taskIdParam);
+      setSheetOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('taskId');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams, tasks]);
 
   const today = getTodayDateString();
 

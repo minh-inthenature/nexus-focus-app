@@ -127,6 +127,7 @@ export class NexusSyncEngine implements SyncService {
     if (!this.started) return;
     this.started = false;
     this.lifecycle++;
+    this.queuedTrailingSync = false;
 
     if (this.debounceTimer !== null) {
       window.clearTimeout(this.debounceTimer);
@@ -301,9 +302,18 @@ export class NexusSyncEngine implements SyncService {
         'locks' in navigator &&
         typeof navigator.locks?.request === 'function'
       ) {
+        // AUD-024: Separate Web Lock acquisition errors from runLockedSync errors
+        // so failures inside sync never re-run unlocked.
+        let lockAcquired = false;
         try {
-          return await navigator.locks.request('nexus-sync-lock', runLockedSync);
-        } catch {
+          return await navigator.locks.request('nexus-sync-lock', () => {
+            lockAcquired = true;
+            return runLockedSync();
+          });
+        } catch (err) {
+          if (lockAcquired) {
+            throw err;
+          }
           return runLockedSync();
         }
       }
@@ -344,19 +354,30 @@ export class NexusSyncEngine implements SyncService {
       }
     }
 
-    if (!this.inFlightSync) {
-      return;
+    const deadline = Date.now() + timeoutMs;
+    while (this.inFlightSync || this.queuedTrailingSync) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      const current = this.inFlightSync;
+      if (!current) {
+        if (this.queuedTrailingSync && ctx.userId && isOnline) {
+          this.queuedTrailingSync = false;
+          void this.triggerSync('local_edit');
+          continue;
+        }
+        break;
+      }
+      await Promise.race([
+        current.then(() => undefined).catch(() => undefined),
+        new Promise<void>((resolve) => {
+          window.setTimeout(resolve, remaining);
+        }),
+      ]);
     }
-
-    await Promise.race([
-      this.inFlightSync.then(() => undefined).catch(() => undefined),
-      new Promise<void>((resolve) => {
-        window.setTimeout(resolve, timeoutMs);
-      }),
-    ]);
   }
 
   private scheduleRetryIfNeeded(): void {
+    if (!this.started) return;
     if (this.consecutiveFailures > MAX_RETRY_ATTEMPTS) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 

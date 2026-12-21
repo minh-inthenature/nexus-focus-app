@@ -61,6 +61,8 @@ export function getOffsetDateString(
   return getTodayDateString(target);
 }
 
+import { isValidDateKey } from '@/features/calendar/utils/calendarDateUtils';
+
 /**
  * Validates optional start/due ISO date strings (`YYYY-MM-DD`).
  */
@@ -70,11 +72,11 @@ export function validateTaskDates(
 ): string | null {
   const start = startDate?.trim();
   const due = dueDate?.trim();
-  if (start && !/^\d{4}-\d{2}-\d{2}$/.test(start)) {
-    return 'Start date must be in YYYY-MM-DD format.';
+  if (start && !isValidDateKey(start)) {
+    return 'Start date must be a valid YYYY-MM-DD date.';
   }
-  if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) {
-    return 'Due date must be in YYYY-MM-DD format.';
+  if (due && !isValidDateKey(due)) {
+    return 'Due date must be a valid YYYY-MM-DD date.';
   }
   if (start && due && start > due) {
     return 'Start date cannot be later than due date.';

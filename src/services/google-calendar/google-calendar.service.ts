@@ -91,6 +91,10 @@ async function invokeCalendarEdge<T>(
     response = await fetch(`${baseUrl}/${functionPath}`, {
       method: options.method ?? 'GET',
       headers,
+      signal:
+        typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.timeout(30_000)
+          : undefined,
       ...(options.body !== undefined
         ? { body: JSON.stringify(options.body) }
         : {}),

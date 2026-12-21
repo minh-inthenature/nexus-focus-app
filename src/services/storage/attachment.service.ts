@@ -11,7 +11,7 @@ import {
   localListAttachmentsForNote,
   localSaveAttachment,
 } from './localWorkspace.repository';
-import { createUuid, db, type AttachmentRecord } from './db';
+import { createUuid, db, type AttachmentRecord, type NoteRecord } from './db';
 
 export const MAX_LOCAL_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB
 
@@ -23,10 +23,11 @@ const BLOCKED_ATTACHMENT_MIME_TYPES = new Set([
   'application/x-javascript',
   'application/x-msdownload',
   'application/x-sh',
+  'image/svg+xml',
 ]);
 
 const BLOCKED_ATTACHMENT_EXTENSIONS_RE =
-  /\.(html?|xhtml|js|mjs|cjs|exe|bat|cmd|sh|ps1|vbs)$/i;
+  /\.(html?|xhtml|js|mjs|cjs|exe|msi|bat|cmd|sh|ps1|vbs|hta|lnk|jar|py|svg)$/i;
 
 /**
  * Strips directory components and OS-unsafe characters from an uploaded filename.
@@ -50,7 +51,8 @@ export function validateAttachmentFile(
   if (file.size > MAX_LOCAL_ATTACHMENT_BYTES) {
     throw new Error('Attachment exceeds the 10 MB local size limit.');
   }
-  const normalizedMime = file.type.trim().toLowerCase();
+  // AUD-025: Strip MIME parameters (e.g. "; charset=utf-8") before checking blocklist.
+  const normalizedMime = (file.type.split(';')[0] ?? '').trim().toLowerCase();
   if (BLOCKED_ATTACHMENT_MIME_TYPES.has(normalizedMime)) {
     throw new Error(`File type "${normalizedMime}" is not permitted as an attachment.`);
   }
@@ -200,6 +202,28 @@ export async function purgeDeletedAttachmentTombstone(
   attachmentId: string,
 ): Promise<void> {
   await db.attachments.delete(attachmentId);
+}
+
+/**
+ * Lists all active (non-deleted) attachments for the active workspace without
+ * leaking Cloud IndexedDB attachments while a Desktop Local Workspace is active (AUD-005).
+ */
+export async function listActiveWorkspaceAttachments(
+  notes: readonly NoteRecord[],
+): Promise<AttachmentRecord[]> {
+  if (isLocalWorkspaceActive()) {
+    const byId = new Map<string, AttachmentRecord>();
+    for (const note of notes) {
+      const items = await localListAttachmentsForNote(note.id);
+      for (const att of items) {
+        if (!att.deletedAt) {
+          byId.set(att.id, att);
+        }
+      }
+    }
+    return Array.from(byId.values());
+  }
+  return db.attachments.filter((a) => !a.deletedAt).toArray();
 }
 
 export const attachmentService: AttachmentStorageAdapter =

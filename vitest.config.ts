@@ -1,0 +1,19 @@
+import { defineConfig, mergeConfig } from 'vitest/config';
+import viteConfig from './vite.config';
+
+export default mergeConfig(
+  viteConfig,
+  defineConfig({
+    test: {
+      pool: 'vmForks',
+      include: ['src/**/*.test.{ts,tsx}'],
+      exclude: [
+        '**/node_modules/**',
+        '**/dist/**',
+        'mcp-server/**',
+        'src-tauri/**',
+        'android/**',
+      ],
+    },
+  }),
+);

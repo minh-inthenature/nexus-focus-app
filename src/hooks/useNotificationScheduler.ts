@@ -6,12 +6,15 @@ import { expandRecurringEventsForWindow } from '@/features/calendar/utils/recurr
 import { useHabitsStore } from '@/features/habits/stores/useHabitsStore';
 import { isHabitScheduledOnDate } from '@/features/habits/utils/habitUtils';
 import { useTasksStore } from '@/features/tasks/stores/useTasksStore';
+import { getPlatform } from '@/platform';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useDesktopSettingsStore } from '@/stores/useDesktopSettingsStore';
 import { useSyncStore } from '@/stores/useSyncStore';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import {
   getNotificationPermissionAsync,
   hasBeenNotified,
+  isNotificationCategoryEnabled,
   isNotificationSupported,
   isNotificationsEnabled,
   markAsNotified,
@@ -46,7 +49,11 @@ function parseLocalTaskDueMs(dueDate: string, dueTime: string): number | null {
 export function useNotificationScheduler(): void {
   const authStatus = useAuthStore((s) => s.status);
   const localMode = useAuthStore((s) => s.localMode);
-  const sessionReady = authStatus === 'authenticated' || localMode;
+  const workspaceMode = useWorkspaceStore((s) => s.mode);
+  const isDesktopLocalWorkspace =
+    workspaceMode === 'local' && getPlatform().runtime.isDesktop;
+  const sessionReady =
+    authStatus === 'authenticated' || localMode || isDesktopLocalWorkspace;
 
   useEffect(() => {
     registerNotificationNavigator((route) => {
@@ -105,7 +112,7 @@ export function useNotificationScheduler(): void {
         const dueMs = parseLocalTaskDueMs(task.dueDate, task.dueTime);
         if (dueMs !== null && nowMs >= dueMs && nowMs - dueMs <= DUE_WINDOW_MS) {
           const key = `task:${task.id}:${dueMs}`;
-          if (!hasBeenNotified(key, nowMs)) {
+          if (isNotificationCategoryEnabled('tasks') && !hasBeenNotified(key, nowMs)) {
             markAsNotified(key, nowMs);
             notify('Task Due · Nexus', task.title, '/tasks', 'tasks');
           }
@@ -124,7 +131,7 @@ export function useNotificationScheduler(): void {
           nowMs - startMs <= DUE_WINDOW_MS
         ) {
           const key = `event:${ev.id}:${startMs}`;
-          if (!hasBeenNotified(key, nowMs)) {
+          if (isNotificationCategoryEnabled('calendar') && !hasBeenNotified(key, nowMs)) {
             markAsNotified(key, nowMs);
             notify(
               'Upcoming Event · Nexus',
@@ -154,7 +161,7 @@ export function useNotificationScheduler(): void {
 
         if (remainingToday.length > 0) {
           const habitKey = `habit-reminder:${todayKey}`;
-          if (!hasBeenNotified(habitKey, nowMs)) {
+          if (isNotificationCategoryEnabled('habits') && !hasBeenNotified(habitKey, nowMs)) {
             markAsNotified(habitKey, nowMs);
             const firstHabit = remainingToday[0];
             const summary =
@@ -174,7 +181,7 @@ export function useNotificationScheduler(): void {
       ) {
         const errSignature = `${syncSnap.failedCount}:${syncSnap.conflictCount}:${syncSnap.lastError ?? ''}`;
         const syncKey = `sync-failure:${todayKey}:${errSignature}`;
-        if (!hasBeenNotified(syncKey, nowMs)) {
+        if (isNotificationCategoryEnabled('syncErrors') && !hasBeenNotified(syncKey, nowMs)) {
           markAsNotified(syncKey, nowMs);
           notify(
             'Sync Attention Needed · Nexus',

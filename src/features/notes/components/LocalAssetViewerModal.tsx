@@ -32,9 +32,12 @@ const MAX_TEXT_PREVIEW_BYTES = 5 * 1024 * 1024; // 5 MB
  * external-app handoff for unsupported binary formats.
  */
 export function LocalAssetViewerModal({
-  asset,
+  asset: assetProp,
   onClose,
 }: LocalAssetViewerModalProps) {
+  const asset = useLocalAssetsStore((s) =>
+    assetProp ? s.assets.find((a) => a.id === assetProp.id) ?? assetProp : null,
+  );
   const getAssetObjectUrl = useLocalAssetsStore((s) => s.getAssetObjectUrl);
   const readAssetBytes = useLocalAssetsStore((s) => s.readAssetBytes);
   const openAssetExternal = useLocalAssetsStore((s) => s.openAssetExternal);

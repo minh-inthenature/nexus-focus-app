@@ -71,8 +71,8 @@ export function rewriteWikiLinksForRename(
 ): string {
   const normalizedOld = oldTitle.trim().toLowerCase();
   const normalizedNew = newTitle.trim();
-  if (!normalizedOld || !normalizedNew || normalizedOld === normalizedNew.toLowerCase()) {
-    if (oldTitle.trim() === normalizedNew) return markdown;
+  if (!normalizedOld || !normalizedNew || oldTitle.trim() === normalizedNew) {
+    return markdown;
   }
 
   const oldWithFolder = folderPath

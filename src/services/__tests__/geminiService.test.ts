@@ -44,6 +44,9 @@ vi.mock('@/services/storage/db', () => {
     db: {
       tasks: {
         ...makeTable(() => mockState.tasks),
+        add: async (record: TaskRecord) => {
+          mockState.tasks.push(record);
+        },
         bulkAdd: async (records: TaskRecord[]) => {
           mockState.tasks.push(...records);
         },
@@ -51,6 +54,7 @@ vi.mock('@/services/storage/db', () => {
       notes: makeTable(() => mockState.notes),
       habits: makeTable(() => mockState.habits),
       habit_logs: {
+        toArray: async () => [...mockState.habitLogs],
         where: (field: string) => ({
           equals: (val: string) => ({
             toArray: async () =>
@@ -68,13 +72,20 @@ vi.mock('@/services/storage/db', () => {
         _tables: unknown,
         fn: () => Promise<void>,
       ) => fn(),
-      skills: { get: async () => undefined },
+      skills: {
+        get: async () => undefined,
+        toArray: async () => [],
+        filter: () => ({ toArray: async () => [] }),
+      },
       skill_topics: {
+        toArray: async () => [],
+        filter: () => ({ toArray: async () => [] }),
         where: () => ({
           equals: () => ({
             filter: () => ({
               toArray: async () => [],
             }),
+            toArray: async () => [],
           }),
         }),
       },

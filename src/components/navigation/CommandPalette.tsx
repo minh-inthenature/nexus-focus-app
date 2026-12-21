@@ -12,9 +12,11 @@ import {
   Monitor,
   Moon,
   PanelLeft,
+  Repeat,
   Search,
   Settings,
   Sun,
+  Timer,
   Trees,
   type LucideIcon,
 } from 'lucide-react';
@@ -247,6 +249,22 @@ export function CommandPalette() {
         run: () => navigate('/settings'),
       },
       {
+        id: 'nav-habits',
+        label: 'Go to Habits',
+        group: 'Navigation',
+        keywords: 'habits tracker streak routine daily',
+        icon: Repeat,
+        run: () => navigate('/habits'),
+      },
+      {
+        id: 'nav-focus',
+        label: 'Go to Focus',
+        group: 'Navigation',
+        keywords: 'focus timer pomodoro stopwatch session',
+        icon: Timer,
+        run: () => navigate('/focus'),
+      },
+      {
         id: 'workspace-toggle-sidebar',
         label: 'Toggle Sidebar',
         group: 'Workspace',
@@ -462,7 +480,15 @@ export function CommandPalette() {
 
   useEffect(() => {
     setActiveIndex(0);
-  }, [flatItems.length]);
+  }, [flatItems.length, debouncedQuery]);
+
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') return;
+    const el = document.getElementById(`command-palette-opt-${activeIndex}`);
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activeIndex, open]);
 
   const executeOption = (option: PaletteOption) => {
     option.run();
@@ -506,6 +532,14 @@ export function CommandPalette() {
           />
           <input
             type="text"
+            role="combobox"
+            aria-expanded={open}
+            aria-controls="command-palette-listbox"
+            aria-activedescendant={
+              flatItems[activeIndex]
+                ? `command-palette-opt-${activeIndex}`
+                : undefined
+            }
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={handleKeyDown}
@@ -518,6 +552,7 @@ export function CommandPalette() {
         </div>
 
         <div
+          id="command-palette-listbox"
           role="listbox"
           aria-label="Global search results"
           className="max-h-96 overflow-y-auto p-1.5"
@@ -546,6 +581,7 @@ export function CommandPalette() {
                   return (
                     <button
                       key={option.id}
+                      id={`command-palette-opt-${itemIndex}`}
                       type="button"
                       role="option"
                       aria-selected={isSelected}

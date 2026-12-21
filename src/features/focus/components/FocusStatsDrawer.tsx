@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart2, Flame, Trash2 } from 'lucide-react';
+import { useCurrentDateKey } from '@/hooks/useCurrentDateKey';
 import {
   computeFocusSummary,
   computeHeatmap90Days,
@@ -77,27 +78,31 @@ export function FocusStatsDrawer({
     minutes: number;
   } | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const asideRef = useRef<HTMLElement | null>(null);
+  const currentDateKey = useCurrentDateKey();
 
-  const now = new Date();
+  useEffect(() => {
+    if (asideRef.current) {
+      asideRef.current.inert = !open;
+    }
+  }, [open]);
+
+  const now = useMemo(() => new Date(), [currentDateKey]);
   const summary = useMemo(
     () => computeFocusSummary(sessions, now),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sessions],
+    [sessions, now],
   );
   const last7Days = useMemo(
     () => computeLast7DaysFocus(sessions, now),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sessions],
+    [sessions, now],
   );
   const heatmap90 = useMemo(
     () => computeHeatmap90Days(sessions, now),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sessions],
+    [sessions, now],
   );
   const breakdown = useMemo(
     () => computeTaskBreakdown(sessions, tasks, now),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sessions, tasks],
+    [sessions, tasks, now],
   );
 
   const taskById = useMemo(
@@ -147,25 +152,26 @@ export function FocusStatsDrawer({
 
   return (
     <aside
+      ref={asideRef}
       aria-label="Focus Insights"
       aria-hidden={!open}
       data-testid="focus-stats-drawer"
       className={cn(
-        'flex h-full shrink-0 flex-col overflow-hidden bg-[#0d100e] text-[#E4E8E6] transition-all duration-300 ease-in-out',
+        'flex h-full shrink-0 flex-col overflow-hidden bg-card text-foreground transition-all duration-300 ease-in-out [.forest_&]:bg-[#0d100e] [.forest_&]:text-[#E4E8E6]',
         open
-          ? 'w-full border-l border-white/10 opacity-100 md:w-1/2'
+          ? 'w-full border-l border-border opacity-100 md:w-1/2 [.forest_&]:border-white/10'
           : 'pointer-events-none w-0 border-l-0 opacity-0',
       )}
     >
       {/* Header */}
-      <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-6 py-4">
+      <div className="flex shrink-0 items-center justify-between border-b border-border px-6 py-4 [.forest_&]:border-white/10">
         <div className="flex items-center gap-2.5">
           <BarChart2 className="h-4 w-4 shrink-0 text-[#6E9E88]" aria-hidden="true" />
           <div className="min-w-0">
-            <h2 className="font-editorial text-lg font-normal text-[#E4E8E6]">
+            <h2 className="font-editorial text-lg font-normal text-foreground [.forest_&]:text-[#E4E8E6]">
               Focus Insights
             </h2>
-            <p className="truncate text-[11px] text-[#7E8B85]">
+            <p className="truncate text-[11px] text-muted-foreground [.forest_&]:text-[#7E8B85]">
               Synced across devices via IndexedDB &amp; Supabase
             </p>
           </div>

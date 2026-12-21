@@ -15,7 +15,6 @@ export function AuthCallbackPage() {
   const completeOAuthCallback = useAuthStore(
     (state) => state.completeOAuthCallback,
   );
-  const status = useAuthStore((state) => state.status);
   const storeError = useAuthStore((state) => state.error);
   const [callbackError, setCallbackError] = useState<string | null>(null);
   const processedRef = useRef(false);
@@ -27,6 +26,7 @@ export function AuthCallbackPage() {
     const oauthError = searchParams.get('error');
     const oauthDescription = searchParams.get('error_description');
     if (oauthError) {
+      window.history.replaceState({}, '', window.location.pathname);
       setCallbackError(
         oauthDescription ||
           'Google sign-in was cancelled or denied. You can try again anytime.',
@@ -52,25 +52,11 @@ export function AuthCallbackPage() {
       const nextStatus = useAuthStore.getState().status;
       if (nextStatus === 'authenticated') {
         navigate(consumePostLoginRedirect(), { replace: true });
+      } else {
+        window.history.replaceState({}, '', window.location.pathname);
       }
     });
   }, [searchParams, completeOAuthCallback, navigate]);
-
-  useEffect(() => {
-    if (status === 'authenticated') {
-      let target = '/';
-      try {
-        const stored = sessionStorage.getItem('nexus_post_login_redirect');
-        if (stored && stored.startsWith('/') && !stored.startsWith('//')) {
-          sessionStorage.removeItem('nexus_post_login_redirect');
-          target = stored;
-        }
-      } catch {
-        target = '/';
-      }
-      navigate(target, { replace: true });
-    }
-  }, [status, navigate]);
 
   const errorMessage = callbackError ?? storeError;
 

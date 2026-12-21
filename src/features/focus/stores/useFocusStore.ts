@@ -109,6 +109,71 @@ interface FocusStoreState {
 
 let tickerId: number | null = null;
 let inflightInit: Promise<void> | null = null;
+let isFinishingSession = false;
+
+const FOCUS_TIMER_CHECKPOINT_KEY = 'nexus-focus-timer-checkpoint-v1';
+
+interface FocusTimerCheckpoint {
+  status: 'running' | 'paused';
+  mode: 'countdown' | 'stopwatch';
+  phase: 'focus' | 'break';
+  targetMinutes: number;
+  startedAtMs: number | null;
+  accumulatedMs: number;
+  linkedTaskId: string | null;
+  linkedTaskTitle: string | null;
+}
+
+function saveTimerCheckpoint(state: {
+  status: string;
+  mode: 'countdown' | 'stopwatch';
+  phase: 'focus' | 'break';
+  targetMinutes: number;
+  startedAtMs: number | null;
+  accumulatedMs: number;
+  linkedTaskId: string | null;
+  linkedTaskTitle: string | null;
+}): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (state.status !== 'running' && state.status !== 'paused') {
+      window.localStorage.removeItem(FOCUS_TIMER_CHECKPOINT_KEY);
+      return;
+    }
+    const payload: FocusTimerCheckpoint = {
+      status: state.status,
+      mode: state.mode,
+      phase: state.phase,
+      targetMinutes: state.targetMinutes,
+      startedAtMs: state.startedAtMs,
+      accumulatedMs: state.accumulatedMs,
+      linkedTaskId: state.linkedTaskId,
+      linkedTaskTitle: state.linkedTaskTitle,
+    };
+    window.localStorage.setItem(FOCUS_TIMER_CHECKPOINT_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage unavailability
+  }
+}
+
+export function loadFocusTimerCheckpoint(): FocusTimerCheckpoint | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(FOCUS_TIMER_CHECKPOINT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<FocusTimerCheckpoint>;
+    if (
+      (parsed.status === 'running' || parsed.status === 'paused') &&
+      typeof parsed.targetMinutes === 'number' &&
+      typeof parsed.accumulatedMs === 'number'
+    ) {
+      return parsed as FocusTimerCheckpoint;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 function stopTicker(): void {
   if (tickerId !== null && typeof window !== 'undefined') {
@@ -363,33 +428,87 @@ export const useFocusStore = create<FocusStoreState>((set, get) => {
         lastCompletedSession: null,
         lastCompletedPhase: null,
       });
+      saveTimerCheckpoint(get());
     },
 
     finishSession: async (options) => {
-      stopTicker();
-      const state = get();
-      const finalElapsed =
-        state.accumulatedMs +
-        (state.startedAtMs !== null ? Date.now() - state.startedAtMs : 0);
-
-      const shouldStopAudio = state.stopSoundOnEnd && state.soundscape !== 'off';
-      if (shouldStopAudio) {
-        applyAmbientSound({
-          soundscape: 'off',
-          volume: state.soundVolume,
-          muted: state.soundMuted,
-        });
+      // AUD-023: Prevent duplicate FocusSessionRecord creation from concurrent triggers.
+      if (isFinishingSession) return null;
+      const preState = get();
+      if (preState.status === 'idle' || preState.status === 'completed') {
+        return null;
       }
+      isFinishingSession = true;
+      try {
+        stopTicker();
+        const state = get();
+        const finalElapsed =
+          state.accumulatedMs +
+          (state.startedAtMs !== null ? Date.now() - state.startedAtMs : 0);
 
-      if (state.phase === 'break') {
+        const shouldStopAudio = state.stopSoundOnEnd && state.soundscape !== 'off';
+        if (shouldStopAudio) {
+          applyAmbientSound({
+            soundscape: 'off',
+            volume: state.soundVolume,
+            muted: state.soundMuted,
+          });
+        }
+
+        if (state.phase === 'break') {
+          set({
+            status: 'completed',
+            startedAtMs: null,
+            accumulatedMs: 0,
+            elapsedMs: state.targetMinutes * 60_000,
+            ...(shouldStopAudio ? { soundscape: 'off' as const } : {}),
+            lastCompletedSession: null,
+            lastCompletedPhase: 'break',
+          });
+          saveTimerCheckpoint(get());
+
+          if (options?.playChime) {
+            playCompletionChime();
+          }
+
+          notify(
+            'Break Complete · Nexus',
+            'Ready to start your next focus session?',
+            '/focus',
+            'focus',
+          );
+
+          return null;
+        }
+
+        const durationMinutes = options?.countFullTarget
+          ? state.targetMinutes
+          : Math.max(1, Math.round(finalElapsed / 60_000));
+
+        // Transition status synchronously before awaiting persistence.
         set({
           status: 'completed',
           startedAtMs: null,
           accumulatedMs: 0,
-          elapsedMs: state.targetMinutes * 60_000,
+          elapsedMs:
+            state.mode === 'countdown' ? state.targetMinutes * 60_000 : finalElapsed,
           ...(shouldStopAudio ? { soundscape: 'off' as const } : {}),
-          lastCompletedSession: null,
-          lastCompletedPhase: 'break',
+          lastCompletedPhase: 'focus',
+        });
+        saveTimerCheckpoint(get());
+
+        const userId = useAuthStore.getState().session?.user.id ?? 'local';
+        const saved = await createFocusSession({
+          userId,
+          taskId: state.linkedTaskId,
+          taskTitle: state.linkedTaskTitle,
+          durationMinutes,
+        });
+
+        const sessions = await listFocusSessions();
+        set({
+          sessions,
+          lastCompletedSession: saved,
         });
 
         if (options?.playChime) {
@@ -397,54 +516,18 @@ export const useFocusStore = create<FocusStoreState>((set, get) => {
         }
 
         notify(
-          'Break Complete · Nexus',
-          'Ready to start your next focus session?',
+          'Focus Session Complete · Nexus',
+          state.linkedTaskTitle
+            ? `Completed ${durationMinutes}m on "${state.linkedTaskTitle}".`
+            : `Completed a ${durationMinutes}-minute focus session.`,
           '/focus',
           'focus',
         );
 
-        return null;
+        return saved;
+      } finally {
+        isFinishingSession = false;
       }
-
-      const durationMinutes = options?.countFullTarget
-        ? state.targetMinutes
-        : Math.max(1, Math.round(finalElapsed / 60_000));
-
-      const userId = useAuthStore.getState().session?.user.id ?? 'local';
-      const saved = await createFocusSession({
-        userId,
-        taskId: state.linkedTaskId,
-        taskTitle: state.linkedTaskTitle,
-        durationMinutes,
-      });
-
-      const sessions = await listFocusSessions();
-      set({
-        sessions,
-        status: 'completed',
-        startedAtMs: null,
-        accumulatedMs: 0,
-        elapsedMs:
-          state.mode === 'countdown' ? state.targetMinutes * 60_000 : finalElapsed,
-        ...(shouldStopAudio ? { soundscape: 'off' as const } : {}),
-        lastCompletedSession: saved,
-        lastCompletedPhase: 'focus',
-      });
-
-      if (options?.playChime) {
-        playCompletionChime();
-      }
-
-      notify(
-        'Focus Session Complete · Nexus',
-        state.linkedTaskTitle
-          ? `Completed ${durationMinutes}m on "${state.linkedTaskTitle}".`
-          : `Completed a ${durationMinutes}-minute focus session.`,
-        '/focus',
-        'focus',
-      );
-
-      return saved;
     },
 
     deleteSession: async (sessionId) => {

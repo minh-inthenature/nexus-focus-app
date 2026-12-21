@@ -184,7 +184,26 @@ export const CodeNoteEditor = forwardRef<
 ) {
   const { resolvedTheme } = useTheme();
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const prevModelRef = useRef<monaco.editor.ITextModel | null>(null);
   const [model, setModel] = useState<monaco.editor.ITextModel | null>(null);
+
+  useEffect(() => {
+    const prev = prevModelRef.current;
+    if (prev && prev !== model && !prev.isDisposed()) {
+      prev.dispose();
+    }
+    prevModelRef.current = model;
+  }, [model]);
+
+  useEffect(() => {
+    return () => {
+      const current = prevModelRef.current;
+      if (current && !current.isDisposed()) {
+        current.dispose();
+      }
+      prevModelRef.current = null;
+    };
+  }, []);
   const flashing = useNoteSearchFlash(model ? searchJump : undefined);
 
   useEffect(() => {
@@ -354,6 +373,44 @@ export const CodeNoteEditor = forwardRef<
     [language],
   );
 
+  const handleEditorChange = useCallback(
+    (next: string | undefined) => {
+      onChange(next ?? '');
+    },
+    [onChange],
+  );
+
+  const editorOptions = useMemo<monaco.editor.IStandaloneEditorConstructionOptions>(
+    () => ({
+      fontSize: isMobileViewport ? 13 : 13.5,
+      lineHeight: isMobileViewport ? 20 : 22,
+      fontFamily:
+        '"JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+      fontLigatures: true,
+      wordWrap: isMobileViewport ? 'on' : 'off',
+      glyphMargin: !isMobileViewport,
+      folding: !isMobileViewport,
+      lineNumbersMinChars: isMobileViewport ? 3 : 5,
+      minimap: { enabled: false },
+      scrollBeyondLastLine: isMobileViewport,
+      padding: { top: 16, bottom: isMobileViewport ? 36 : 16 },
+      smoothScrolling: true,
+      cursorBlinking: 'smooth',
+      renderLineHighlight: 'line',
+      tabSize: language === 'python' ? 4 : 2,
+      insertSpaces: true,
+      automaticLayout: true,
+      overviewRulerBorder: false,
+      hideCursorInOverviewRuler: true,
+      scrollbar: {
+        verticalScrollbarSize: 8,
+        horizontalScrollbarSize: 8,
+        alwaysConsumeMouseWheel: false,
+      },
+    }),
+    [isMobileViewport, language],
+  );
+
   return (
     <div
       data-testid="code-note-editor"
@@ -365,7 +422,7 @@ export const CodeNoteEditor = forwardRef<
         language={langMeta.monacoId}
         theme={themeName}
         value={value}
-        onChange={(next) => onChange(next ?? '')}
+        onChange={handleEditorChange}
         onMount={handleMount}
         onValidate={handleValidate}
         loading={
@@ -373,33 +430,7 @@ export const CodeNoteEditor = forwardRef<
             Loading code editor…
           </div>
         }
-        options={{
-          fontSize: isMobileViewport ? 13 : 13.5,
-          lineHeight: isMobileViewport ? 20 : 22,
-          fontFamily:
-            '"JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-          fontLigatures: true,
-          wordWrap: isMobileViewport ? 'on' : 'off',
-          glyphMargin: !isMobileViewport,
-          folding: !isMobileViewport,
-          lineNumbersMinChars: isMobileViewport ? 3 : 5,
-          minimap: { enabled: false },
-          scrollBeyondLastLine: isMobileViewport,
-          padding: { top: 16, bottom: isMobileViewport ? 36 : 16 },
-          smoothScrolling: true,
-          cursorBlinking: 'smooth',
-          renderLineHighlight: 'line',
-          tabSize: language === 'python' ? 4 : 2,
-          insertSpaces: true,
-          automaticLayout: true,
-          overviewRulerBorder: false,
-          hideCursorInOverviewRuler: true,
-          scrollbar: {
-            verticalScrollbarSize: 8,
-            horizontalScrollbarSize: 8,
-            alwaysConsumeMouseWheel: false,
-          },
-        }}
+        options={editorOptions}
       />
     </div>
   );

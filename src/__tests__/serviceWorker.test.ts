@@ -16,6 +16,8 @@ function createWorker() {
   const cache = {
     match: vi.fn().mockResolvedValue(undefined),
     put: vi.fn().mockResolvedValue(undefined),
+    keys: vi.fn().mockResolvedValue([]),
+    delete: vi.fn().mockResolvedValue(true),
   };
   const caches = {
     open: vi.fn().mockResolvedValue(cache),
@@ -89,5 +91,39 @@ describe('offline shell service worker', () => {
     await expect(respondWith.mock.calls[0]?.[0]).resolves.toBe(rewrite);
     expect(fetch).toHaveBeenCalledOnce();
     expect(work).toHaveLength(0);
+  });
+
+  it('refreshes cached /index.html on deep SPA route navigations like /notes', async () => {
+    const { cache, fetch, dispatch } = createWorker();
+    const html = new Response('<html><body>Nexus</body></html>', {
+      headers: { 'content-type': 'text/html' },
+    });
+    fetch.mockResolvedValueOnce(html);
+
+    const { respondWith, work } = dispatch('fetch', request('/notes', 'navigate'));
+    await expect(respondWith.mock.calls[0]?.[0]).resolves.toBe(html);
+    await Promise.all(work);
+    expect(cache.put).toHaveBeenCalledOnce();
+    expect(cache.put.mock.calls[0]?.[0]).toBe('/index.html');
+  });
+
+  it('caches bundled /assets/*.wasm and trims oldest /assets/ entries above the cache limit', async () => {
+    const { cache, fetch, dispatch } = createWorker();
+    const overflowKeys = Array.from({ length: 122 }, (_, i) => ({
+      url: new URL(`/assets/chunk-${i}.js`, origin).href,
+    }));
+    cache.keys.mockResolvedValueOnce(overflowKeys);
+    const wasmResp = new Response('wasm-bytes', {
+      headers: { 'content-type': 'application/wasm' },
+    });
+    fetch.mockResolvedValueOnce(wasmResp);
+
+    const { respondWith, work } = dispatch('fetch', request('/assets/sql-wasm-browser-hash.wasm'));
+    await expect(respondWith.mock.calls[0]?.[0]).resolves.toBe(wasmResp);
+    await Promise.all(work);
+    expect(cache.put).toHaveBeenCalledOnce();
+    expect(cache.delete).toHaveBeenCalledTimes(2);
+    expect(cache.delete).toHaveBeenNthCalledWith(1, overflowKeys[0]);
+    expect(cache.delete).toHaveBeenNthCalledWith(2, overflowKeys[1]);
   });
 });

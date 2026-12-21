@@ -376,11 +376,20 @@ export function CalendarPage() {
             .finally(() => setImportingIcs(false));
         }}
         onExportIcs={() => {
-          const icsText = exportEventsToIcs(visibleEvents);
+          // AUD-022: Export deduplicated master events instead of window-expanded recurring instances.
+          const masterEvents = filterCalendarEvents(events, {
+            searchQuery,
+            categoryFilter,
+            startDateFilter,
+            endDateFilter,
+            linkedNoteId: linkedNoteIdFilter,
+            linkedTaskId: linkedTaskIdFilter,
+          });
+          const icsText = exportEventsToIcs(masterEvents);
           triggerIcsDownload(icsText);
           setIcsNotice({
             kind: 'success',
-            message: `Exported ${visibleEvents.length} event${visibleEvents.length === 1 ? '' : 's'} as an .ics file ready for Google Calendar import.`,
+            message: `Exported ${masterEvents.length} event${masterEvents.length === 1 ? '' : 's'} as an .ics file ready for Google Calendar import.`,
           });
         }}
         onChangeViewMode={setViewMode}

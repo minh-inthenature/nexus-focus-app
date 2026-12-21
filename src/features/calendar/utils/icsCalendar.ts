@@ -1,6 +1,7 @@
 import {
   addDays,
   buildAllDayRange,
+  formatLocalDateKey,
   getEventDateRange,
   getLocalTimezone,
   getTodayDateKey,
@@ -40,10 +41,14 @@ function unescapeIcsText(raw: string): string {
     .trim();
 }
 
+function stripIcsControlBreaks(raw: string): string {
+  return raw.replace(/[\r\n\0]+/g, '').trim();
+}
+
 function escapeIcsText(raw: string): string {
   return raw
     .replace(/\\/g, '\\\\')
-    .replace(/\r?\n/g, '\\n')
+    .replace(/\r\n|\n|\r/g, '\\n')
     .replace(/;/g, '\\;')
     .replace(/,/g, '\\,');
 }
@@ -215,9 +220,12 @@ function parseIcsDateValue(
     ? new Date(Date.UTC(y, m - 1, d, hh, mm, ss)).toISOString()
     : zonedWallTimeToIso(y, m, d, hh, mm, ss, tzid);
 
+  // AUD-022: Convert UTC timestamps to local date key so EXDATE / RECURRENCE-ID align in non-UTC timezones.
+  const localDateKey = isUtc ? formatLocalDateKey(new Date(iso)) : dateKey;
+
   return {
     isDateOnly: false,
-    dateKey,
+    dateKey: localDateKey,
     iso,
     ...(isUtc ? { timezone: 'UTC' } : tzid ? { timezone: tzid } : {}),
   };
@@ -542,18 +550,33 @@ export async function extractIcsFilesFromUploads(
       file.type === 'application/zip' ||
       file.type === 'application/x-zip-compressed'
     ) {
+      const MAX_ZIP_ENTRIES = 50;
+      const MAX_ZIP_BYTES = 25 * 1024 * 1024;
       const { default: JSZip } = await import('jszip');
       const archive = await JSZip.loadAsync(await file.arrayBuffer());
       const entries = Object.values(archive.files).filter(
         (entry) => !entry.dir && entry.name.toLowerCase().endsWith('.ics'),
       );
+      if (entries.length > MAX_ZIP_ENTRIES) {
+        throw new Error(
+          `Archive "${file.name}" exceeds the maximum allowed ${MAX_ZIP_ENTRIES} .ics files.`,
+        );
+      }
       if (entries.length === 0) {
         warnings.push(`No .ics files found inside "${file.name}".`);
       }
+      let totalExtractedBytes = 0;
       for (const entry of entries) {
+        const bytes = await entry.async('uint8array');
+        totalExtractedBytes += bytes.byteLength;
+        if (totalExtractedBytes > MAX_ZIP_BYTES) {
+          throw new Error(
+            `Archive "${file.name}" exceeds the maximum extracted size limit (25 MB).`,
+          );
+        }
         contents.push({
           name: entry.name,
-          text: await entry.async('string'),
+          text: new TextDecoder().decode(bytes),
         });
       }
     } else {
@@ -603,9 +626,11 @@ export function exportEventsToIcs(
 
   for (const ev of events) {
     lines.push('BEGIN:VEVENT');
-    const rawUid = ev.googleEventId?.startsWith('ics:')
-      ? ev.googleEventId.slice(4)
-      : `${ev.id}@nexus.local`;
+    const rawUid = stripIcsControlBreaks(
+      ev.googleEventId?.startsWith('ics:')
+        ? ev.googleEventId.slice(4)
+        : `${ev.id}@nexus.local`,
+    );
     lines.push(foldIcsLine(`UID:${rawUid}`));
     lines.push(`DTSTAMP:${nowStamp}`);
     lines.push(`CREATED:${formatIsoToIcsUtc(ev.createdAt)}`);
@@ -632,17 +657,21 @@ export function exportEventsToIcs(
       lines.push(foldIcsLine(`LOCATION:${escapeIcsText(ev.location)}`));
     }
     if (ev.rrule) {
-      lines.push(foldIcsLine(`RRULE:${ev.rrule}`));
+      lines.push(foldIcsLine(`RRULE:${stripIcsControlBreaks(ev.rrule)}`));
     }
     if (ev.exdates && ev.exdates.length > 0) {
       lines.push(
         foldIcsLine(
-          `EXDATE;VALUE=DATE:${ev.exdates.map((d) => d.replace(/-/g, '')).join(',')}`,
+          `EXDATE;VALUE=DATE:${ev.exdates
+            .map((d) => stripIcsControlBreaks(d).replace(/-/g, ''))
+            .filter(Boolean)
+            .join(',')}`,
         ),
       );
     }
-    lines.push(`CATEGORIES:${ev.category.toUpperCase()}`);
-    lines.push(`X-NEXUS-CATEGORY:${ev.category}`);
+    const safeCategory = stripIcsControlBreaks(ev.category);
+    lines.push(`CATEGORIES:${safeCategory.toUpperCase()}`);
+    lines.push(`X-NEXUS-CATEGORY:${safeCategory}`);
     lines.push('STATUS:CONFIRMED');
     lines.push('END:VEVENT');
   }

@@ -58,6 +58,10 @@ function mapSession(session: Session | null): AuthSession | null {
  * separately via the dedicated Drive OAuth flow.
  */
 export class SupabaseAuthService implements AuthService {
+  private readonly pendingCodeExchanges = new Map<
+    string,
+    Promise<AuthSession | null>
+  >();
   public isConfigured(): boolean {
     return getSupabaseClient() !== null;
   }
@@ -219,17 +223,10 @@ export class SupabaseAuthService implements AuthService {
       return this.completeAuthCallback(parsed.code);
     }
 
-    if (parsed.accessToken && parsed.refreshToken) {
-      const { data, error } = await client.auth.setSession({
-        access_token: parsed.accessToken,
-        refresh_token: parsed.refreshToken,
-      });
-      if (error) {
-        throw new Error(
-          error.message || 'Failed to complete native Google sign-in.',
-        );
-      }
-      return mapSession(data.session);
+    if (parsed.accessToken || parsed.refreshToken) {
+      throw new Error(
+        'Implicit OAuth token callbacks are disabled. Please sign in using PKCE.',
+      );
     }
 
     return this.getSession();
@@ -241,26 +238,29 @@ export class SupabaseAuthService implements AuthService {
       throw new Error('Supabase authentication is not configured.');
     }
 
-    // Return existing session first if already established (e.g. React StrictMode double-mount)
-    const existing = await this.getSession();
-    if (existing) {
-      return existing;
-    }
-
-    if (code) {
-      const { data, error } = await client.auth.exchangeCodeForSession(code);
-      if (error) {
-        // Re-check session in case a concurrent exchange just succeeded
-        const recovered = await this.getSession();
-        if (recovered) {
-          return recovered;
-        }
-        throw new Error(error.message || 'Failed to complete Google sign-in.');
+    const trimmedCode = code?.trim();
+    if (trimmedCode) {
+      const inflight = this.pendingCodeExchanges.get(trimmedCode);
+      if (inflight) {
+        return inflight;
       }
-      return mapSession(data.session);
+
+      const exchangePromise = (async () => {
+        const { data, error } =
+          await client.auth.exchangeCodeForSession(trimmedCode);
+        if (error) {
+          throw new Error(error.message || 'Failed to complete Google sign-in.');
+        }
+        return mapSession(data.session);
+      })().finally(() => {
+        this.pendingCodeExchanges.delete(trimmedCode);
+      });
+
+      this.pendingCodeExchanges.set(trimmedCode, exchangePromise);
+      return exchangePromise;
     }
 
-    return null;
+    return this.getSession();
   }
 
   public async signOut(): Promise<void> {
@@ -281,8 +281,13 @@ export class SupabaseAuthService implements AuthService {
 
     const {
       data: { subscription },
-    } = client.auth.onAuthStateChange((_event, session) => {
-      listener(mapSession(session));
+    } = client.auth.onAuthStateChange((event, session) => {
+      const mapped = mapSession(session);
+      // AUD-014: Ignore null/expired INITIAL_SESSION so getSession() can refresh first.
+      if (event === 'INITIAL_SESSION' && !mapped) {
+        return;
+      }
+      listener(mapped);
     });
 
     return () => {

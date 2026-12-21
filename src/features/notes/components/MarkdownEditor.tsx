@@ -409,10 +409,18 @@ class ExcalidrawBlockWidget extends WidgetType {
           if (!body.isConnected) return;
           body.innerHTML = '';
           if (svgMarkup) {
+            const img = document.createElement('img');
+            const url = URL.createObjectURL(
+              new Blob([svgMarkup], { type: 'image/svg+xml' }),
+            );
+            img.src = url;
+            img.alt = 'Diagram preview';
+            img.dataset.diagramBlobUrl = url;
+            img.className = 'max-h-[340px] max-w-full object-contain';
             const svgWrap = document.createElement('div');
             svgWrap.className =
               'flex max-h-[340px] w-full items-center justify-center overflow-hidden';
-            svgWrap.innerHTML = svgMarkup;
+            svgWrap.appendChild(img);
             body.appendChild(svgWrap);
           }
         })
@@ -429,6 +437,14 @@ class ExcalidrawBlockWidget extends WidgetType {
 
     card.append(header, body);
     return card;
+  }
+
+  override destroy(dom: HTMLElement): void {
+    const img = dom.querySelector<HTMLImageElement>('img[data-diagram-blob-url]');
+    const url = img?.dataset.diagramBlobUrl;
+    if (url) {
+      URL.revokeObjectURL(url);
+    }
   }
 }
 

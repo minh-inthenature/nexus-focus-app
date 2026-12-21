@@ -76,11 +76,18 @@ export function SqlOutputPanel({
               <span>{result.message}</span>
             </div>
 
-            {result.tables.map((table, tableIdx) => (
+            {result.tables.map((table, tableIdx) => {
+              const displayedRows =
+                table.rows.length > 1000 ? table.rows.slice(0, 1000) : table.rows;
+              const totalRows = table.totalRows ?? table.rows.length;
+              const isTruncated = Boolean(table.truncated) || table.rows.length > 1000;
+              return (
               <div key={tableIdx} className="space-y-1.5">
                 <div className="text-[11px] font-medium text-muted-foreground">
-                  Result {tableIdx + 1} · {table.rows.length}{' '}
-                  {table.rows.length === 1 ? 'row' : 'rows'}
+                  Result {tableIdx + 1} ·{' '}
+                  {isTruncated
+                    ? `Showing first ${displayedRows.length.toLocaleString()} of ${totalRows.toLocaleString()} rows`
+                    : `${table.rows.length} ${table.rows.length === 1 ? 'row' : 'rows'}`}
                 </div>
 
                 <div className="overflow-x-auto rounded-md border border-border [.forest_&]:border-[#1E2623]">
@@ -99,7 +106,7 @@ export function SqlOutputPanel({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border/70 [.forest_&]:divide-[#1E2623]">
-                      {table.rows.length === 0 ? (
+                      {displayedRows.length === 0 ? (
                         <tr>
                           <td
                             colSpan={Math.max(1, table.columns.length)}
@@ -109,7 +116,7 @@ export function SqlOutputPanel({
                           </td>
                         </tr>
                       ) : (
-                        table.rows.map((row, rowIdx) => (
+                        displayedRows.map((row, rowIdx) => (
                           <tr
                             key={rowIdx}
                             className="transition-colors odd:bg-background/30 hover:bg-accent/40"
@@ -137,7 +144,8 @@ export function SqlOutputPanel({
                   </table>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         ) : result ? (
           <div

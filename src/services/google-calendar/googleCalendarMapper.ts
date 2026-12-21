@@ -165,11 +165,14 @@ export function googleEventToNexusRecord(
     startAt = range.startAt;
     endAt = range.endAt;
   } else if (remote.start.dateTime && remote.end.dateTime) {
-    startAt = new Date(remote.start.dateTime).toISOString();
-    endAt = new Date(remote.end.dateTime).toISOString();
-    if (Date.parse(endAt) < Date.parse(startAt)) {
-      endAt = startAt;
+    // AUD-044: Guard malformed dateTime strings against RangeError.
+    const startMs = Date.parse(remote.start.dateTime);
+    const endMs = Date.parse(remote.end.dateTime);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+      return null;
     }
+    startAt = new Date(startMs).toISOString();
+    endAt = new Date(Math.max(startMs, endMs)).toISOString();
   } else {
     return null;
   }
@@ -177,13 +180,18 @@ export function googleEventToNexusRecord(
   const now = new Date().toISOString();
   const remoteUpdated = remote.updated || now;
   const remoteCategory = remote.extendedProperties?.private?.nexusCategory;
+  const taggedNexusId = remote.extendedProperties?.private?.nexusEventId;
   const existing = params.existing;
   const nextRevision = (existing?.revision ?? 0) + 1;
   const description = remote.description?.trim() || undefined;
   const location = remote.location?.trim() || undefined;
 
   return {
-    id: existing?.id ?? createUuid(),
+    id:
+      existing?.id ??
+      (taggedNexusId && taggedNexusId.trim().length > 0
+        ? taggedNexusId.trim()
+        : createUuid()),
     userId: existing?.userId && existing.userId !== 'local'
       ? existing.userId
       : params.userId,
@@ -198,6 +206,10 @@ export function googleEventToNexusRecord(
     ...(existing?.color ? { color: existing.color } : {}),
     linkedNoteIds: existing?.linkedNoteIds ?? [],
     linkedTaskIds: existing?.linkedTaskIds ?? [],
+    ...(existing?.rrule ? { rrule: existing.rrule } : {}),
+    ...(existing?.exdates && existing.exdates.length > 0
+      ? { exdates: [...existing.exdates] }
+      : {}),
     googleEventId: remote.id,
     googleCalendarId: params.calendarId,
     ...(remote.etag ? { googleEtag: remote.etag } : {}),
@@ -342,6 +354,11 @@ export function planGoogleCalendarTwoWaySync(input: {
   // Handle unmatched local events & tombstones
   for (const local of input.localEvents) {
     if (matchedLocalIds.has(local.id)) continue;
+
+    // AUD-007: Never treat ICS-imported events as Google Calendar remote events.
+    if (local.googleEventId?.startsWith('ics:')) {
+      continue;
+    }
 
     if (local.deletedAt) {
       if (local.googleEventId) {

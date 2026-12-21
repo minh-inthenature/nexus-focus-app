@@ -8,7 +8,10 @@ import {
   Flame,
   Plus,
 } from 'lucide-react';
-import { parseDateKeyToLocal } from '@/features/calendar/utils/calendarDateUtils';
+import {
+  formatLocalDateKey,
+  parseDateKeyToLocal,
+} from '@/features/calendar/utils/calendarDateUtils';
 import {
   buildHabitCompletedSetMap,
   calculateHabitStreak,
@@ -27,13 +30,6 @@ export interface MobileHabitsViewProps {
 
 const DAY_INITIALS_MON_FIRST = ['M', 'T', 'W', 'T', 'F', 'S', 'S'] as const;
 
-function toLocalDateKey(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
 function buildWeekDays(todayKey: string, weekOffset: number) {
   const today = parseDateKeyToLocal(todayKey);
   const mondayOffset = (today.getDay() + 6) % 7;
@@ -43,7 +39,7 @@ function buildWeekDays(todayKey: string, weekOffset: number) {
   return Array.from({ length: 7 }, (_, index) => {
     const day = new Date(monday);
     day.setDate(monday.getDate() + index);
-    const dateKey = toLocalDateKey(day);
+    const dateKey = formatLocalDateKey(day);
     return {
       dateKey,
       letter: DAY_INITIALS_MON_FIRST[index] ?? '',
@@ -89,7 +85,7 @@ export function MobileHabitsView({
   const toggleCompletion = useHabitsStore((s) => s.toggleCompletion);
   const toggleArchiveHabit = useHabitsStore((s) => s.toggleArchiveHabit);
 
-  const todayKey = toLocalDateKey(new Date());
+  const todayKey = formatLocalDateKey(new Date());
   const [weekOffset, setWeekOffset] = useState(0);
   const [selectedDateKey, setSelectedDateKey] = useState(todayKey);
   const [showArchived, setShowArchived] = useState(false);
@@ -126,12 +122,17 @@ export function MobileHabitsView({
     [habits],
   );
 
+  const scheduledOnSelectedHabits = useMemo(
+    () => activeHabits.filter((h) => isHabitScheduledOnDate(h, selectedDateKey)),
+    [activeHabits, selectedDateKey],
+  );
+
   const completedOnSelectedCount = useMemo(
     () =>
-      activeHabits.filter((habit) =>
+      scheduledOnSelectedHabits.filter((habit) =>
         (completedMap.get(habit.id) ?? new Set<string>()).has(selectedDateKey),
       ).length,
-    [activeHabits, completedMap, selectedDateKey],
+    [scheduledOnSelectedHabits, completedMap, selectedDateKey],
   );
 
   const handleShiftWeek = (delta: number) => {
@@ -174,9 +175,11 @@ export function MobileHabitsView({
               data-testid="mobile-habits-counter"
               className="mt-0.5 text-xs tabular-nums text-[#7E8B85]"
             >
-              {activeHabits.length > 0
-                ? `${completedOnSelectedCount}/${activeHabits.length} completed`
-                : 'No active habits yet'}
+              {scheduledOnSelectedHabits.length > 0
+                ? `${completedOnSelectedCount}/${scheduledOnSelectedHabits.length} completed`
+                : activeHabits.length > 0
+                  ? 'Rest day'
+                  : 'No active habits yet'}
             </p>
           </div>
 

@@ -511,7 +511,15 @@ export const useNotesStore = create<NotesStoreState>()(
         set({ saveStatus: 'saving', saveError: null });
         try {
           const updated = await repoUpdateNoteContent(noteId, content, expectedContent);
-          await get().refreshVault();
+          if (isLocalWorkspaceActive()) {
+            await get().refreshVault();
+          } else {
+            // Dexie liveQuery refreshes vault metadata asynchronously; patch in-place
+            // to avoid a double full-vault read on every autosave.
+            set((state) => ({
+              notes: state.notes.map((n) => (n.id === updated.id ? updated : n)),
+            }));
+          }
           set({ saveStatus: 'saved', saveError: null });
           return updated;
         } catch (error) {
@@ -724,13 +732,13 @@ function applyVault(snapshot: Awaited<ReturnType<typeof readVault>>) {
   const { notes, folders } = snapshot;
   const isolated = state.isolatedFolderId;
   const isolatedExists = isolated !== null && folders.some((folder) => folder.id === isolated);
-  if (isolated && folders.length > 0 && !isolatedExists) {
+  if (isolated && !isolatedExists) {
     saveFolderSelection(ISOLATED_FOLDER_STORAGE_KEY, null);
   }
   const currentFolder = state.currentFolderId;
   const currentFolderExists =
     currentFolder !== null && folders.some((folder) => folder.id === currentFolder);
-  if (currentFolder && folders.length > 0 && !currentFolderExists) {
+  if (currentFolder && !currentFolderExists) {
     saveFolderSelection(CURRENT_FOLDER_STORAGE_KEY, null);
   }
   const expanded = isolated && isolatedExists
@@ -742,8 +750,8 @@ function applyVault(snapshot: Awaited<ReturnType<typeof readVault>>) {
   useNotesStore.setState({
     ...snapshot,
     expandedFolderIds: expanded,
-    isolatedFolderId: folders.length > 0 && !isolatedExists ? null : isolated,
-    currentFolderId: folders.length > 0 && !currentFolderExists ? null : currentFolder,
+    isolatedFolderId: !isolatedExists ? null : isolated,
+    currentFolderId: !currentFolderExists ? null : currentFolder,
     ...(secondaryWasRemoved ? {
       secondaryNoteId: null,
       splitViewOpen: false,

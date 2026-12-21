@@ -19,6 +19,7 @@ import {
   getTodayDateString,
   isTaskInBacklog,
   isTaskOverdue,
+  validateTaskDates,
 } from '@/features/tasks/utils/taskFilters';
 import type { TaskPriority, TaskRecord, TaskStatus } from '@/services';
 import { cn } from '@/utils/cn';
@@ -204,25 +205,36 @@ export function MobileTaskEditSheet({
       return;
     }
 
+    const effectiveDueDate = isBacklog ? undefined : dueDate || undefined;
+    const dateError = validateTaskDates(effectiveDueDate);
+    if (dateError) {
+      setErrorMsg(dateError);
+      return;
+    }
+
     setSubmitting(true);
     setErrorMsg(null);
     try {
       if (task) {
-        await updateTask(task.id, {
-          title: trimmed,
-          description,
-          status,
-          priority,
-          group: group.trim() || null,
-          category: category.trim() || null,
-          skill_id: skillId || null,
-          topic_id: skillId && topicId ? topicId : null,
-          dueDate: isBacklog ? null : dueDate || null,
-          dueTime: isBacklog ? null : dueTime || null,
-          isBacklog,
-          isStarred,
-          durationMinutes: totalMinutes > 0 ? totalMinutes : null,
-        });
+        await updateTask(
+          task.id,
+          {
+            title: trimmed,
+            description,
+            status,
+            priority,
+            group: group.trim() || null,
+            category: category.trim() || null,
+            skill_id: skillId || null,
+            topic_id: skillId && topicId ? topicId : null,
+            dueDate: isBacklog ? null : dueDate || null,
+            dueTime: isBacklog ? null : dueTime || null,
+            isBacklog,
+            isStarred,
+            durationMinutes: totalMinutes > 0 ? totalMinutes : null,
+          },
+          task,
+        );
       } else {
         await createTask({
           title: trimmed,

@@ -46,11 +46,11 @@ function retainDraft(key: string, draft: Draft) {
 
 export function useNoteDraft(
   note: NoteRecord,
-  pane: 'left' | 'right',
+  _pane: 'left' | 'right',
   delay: number | null,
   field: 'content' | 'title' = 'content',
 ) {
-  const key = `nexus:note-draft:${note.id}:${pane}:${field}`;
+  const key = `nexus:note-draft:${note.id}:${field}`;
   const saveNoteContent = useNotesStore((state) => state.saveNoteContent);
   const renameNote = useNotesStore((state) => state.renameNote);
   const savedValue = note[field];
@@ -64,6 +64,10 @@ export function useNoteDraft(
     window.clearTimeout(timer.current);
     if (!draft.pending && draft.content !== draft.base && !draft.error) {
       const next = draft.content;
+      if (field === 'title' && !next.trim()) {
+        setStatus('unsaved');
+        return;
+      }
       pendingDrafts.set(key, draft);
       draft.pending = (async () => {
         try {
@@ -110,7 +114,9 @@ export function useNoteDraft(
     return () => {
       window.removeEventListener('pagehide', persist);
       persist();
-      if (delay !== null) void flush();
+      if (draft.content !== draft.base && !draft.error) {
+        void flush();
+      }
     };
   }, [delay, draft, flush, key]);
 

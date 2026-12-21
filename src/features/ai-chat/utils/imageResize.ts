@@ -20,7 +20,8 @@ export function resizeImageToDataUrl(
           return;
         }
 
-        const scale = srcWidth > maxWidth ? maxWidth / srcWidth : 1;
+        const maxDim = Math.max(srcWidth, srcHeight);
+        const scale = maxDim > maxWidth ? maxWidth / maxDim : 1;
         const targetWidth = Math.max(1, Math.round(srcWidth * scale));
         const targetHeight = Math.max(1, Math.round(srcHeight * scale));
 
@@ -36,10 +37,7 @@ export function resizeImageToDataUrl(
 
         ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
 
-        const isPng = file.type === 'image/png';
-        const dataUrl = isPng
-          ? canvas.toDataURL('image/png')
-          : canvas.toDataURL('image/jpeg', 0.85);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
 
         resolve(dataUrl);
       } catch (err) {

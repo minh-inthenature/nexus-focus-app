@@ -33,14 +33,20 @@ export function DeleteFolderDialog({
     subfolderCount: 0,
     noteCount: 0,
   });
+  const [loadingStats, setLoadingStats] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (!folder) return;
     let active = true;
-    void getFolderDescendantStats(folder.id).then((result) => {
-      if (active) setStats(result);
-    });
+    setLoadingStats(true);
+    void getFolderDescendantStats(folder.id)
+      .then((result) => {
+        if (active) setStats(result);
+      })
+      .finally(() => {
+        if (active) setLoadingStats(false);
+      });
     return () => {
       active = false;
     };
@@ -72,9 +78,11 @@ export function DeleteFolderDialog({
               Delete folder &ldquo;{folder.name}&rdquo;?
             </DialogTitle>
             <DialogDescription className="text-xs leading-relaxed text-muted-foreground">
-              {hasContents
-                ? `This folder contains ${stats.noteCount} note(s) and ${stats.subfolderCount} subfolder(s). Choose whether to preserve its contents or delete everything.`
-                : 'This folder is currently empty and can be safely removed.'}
+              {loadingStats
+                ? 'Checking folder contents…'
+                : hasContents
+                  ? `This folder contains ${stats.noteCount} note(s) and ${stats.subfolderCount} subfolder(s). Choose whether to preserve its contents or delete everything.`
+                  : 'This folder is currently empty and can be safely removed.'}
             </DialogDescription>
           </div>
         </div>
@@ -94,7 +102,7 @@ export function DeleteFolderDialog({
               <Button
                 variant="outline"
                 size="sm"
-                disabled={submitting}
+                disabled={submitting || loadingStats}
                 onClick={() => void handleAction('move-to-root')}
               >
                 Delete folder &amp; keep contents
@@ -102,7 +110,7 @@ export function DeleteFolderDialog({
               <Button
                 variant="default"
                 size="sm"
-                disabled={submitting}
+                disabled={submitting || loadingStats}
                 onClick={() => void handleAction('delete-all')}
                 className="bg-destructive text-destructive-foreground"
               >
@@ -113,7 +121,7 @@ export function DeleteFolderDialog({
             <Button
               variant="default"
               size="sm"
-              disabled={submitting}
+              disabled={submitting || loadingStats}
               onClick={() => void handleAction('delete-all')}
             >
               Delete folder

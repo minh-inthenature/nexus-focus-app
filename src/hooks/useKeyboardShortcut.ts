@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 export interface KeyboardShortcutOptions {
   /** Key value (case-insensitive, e.g. `'k'` or `'\\'`). */
@@ -39,10 +39,14 @@ export function useKeyboardShortcut(
     enabled = true,
   } = options;
 
+  const handlerRef = useRef(handler);
+  handlerRef.current = handler;
+
   useEffect(() => {
     if (!enabled) return;
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (typeof event.key !== 'string') return;
       if (event.key.toLowerCase() !== key.toLowerCase()) return;
       if (ctrlOrMeta && !(event.ctrlKey || event.metaKey)) return;
       if (!ctrlOrMeta && (event.ctrlKey || event.metaKey)) return;
@@ -50,10 +54,10 @@ export function useKeyboardShortcut(
       if (!allowInInput && isEditableElement(event.target)) return;
 
       event.preventDefault();
-      handler(event);
+      handlerRef.current(event);
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [key, ctrlOrMeta, shift, allowInInput, enabled, handler]);
+  }, [key, ctrlOrMeta, shift, allowInInput, enabled]);
 }

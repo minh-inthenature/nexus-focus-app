@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pencil, Shapes } from 'lucide-react';
 import { getCanvasElementCount } from '@/features/notes/utils/canvasNote';
 import { renderExcalidrawSvg } from '@/features/notes/utils/excalidrawSvg';
@@ -23,8 +23,8 @@ export function InlineDiagramCard({
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme !== 'light';
   const [svgMarkup, setSvgMarkup] = useState<string | null>(null);
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const svgContainerRef = useRef<HTMLDivElement | null>(null);
   const elementCount = getCanvasElementCount(rawJson);
 
   useEffect(() => {
@@ -50,13 +50,18 @@ export function InlineDiagramCard({
   }, [rawJson, isDark]);
 
   useEffect(() => {
-    const container = svgContainerRef.current;
-    if (!container) return;
-    if (svgMarkup) {
-      container.innerHTML = svgMarkup;
-    } else {
-      container.innerHTML = '';
+    if (!svgMarkup) {
+      setBlobUrl(null);
+      return;
     }
+    // AUD-012: Render SVG inside an isolated <img> Blob URL instead of innerHTML.
+    const nextUrl = URL.createObjectURL(
+      new Blob([svgMarkup], { type: 'image/svg+xml' }),
+    );
+    setBlobUrl(nextUrl);
+    return () => {
+      URL.revokeObjectURL(nextUrl);
+    };
   }, [svgMarkup]);
 
   return (
@@ -98,10 +103,11 @@ export function InlineDiagramCard({
           <span className="py-8 text-xs text-muted-foreground">
             Rendering diagram preview…
           </span>
-        ) : svgMarkup ? (
-          <div
-            ref={svgContainerRef}
-            className="flex max-h-[340px] w-full items-center justify-center overflow-hidden"
+        ) : blobUrl ? (
+          <img
+            src={blobUrl}
+            alt="Diagram preview"
+            className="max-h-[340px] max-w-full object-contain"
           />
         ) : (
           <span className="py-8 text-xs text-muted-foreground">

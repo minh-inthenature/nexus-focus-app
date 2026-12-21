@@ -434,3 +434,80 @@ export async function purgeDeletedCalendarEventTombstone(
 ): Promise<void> {
   await db.calendar_events.delete(eventId);
 }
+
+/**
+ * Updates sync baseline fields on a calendar event only if its local revision
+ * still matches the revision that was pushed (AUD-008).
+ */
+export async function markCalendarEventSyncedIfRevisionMatches(
+  eventId: string,
+  pushedRevision: number,
+  userId: string,
+  syncedRevision: number,
+  syncedUpdatedAt: string,
+): Promise<boolean> {
+  return db.transaction('rw', [db.calendar_events], async () => {
+    const current = await db.calendar_events.get(eventId);
+    if (!current || current.revision !== pushedRevision) {
+      return false;
+    }
+    await db.calendar_events.put({
+      ...current,
+      userId,
+      revision: syncedRevision,
+      lastSyncedRevision: syncedRevision,
+      lastSyncedUpdatedAt: syncedUpdatedAt,
+    });
+    return true;
+  });
+}
+
+/**
+ * Applies a remote calendar event upsert atomically only when no unflushed
+ * local change exists in `db.sync_changes` for that event (AUD-008).
+ */
+export async function applyRemoteCalendarEventUpsertIfClean(
+  event: CalendarEventRecord,
+): Promise<boolean> {
+  return db.transaction(
+    'rw',
+    [db.calendar_events, db.sync_changes],
+    async () => {
+      const dirtyCount = await db.sync_changes
+        .where('[entityType+entityId]')
+        .equals(['calendar_event', event.id])
+        .filter((c) => c.status !== 'synced')
+        .count();
+      if (dirtyCount > 0) {
+        return false;
+      }
+      await db.calendar_events.put(event);
+      return true;
+    },
+  );
+}
+
+/**
+ * Deletes a local calendar event atomically only when no unflushed local
+ * change exists in `db.sync_changes` for that event (AUD-008).
+ */
+export async function deleteLocalCalendarEventIfClean(
+  eventId: string,
+): Promise<boolean> {
+  return db.transaction(
+    'rw',
+    [db.calendar_events, db.sync_changes],
+    async () => {
+      const dirtyCount = await db.sync_changes
+        .where('[entityType+entityId]')
+        .equals(['calendar_event', eventId])
+        .filter((c) => c.status !== 'synced')
+        .count();
+      if (dirtyCount > 0) {
+        return false;
+      }
+      await db.calendar_events.delete(eventId);
+      return true;
+    },
+  );
+}

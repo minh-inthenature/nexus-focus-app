@@ -1,5 +1,4 @@
 import Dexie, { type Table } from 'dexie';
-import type { OfflineOperation } from '@/services/storage/storage.service';
 import type {
   SyncChange,
   SyncConflictRecord,
@@ -261,7 +260,6 @@ export class NexusDatabase extends Dexie {
   note_tags!: Table<NoteTagRecord, EntityId>;
   attachments!: Table<AttachmentRecord, EntityId>;
   note_revisions!: Table<NoteRevisionRecord, EntityId>;
-  offline_operations!: Table<OfflineOperation, EntityId>;
   drive_note_mappings!: Table<DriveNoteMappingRecord, EntityId>;
   sync_changes!: Table<SyncChange, EntityId>;
   sync_conflicts!: Table<SyncConflictRecord, EntityId>;
@@ -413,6 +411,29 @@ export class NexusDatabase extends Dexie {
       attachments: 'id, noteId, fileName, mimeType, createdAt, deletedAt',
       note_revisions: 'id, noteId, revision, createdAt',
       offline_operations: 'id, entityType, entityId, queuedAt',
+      drive_note_mappings: 'id, &localNoteId, driveFileId, userId, updatedAt',
+      sync_changes: 'id, entityType, entityId, status, createdAt, [entityType+entityId]',
+      sync_conflicts: 'id, entityType, entityId, createdAt',
+      sync_meta: 'key',
+      tasks: 'id, userId, status, priority, dueDate, startDate, category, skill_id, topic_id, updatedAt, deletedAt',
+      calendar_events: 'id, userId, startAt, endAt, allDay, category, googleEventId, updatedAt, deletedAt',
+      habits: 'id, userId, isArchived, sortOrder, createdAt',
+      habit_logs: 'id, habitId, userId, completedDate, [habitId+completedDate]',
+      focus_sessions: 'id, userId, taskId, completedAt',
+      skills: 'id, name, order_index, updated_at, deleted_at',
+      skill_topics: 'id, skill_id, section_name, is_completed, order_index, updated_at, deleted_at',
+    });
+
+    // v10: Drop unused legacy offline_operations table (0 reads/writes; superseded by sync_changes).
+    this.version(10).stores({
+      folders: 'id, parentId, name, skill_id, updatedAt, deletedAt',
+      notes: 'id, folderId, title, isFavorite, isDaily, dailyDate, updatedAt, deletedAt',
+      note_links: 'id, sourceNoteId, targetNoteId, targetTitle, [sourceNoteId+targetNoteId]',
+      tags: 'id, &name',
+      note_tags: 'id, noteId, tagId, [noteId+tagId]',
+      attachments: 'id, noteId, fileName, mimeType, createdAt, deletedAt',
+      note_revisions: 'id, noteId, revision, createdAt',
+      offline_operations: null,
       drive_note_mappings: 'id, &localNoteId, driveFileId, userId, updatedAt',
       sync_changes: 'id, entityType, entityId, status, createdAt, [entityType+entityId]',
       sync_conflicts: 'id, entityType, entityId, createdAt',

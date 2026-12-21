@@ -19,6 +19,7 @@ import {
   Search,
   Shapes,
   Star,
+  Sun,
   Trees,
 } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -373,7 +374,7 @@ export function Sidebar() {
         {!collapsed ? (
           <Link
             to="/"
-            className="inline-flex items-center truncate rounded-lg py-0.5 font-['Plus_Jakarta_Sans',sans-serif] text-lg font-semibold tracking-[-0.035em] leading-none text-[#E4E8E6] lowercase transition-colors duration-150 hover:text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="inline-flex items-center truncate rounded-lg py-0.5 font-['Plus_Jakarta_Sans',sans-serif] text-lg font-semibold tracking-[-0.035em] leading-none text-sidebar-foreground lowercase transition-colors duration-150 hover:text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           >
             nexus
           </Link>
@@ -560,23 +561,29 @@ export function Sidebar() {
                   type="button"
                   onClick={toggleTheme}
                   aria-label={
-                    resolvedTheme === 'forest'
+                    resolvedTheme === 'light'
                       ? 'Switch to Warm Charcoal theme'
-                      : 'Switch to Forest Focus theme'
+                      : resolvedTheme === 'dark'
+                        ? 'Switch to Forest Focus theme'
+                        : 'Switch to Light theme'
                   }
                   className="flex h-8 w-full items-center justify-center rounded-lg text-sidebar-foreground/80 transition-colors duration-150 ease-out hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring cursor-pointer"
                 >
-                  {resolvedTheme === 'forest' ? (
-                    <Moon className="h-4 w-4 text-primary" aria-hidden="true" />
+                  {resolvedTheme === 'light' ? (
+                    <Sun className="h-4 w-4 text-primary" aria-hidden="true" />
+                  ) : resolvedTheme === 'forest' ? (
+                    <Trees className="h-4 w-4 text-primary" aria-hidden="true" />
                   ) : (
-                    <Trees className="h-4 w-4" aria-hidden="true" />
+                    <Moon className="h-4 w-4" aria-hidden="true" />
                   )}
                 </button>
               </TooltipTrigger>
               <TooltipContent side="right">
-                {resolvedTheme === 'forest'
-                  ? 'Warm Charcoal mode'
-                  : 'Forest Focus mode'}
+                {resolvedTheme === 'light'
+                  ? 'Light mode · click for Warm Charcoal'
+                  : resolvedTheme === 'dark'
+                    ? 'Warm Charcoal · click for Forest Focus'
+                    : 'Forest Focus · click for Light'}
               </TooltipContent>
             </Tooltip>
 
@@ -600,23 +607,29 @@ export function Sidebar() {
                   type="button"
                   onClick={toggleTheme}
                   aria-label={
-                    resolvedTheme === 'forest'
+                    resolvedTheme === 'light'
                       ? 'Switch to Warm Charcoal theme'
-                      : 'Switch to Forest Focus theme'
+                      : resolvedTheme === 'dark'
+                        ? 'Switch to Forest Focus theme'
+                        : 'Switch to Light theme'
                   }
                   className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sidebar-foreground/75 transition-colors duration-150 ease-out hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring cursor-pointer"
                 >
-                  {resolvedTheme === 'forest' ? (
-                    <Moon className="h-4 w-4 text-primary" aria-hidden="true" />
+                  {resolvedTheme === 'light' ? (
+                    <Sun className="h-4 w-4 text-primary" aria-hidden="true" />
+                  ) : resolvedTheme === 'forest' ? (
+                    <Trees className="h-4 w-4 text-primary" aria-hidden="true" />
                   ) : (
-                    <Trees className="h-4 w-4" aria-hidden="true" />
+                    <Moon className="h-4 w-4" aria-hidden="true" />
                   )}
                 </button>
               </TooltipTrigger>
               <TooltipContent side="top">
-                {resolvedTheme === 'forest'
+                {resolvedTheme === 'light'
                   ? 'Switch to Warm Charcoal mode'
-                  : 'Switch to Forest Focus mode'}
+                  : resolvedTheme === 'dark'
+                    ? 'Switch to Forest Focus mode'
+                    : 'Switch to Light mode'}
               </TooltipContent>
             </Tooltip>
           </div>

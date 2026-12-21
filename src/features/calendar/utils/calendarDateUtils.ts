@@ -475,18 +475,31 @@ export function getTimedEventSlotMetrics(
   );
   const dayStartMs = dayStart.getTime();
   const dayEndMs = dayEnd.getTime();
-  const totalDayMs = Math.max(1, dayEndMs - dayStartMs);
+  const rawStartMs = Date.parse(event.startAt);
+  const rawEndMs = Date.parse(event.endAt);
 
-  const clampedStartMs = Math.max(dayStartMs, Date.parse(event.startAt));
-  const clampedEndMs = Math.min(dayEndMs, Date.parse(event.endAt));
+  if (!Number.isFinite(rawStartMs) || !Number.isFinite(rawEndMs)) {
+    return {
+      startMinute: 0,
+      endMinute: 30,
+      topPercent: 0,
+      heightPercent: (30 / 1440) * 100,
+    };
+  }
 
+  // AUD-039: Compute local wall-clock minutes onto a 24h (1440m) visual grid so DST days stay aligned.
+  const clampedStartMs = Math.max(dayStartMs, rawStartMs);
+  const clampedEndMs = Math.min(dayEndMs, Math.max(clampedStartMs, rawEndMs));
+  const startDate = new Date(clampedStartMs);
   const startMinute = Math.max(
     0,
-    Math.min(1410, Math.round(((clampedStartMs - dayStartMs) / totalDayMs) * 1440)),
+    Math.min(1410, startDate.getHours() * 60 + startDate.getMinutes()),
   );
-  const rawEndMinute = Math.round(
-    ((clampedEndMs - dayStartMs) / totalDayMs) * 1440,
-  );
+  const endDate = new Date(clampedEndMs);
+  const endsNextDay = clampedEndMs >= dayEndMs;
+  const rawEndMinute = endsNextDay
+    ? 1440
+    : endDate.getHours() * 60 + endDate.getMinutes();
   const endMinute = Math.min(1440, Math.max(startMinute + 30, rawEndMinute));
 
   return {

@@ -44,6 +44,13 @@ export function createMcpHttpHandler(deps: McpHttpHandlerDeps) {
   const rateLimiter =
     deps.rateLimiter ??
     new SlidingWindowRateLimiter(deps.config.writeRateLimitPerMinute, 60_000);
+  const metadataRateLimiter = new SlidingWindowRateLimiter(30, 60_000);
+  let cachedAuthMetadata: {
+    status: number;
+    contentType: string;
+    body: string;
+    expiresAt: number;
+  } | null = null;
   const clientFactory = deps.clientFactory ?? defaultSupabaseClientFactory;
   const fetchFn = deps.fetchImpl ?? fetch;
 
@@ -59,11 +66,27 @@ export function createMcpHttpHandler(deps: McpHttpHandlerDeps) {
 
     const method = (req.method ?? 'GET').toUpperCase();
     const rawUrl = req.url ?? '/';
-    const urlPath = new URL(rawUrl, 'http://localhost').pathname;
+    let urlPath: string;
+    try {
+      urlPath = new URL(rawUrl, 'http://localhost').pathname;
+    } catch {
+      writeJson(res, 400, { error: 'invalid_request_url' }, corsHeaders);
+      return;
+    }
 
     if (method === 'OPTIONS') {
       res.writeHead(204, corsHeaders);
       res.end();
+      return;
+    }
+
+    if (
+      req.headers.origin &&
+      deps.config.allowedOrigins.length > 0 &&
+      !deps.config.allowedOrigins.includes('*') &&
+      !deps.config.allowedOrigins.includes(req.headers.origin)
+    ) {
+      writeJson(res, 403, { error: 'forbidden_origin' }, corsHeaders);
       return;
     }
 
@@ -113,27 +136,66 @@ export function createMcpHttpHandler(deps: McpHttpHandlerDeps) {
         return;
       }
 
+      const clientIp =
+        (typeof req.headers['x-forwarded-for'] === 'string'
+          ? req.headers['x-forwarded-for'].split(',')[0]?.trim()
+          : undefined) ||
+        req.socket?.remoteAddress ||
+        'unknown';
+      const metaQuota = metadataRateLimiter.checkAndConsume(`meta:${clientIp}`);
+      if (!metaQuota.allowed) {
+        writeJson(
+          res,
+          429,
+          { error: 'rate_limit_exceeded' },
+          {
+            ...corsHeaders,
+            'Retry-After': String(metaQuota.retryAfterSeconds),
+          },
+        );
+        return;
+      }
+
+      if (cachedAuthMetadata && cachedAuthMetadata.expiresAt > Date.now()) {
+        res.writeHead(cachedAuthMetadata.status, {
+          'Content-Type': cachedAuthMetadata.contentType,
+          'Cache-Control': 'public, max-age=300',
+          ...corsHeaders,
+        });
+        res.end(cachedAuthMetadata.body);
+        return;
+      }
+
       try {
         const upstreamUrl = `${deps.config.supabaseUrl}/.well-known/oauth-authorization-server/auth/v1`;
         const upstreamRes = await fetchFn(upstreamUrl, {
           headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(5_000),
         });
         const text = await upstreamRes.text();
+        const contentType =
+          upstreamRes.headers.get('content-type') ??
+          'application/json; charset=utf-8';
+        if (upstreamRes.ok) {
+          cachedAuthMetadata = {
+            status: upstreamRes.status,
+            contentType,
+            body: text,
+            expiresAt: Date.now() + 300_000,
+          };
+        }
         res.writeHead(upstreamRes.status, {
-          'Content-Type':
-            upstreamRes.headers.get('content-type') ??
-            'application/json; charset=utf-8',
+          'Content-Type': contentType,
           'Cache-Control': 'public, max-age=300',
           ...corsHeaders,
         });
         res.end(text);
-      } catch (err) {
+      } catch {
         writeJson(
           res,
           502,
           {
             error: 'upstream_auth_metadata_unavailable',
-            message: err instanceof Error ? err.message : String(err),
           },
           corsHeaders,
         );

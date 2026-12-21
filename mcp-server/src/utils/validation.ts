@@ -7,9 +7,35 @@ export const MAX_NOTE_CONTENT_BYTES = 100_000;
 export const MAX_TEXT_FIELD_CHARS = 2_000;
 export const MAX_TITLE_CHARS = 240;
 
+export function isValidDateKey(value: string): boolean {
+  if (!DATE_KEY_REGEX.test(value)) return false;
+  const parts = value.split('-').map(Number);
+  const year = parts[0];
+  const month = parts[1];
+  const day = parts[2];
+  if (
+    year === undefined ||
+    month === undefined ||
+    day === undefined ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return false;
+  }
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  return (
+    probe.getUTCFullYear() === year &&
+    probe.getUTCMonth() === month - 1 &&
+    probe.getUTCDate() === day
+  );
+}
+
 export const dateKeySchema = z
   .string()
-  .regex(DATE_KEY_REGEX, 'Expected YYYY-MM-DD local date.');
+  .regex(DATE_KEY_REGEX, 'Expected YYYY-MM-DD local date.')
+  .refine(isValidDateKey, 'Expected a valid calendar date.');
 
 export const uuidSchema = z
   .string()

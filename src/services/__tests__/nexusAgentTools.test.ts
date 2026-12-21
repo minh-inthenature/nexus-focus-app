@@ -87,6 +87,7 @@ vi.mock('@/services/storage/db', () => {
 });
 
 vi.mock('@/services/storage/calendarEvents.repository', () => ({
+  listCalendarEvents: async () => [...state.calendarEvents],
   createCalendarEvent: async (input: {
     userId?: string;
     title: string;
@@ -120,6 +121,51 @@ vi.mock('@/services/storage/calendarEvents.repository', () => ({
 }));
 
 vi.mock('@/services/storage/tasks.repository', () => ({
+  listTasks: async () => [...state.tasks],
+  createTask: async (input: {
+    userId?: string;
+    title: string;
+    description?: string;
+    status?: 'todo' | 'in_progress' | 'done';
+    priority?: 'low' | 'medium' | 'high';
+    dueDate?: string;
+    dueTime?: string;
+    category?: string;
+    group?: string;
+    isBacklog?: boolean;
+    isStarred?: boolean;
+    tags?: readonly string[];
+    linkedNoteIds?: readonly string[];
+    skill_id?: string | null;
+    topic_id?: string | null;
+  }) => {
+    state.uuidCounter += 1;
+    const id = `agent-uuid-${state.uuidCounter}`;
+    const record: TaskRecord = {
+      id,
+      userId: input.userId || 'local',
+      title: input.title,
+      ...(input.description ? { description: input.description } : {}),
+      status: input.status ?? 'todo',
+      priority: input.priority ?? 'medium',
+      ...(input.dueDate ? { dueDate: input.dueDate } : {}),
+      ...(input.dueTime ? { dueTime: input.dueTime } : {}),
+      tags: [...(input.tags ?? [])],
+      ...(input.category ? { category: input.category } : {}),
+      ...(input.group ? { group: input.group } : {}),
+      isBacklog: Boolean(input.isBacklog),
+      isStarred: Boolean(input.isStarred),
+      linkedNoteIds: [...(input.linkedNoteIds ?? [])],
+      ...(input.skill_id ? { skill_id: input.skill_id } : {}),
+      ...(input.topic_id ? { topic_id: input.topic_id } : {}),
+      createdAt: '2026-12-13T10:00:00.000Z',
+      updatedAt: '2026-12-13T10:00:00.000Z',
+      revision: 1,
+    };
+    state.tasks.push(record);
+    state.enqueuedChanges.push(`task:${id}:create`);
+    return record;
+  },
   updateTask: async (
     taskId: string,
     patch: { status?: 'todo' | 'in_progress' | 'done' },
@@ -141,6 +187,9 @@ vi.mock('@/services/storage/tasks.repository', () => ({
 }));
 
 vi.mock('@/services/storage/notes.repository', () => ({
+  listNotes: async () => [...state.notes],
+  getNoteById: async (noteId: string) =>
+    state.notes.find((n) => n.id === noteId) ?? null,
   createNote: async (input: {
     title?: string;
     content?: string;
@@ -179,6 +228,8 @@ vi.mock('@/services/storage/notes.repository', () => ({
 }));
 
 vi.mock('@/services/storage/habits.repository', () => ({
+  listHabits: async () => [...state.habits],
+  listHabitLogs: async () => [...state.habitLogs],
   toggleHabitLog: async (habitId: string, completedDate: string, userId = 'local') => {
     const existingIdx = state.habitLogs.findIndex(
       (l) => l.habitId === habitId && l.completedDate === completedDate,

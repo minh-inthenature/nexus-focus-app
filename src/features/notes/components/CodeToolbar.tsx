@@ -11,6 +11,12 @@ import {
 } from 'lucide-react';
 import type { CodeDiagnosticsSummary } from '@/features/notes/hooks/useCodeDiagnostics';
 import { CODE_LANGUAGES } from '@/features/notes/utils/codeNote';
+import {
+  hasRemoteCodeExecutionConsent,
+  setRemoteCodeExecutionConsent,
+} from '@/features/notes/utils/codeRunner';
+import { getPlatform } from '@/platform';
+import { useDesktopSettingsStore } from '@/stores/useDesktopSettingsStore';
 import type { CodeLanguage } from '@/services';
 import { cn } from '@/utils/cn';
 
@@ -232,39 +238,65 @@ export function CodeToolbar({
         </button>
 
         {(canRun ?? (language === 'sql' || language === 'cpp' || language === 'c')) &&
-        onRunCode ? (
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onRunCode}
-              disabled={codeRunning}
-              data-testid="run-code-button"
-              aria-label={
-                codeRunning
-                  ? `Running ${language.toUpperCase()}`
-                  : `Run ${language.toUpperCase()}`
-              }
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 text-xs font-medium text-emerald-500 transition-colors hover:bg-emerald-500/25 disabled:opacity-60 cursor-pointer"
-            >
-              {codeRunning ? (
-                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-              ) : (
-                <Play className="h-3 w-3 fill-current" aria-hidden="true" />
-              )}
-              <span>{codeRunning ? 'Running…' : 'Run'}</span>
-            </button>
-            {codeRunning && onCancelCode ? (
+        onRunCode ? (() => {
+          const isCompiled = language === 'cpp' || language === 'c';
+          const isLocalExec =
+            getPlatform().runtime.isDesktop &&
+            useDesktopSettingsStore.getState().localCodeExecutionEnabled;
+          const isRemoteWandbox = isCompiled && !isLocalExec;
+          const runLabel = codeRunning
+            ? 'Running…'
+            : isRemoteWandbox
+              ? 'Run (Remote: Wandbox)'
+              : 'Run';
+
+          const handleRunClick = () => {
+            if (isRemoteWandbox && !hasRemoteCodeExecutionConsent()) {
+              const accepted = window.confirm(
+                `This ${language.toUpperCase()} code and stdin will be sent to the external service wandbox.org for compilation and execution. Do you want to continue?`,
+              );
+              if (!accepted) return;
+              setRemoteCodeExecutionConsent(true);
+            }
+            onRunCode();
+          };
+
+          return (
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={onCancelCode}
-                aria-label="Cancel execution"
-                className="inline-flex h-7 items-center rounded-md border border-destructive/40 bg-destructive/10 px-2 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20 cursor-pointer"
+                onClick={handleRunClick}
+                disabled={codeRunning}
+                data-testid="run-code-button"
+                aria-label={
+                  codeRunning
+                    ? `Running ${language.toUpperCase()}`
+                    : isRemoteWandbox
+                      ? `Run ${language.toUpperCase()} remotely via Wandbox`
+                      : `Run ${language.toUpperCase()}`
+                }
+                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 text-xs font-medium text-emerald-500 transition-colors hover:bg-emerald-500/25 disabled:opacity-60 cursor-pointer"
               >
-                Stop
+                {codeRunning ? (
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                )}
+                <span>{runLabel}</span>
               </button>
-            ) : null}
-          </div>
-        ) : null}
+              {codeRunning && onCancelCode ? (
+                <button
+                  type="button"
+                  onClick={onCancelCode}
+                  aria-label="Cancel execution"
+                  className="inline-flex h-7 items-center rounded-md border border-destructive/40 bg-destructive/10 px-2 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20 cursor-pointer"
+                >
+                  Stop
+                </button>
+              ) : null}
+            </div>
+          );
+        })() : null}
       </div>
     </div>
   );

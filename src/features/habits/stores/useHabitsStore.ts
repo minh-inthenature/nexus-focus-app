@@ -133,17 +133,23 @@ export const useHabitsStore = create<HabitsStoreState>((set, get) => ({
 
   toggleCompletion: async (habitId, dateKey) => {
     const userId = useAuthStore.getState().session?.user.id ?? 'local';
-    const previousLogs = get().logs;
-    const existingIdx = previousLogs.findIndex(
+    const currentLogs = get().logs;
+    const hadLog = currentLogs.some(
+      (l) => l.habitId === habitId && l.completedDate === dateKey,
+    );
+    const removedLog = currentLogs.find(
       (l) => l.habitId === habitId && l.completedDate === dateKey,
     );
 
-    // Optimistic immediate UI update
-    if (existingIdx >= 0) {
-      set({
-        logs: previousLogs.filter((_, i) => i !== existingIdx),
+    // AUD-023: Functional optimistic update + targeted rollback so concurrent
+    // toggles on other habits are never clobbered.
+    if (hadLog) {
+      set((s) => ({
+        logs: s.logs.filter(
+          (l) => !(l.habitId === habitId && l.completedDate === dateKey),
+        ),
         error: null,
-      });
+      }));
     } else {
       const optimisticLog: HabitLogRecord = {
         id: `optimistic-${habitId}-${dateKey}`,
@@ -152,20 +158,37 @@ export const useHabitsStore = create<HabitsStoreState>((set, get) => ({
         completedDate: dateKey,
         createdAt: new Date().toISOString(),
       };
-      set({ logs: [...previousLogs, optimisticLog], error: null });
+      set((s) => ({
+        logs: [
+          ...s.logs.filter(
+            (l) => !(l.habitId === habitId && l.completedDate === dateKey),
+          ),
+          optimisticLog,
+        ],
+        error: null,
+      }));
     }
 
     try {
       await repoToggleHabitLog(habitId, dateKey, userId);
       await get().refreshHabits();
     } catch (err) {
-      set({
-        logs: previousLogs,
+      set((s) => ({
+        logs: hadLog
+          ? [
+              ...s.logs.filter(
+                (l) => !(l.habitId === habitId && l.completedDate === dateKey),
+              ),
+              ...(removedLog ? [removedLog] : []),
+            ]
+          : s.logs.filter(
+              (l) => !(l.habitId === habitId && l.completedDate === dateKey),
+            ),
         error:
           err instanceof Error
             ? err.message
             : 'Unable to update habit completion.',
-      });
+      }));
     }
   },
 }));

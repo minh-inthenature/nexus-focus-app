@@ -17,25 +17,31 @@ import { normalizeTaskTags } from '@/features/tasks/utils/taskFilters';
 import {
   createCalendarEvent,
   deleteCalendarEvent,
+  listCalendarEvents,
 } from './storage/calendarEvents.repository';
-import {
-  createUuid,
-  db,
-  type CalendarEventRecord,
-  type EventCategory,
-  type TaskPriority,
-  type TaskRecord,
-  type TaskStatus,
+import type {
+  CalendarEventRecord,
+  EventCategory,
+  TaskPriority,
+  TaskRecord,
+  TaskStatus,
 } from './storage/db';
-import { buildFolderPathMap } from './storage/folders.repository';
-import { toggleHabitLog } from './storage/habits.repository';
+import { buildFolderPathMap, listFolders } from './storage/folders.repository';
+import { listHabits, toggleHabitLog } from './storage/habits.repository';
 import {
   createNote,
   deleteNote,
+  getNoteById,
+  listNotes,
   updateNoteContent,
 } from './storage/notes.repository';
-import { deleteTask, updateTask } from './storage/tasks.repository';
-import { enqueueSyncChangeInTx, notifySyncQueueMutated } from './sync/syncQueue';
+import { listSkills, listSkillTopics } from './storage/skills.repository';
+import {
+  createTask,
+  deleteTask,
+  listTasks,
+  updateTask,
+} from './storage/tasks.repository';
 
 export interface GeminiFunctionDeclaration {
   readonly name: string;
@@ -77,10 +83,29 @@ export interface AgentActionRecord {
   readonly undo: AgentActionUndoPayload;
 }
 
+export const MUTATING_AGENT_TOOLS = new Set<string>([
+  'create_calendar_event',
+  'create_tasks',
+  'update_task_status',
+  'create_or_append_note',
+  'toggle_habit',
+]);
+
+export const MAX_AGENT_CREATE_TASKS_BATCH = 25;
+
+export interface AgentWriteProposal {
+  readonly toolName: string;
+  readonly args: Record<string, unknown>;
+}
+
 export interface AgentToolExecutionContext {
   readonly userId?: string;
   readonly activeNoteId?: string | null;
   readonly pathname?: string;
+  readonly confirmWrite?: (
+    proposal: AgentWriteProposal,
+  ) => Promise<boolean> | boolean;
+  readonly requireWriteConfirmation?: boolean;
 }
 
 export interface AgentToolExecutionResult {
@@ -441,6 +466,33 @@ export async function executeNexusAgentTool(
   const userId = context.userId || 'local';
   const todayKey = getTodayDateKey();
 
+  // AUD-013: Confirmation gate for mutating AI agent tools.
+  if (MUTATING_AGENT_TOOLS.has(name)) {
+    if (context.confirmWrite) {
+      const approved = await context.confirmWrite({
+        toolName: name,
+        args: rawArgs,
+      });
+      if (!approved) {
+        return {
+          response: {
+            ok: false,
+            cancelled: true,
+            error: 'Action rejected by user confirmation.',
+          },
+        };
+      }
+    } else if (context.requireWriteConfirmation) {
+      return {
+        response: {
+          ok: false,
+          requiresConfirmation: true,
+          error: 'User confirmation is required before modifying workspace data.',
+        },
+      };
+    }
+  }
+
   switch (name) {
     case 'get_calendar_events': {
       const startDate =
@@ -452,9 +504,9 @@ export async function executeNexusAgentTool(
           ? rawArgs.endDate
           : addDays(startDate, 6);
 
-      const allEvents = await db.calendar_events
-        .filter((e) => !e.deletedAt)
-        .toArray();
+      const allEvents = (await listCalendarEvents()).filter(
+        (e) => !e.deletedAt,
+      );
       const expandedEvents = expandRecurringEventsForWindow(
         allEvents,
         startDate,
@@ -594,7 +646,7 @@ export async function executeNexusAgentTool(
           ? rawArgs.dueBefore
           : undefined;
 
-      let list = await db.tasks.filter((t) => !t.deletedAt).toArray();
+      let list = (await listTasks()).filter((t) => !t.deletedAt);
       if (statusArg === 'active') {
         list = list.filter((t) => t.status !== 'done');
       } else if (VALID_STATUSES.has(statusArg as TaskStatus)) {
@@ -631,7 +683,14 @@ export async function executeNexusAgentTool(
 
     case 'create_tasks': {
       const rawTasks = Array.isArray(rawArgs.tasks) ? rawArgs.tasks : [];
-      const now = new Date().toISOString();
+      if (rawTasks.length > MAX_AGENT_CREATE_TASKS_BATCH) {
+        return {
+          response: {
+            ok: false,
+            error: `Batch limit exceeded: maximum ${MAX_AGENT_CREATE_TASKS_BATCH} tasks per request.`,
+          },
+        };
+      }
       const linkedNoteIds = context.activeNoteId ? [context.activeNoteId] : [];
       const records: TaskRecord[] = [];
 
@@ -677,8 +736,7 @@ export async function executeNexusAgentTool(
             ? obj.group.trim().slice(0, 60)
             : undefined;
 
-        records.push({
-          id: createUuid(),
+        const created = await createTask({
           userId,
           title: title.slice(0, 180),
           ...(description ? { description } : {}),
@@ -694,23 +752,14 @@ export async function executeNexusAgentTool(
           linkedNoteIds,
           ...(skillId ? { skill_id: skillId } : {}),
           ...(topicId ? { topic_id: topicId } : {}),
-          createdAt: now,
-          updatedAt: now,
-          revision: 1,
         });
+        records.push(created);
       }
 
       if (records.length === 0) {
         return { response: { error: 'No valid tasks provided to create.' } };
       }
 
-      await db.transaction('rw', [db.tasks, db.sync_changes], async () => {
-        await db.tasks.bulkAdd(records);
-        for (const rec of records) {
-          await enqueueSyncChangeInTx('task', rec.id, 'create', rec.revision);
-        }
-      });
-      notifySyncQueueMutated();
       await safeRefresh(() => useTasksStore.getState().refreshTasks());
 
       const summaryTitles = records
@@ -757,7 +806,9 @@ export async function executeNexusAgentTool(
         };
       }
 
-      const existing = await db.tasks.get(taskId);
+      const existing = (await listTasks()).find(
+        (t) => t.id === taskId && !t.deletedAt,
+      );
       if (!existing || existing.deletedAt) {
         return { response: { error: `Task "${taskId}" not found.` } };
       }
@@ -799,8 +850,8 @@ export async function executeNexusAgentTool(
           : '';
 
       const [notes, folders] = await Promise.all([
-        db.notes.filter((n) => !n.deletedAt).toArray(),
-        db.folders.filter((f) => !f.deletedAt).toArray(),
+        listNotes(),
+        listFolders(),
       ]);
       const pathMap = buildFolderPathMap(folders);
 
@@ -856,7 +907,7 @@ export async function executeNexusAgentTool(
         return { response: { error: 'No noteId provided and no note is currently open.' } };
       }
 
-      const note = await db.notes.get(requestedId);
+      const note = await getNoteById(requestedId);
       if (!note || note.deletedAt) {
         return { response: { error: `Note "${requestedId}" not found.` } };
       }
@@ -895,20 +946,32 @@ export async function executeNexusAgentTool(
 
       if (mode === 'append') {
         let targetNote = noteIdArg
-          ? await db.notes.get(noteIdArg)
+          ? await getNoteById(noteIdArg)
           : context.activeNoteId
-            ? await db.notes.get(context.activeNoteId)
-            : undefined;
+            ? await getNoteById(context.activeNoteId)
+            : null;
 
         if ((!targetNote || targetNote.deletedAt) && title) {
-          const allNotes = await db.notes.filter((n) => !n.deletedAt).toArray();
-          targetNote = allNotes.find(
-            (n) => n.title.trim().toLowerCase() === title.toLowerCase(),
-          );
+          const allNotes = await listNotes();
+          targetNote =
+            allNotes.find(
+              (n) =>
+                !n.deletedAt &&
+                n.title.trim().toLowerCase() === title.toLowerCase(),
+            ) ?? null;
         }
 
         if (!targetNote || targetNote.deletedAt) {
           return { response: { error: 'Target note to append to was not found.' } };
+        }
+        if (targetNote.type === 'canvas') {
+          return {
+            response: {
+              ok: false,
+              error:
+                'Cannot append Markdown text to an Excalidraw canvas note.',
+            },
+          };
         }
 
         const previousContent = targetNote.content;
@@ -939,7 +1002,7 @@ export async function executeNexusAgentTool(
       }
 
       // mode === 'create'
-      const folders = await db.folders.filter((f) => !f.deletedAt).toArray();
+      const folders = (await listFolders()).filter((f) => !f.deletedAt);
       const pathMap = buildFolderPathMap(folders);
 
       let targetFolderId: string | null = null;
@@ -1009,8 +1072,8 @@ export async function executeNexusAgentTool(
           : '';
 
       const [skills, topics] = await Promise.all([
-        db.skills.filter((s) => !s.deleted_at).toArray(),
-        db.skill_topics.filter((t) => !t.deleted_at).toArray(),
+        listSkills(),
+        listSkillTopics(),
       ]);
 
       const filteredSkills = skillFilter
@@ -1060,7 +1123,7 @@ export async function executeNexusAgentTool(
         return { response: { error: 'habitName is required.' } };
       }
 
-      const habits = await db.habits.filter((h) => !h.isArchived).toArray();
+      const habits = (await listHabits()).filter((h) => !h.isArchived);
       const target =
         habits.find((h) => h.title.trim().toLowerCase() === habitName) ??
         habits.find((h) => h.title.toLowerCase().includes(habitName));

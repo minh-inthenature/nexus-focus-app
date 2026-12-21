@@ -132,8 +132,10 @@ export function EditorialGreeting({
   className,
   headingClassName,
 }: EditorialGreetingProps) {
-  const [sequence] = useState<readonly GreetingPhrase[]>(() =>
-    buildGreetingSequence(getGreetingPeriod(now), name),
+  const greetingPeriod = getGreetingPeriod(now);
+  const sequence = useMemo<readonly GreetingPhrase[]>(
+    () => buildGreetingSequence(greetingPeriod, name),
+    [greetingPeriod, name],
   );
   const reducedMotion = usePrefersReducedMotion();
   const lastIndex = Math.max(0, sequence.length - 1);

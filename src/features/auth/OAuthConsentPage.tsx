@@ -8,6 +8,15 @@ import { getSupabaseClient } from '@/services/auth/supabase.client';
 
 export const OAUTH_POST_LOGIN_REDIRECT_KEY = 'nexus_post_login_redirect';
 
+function isSafeHttpRedirect(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Supabase OAuth 2.1 Authorization & Consent screen used by external MCP
  * clients (such as ChatGPT) to obtain user-scoped, RLS-enforced tokens.
@@ -26,73 +35,86 @@ export function OAuthConsentPage() {
     let cancelled = false;
 
     async function loadAuthorization() {
-      if (!authorizationId) {
-        setErrorMessage('Missing authorization_id parameter in URL.');
-        setLoading(false);
-        return;
-      }
-
-      const supabase = getSupabaseClient();
-      if (!supabase) {
-        setErrorMessage(
-          'Supabase authentication is not configured in this environment.',
-        );
-        setLoading(false);
-        return;
-      }
-
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      if (cancelled) return;
-
-      if (!session) {
-        try {
-          sessionStorage.setItem(
-            OAUTH_POST_LOGIN_REDIRECT_KEY,
-            `/oauth/consent?authorization_id=${encodeURIComponent(authorizationId)}`,
-          );
-        } catch {
-          // Ignore storage unavailability
+      try {
+        if (!authorizationId) {
+          setErrorMessage('Missing authorization_id parameter in URL.');
+          return;
         }
-        navigate('/login', {
-          replace: true,
-          state: {
-            from: `/oauth/consent?authorization_id=${encodeURIComponent(authorizationId)}`,
-          },
-        });
-        return;
+
+        const supabase = getSupabaseClient();
+        if (!supabase) {
+          setErrorMessage(
+            'Supabase authentication is not configured in this environment.',
+          );
+          return;
+        }
+
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+
+        if (cancelled) return;
+
+        if (!session) {
+          try {
+            sessionStorage.setItem(
+              OAUTH_POST_LOGIN_REDIRECT_KEY,
+              `/oauth/consent?authorization_id=${encodeURIComponent(authorizationId)}`,
+            );
+          } catch {
+            // Ignore storage unavailability
+          }
+          navigate('/login', {
+            replace: true,
+            state: {
+              from: `/oauth/consent?authorization_id=${encodeURIComponent(authorizationId)}`,
+            },
+          });
+          return;
+        }
+
+        const { data, error } =
+          await supabase.auth.oauth.getAuthorizationDetails(authorizationId);
+
+        if (cancelled) return;
+
+        if (error) {
+          setErrorMessage(error.message);
+          return;
+        }
+
+        if (!data) {
+          setErrorMessage('Unable to retrieve OAuth authorization request.');
+          return;
+        }
+
+        if ('redirect_url' in data && data.redirect_url) {
+          if (!isSafeHttpRedirect(data.redirect_url)) {
+            setErrorMessage('Blocked unsafe OAuth redirect URL.');
+            return;
+          }
+          window.location.assign(data.redirect_url);
+          return;
+        }
+
+        if ('authorization_id' in data) {
+          setDetails(data);
+        } else {
+          setErrorMessage('Unexpected authorization response from Supabase.');
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setErrorMessage(
+            err instanceof Error
+              ? err.message
+              : 'Failed to load OAuth authorization request.',
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
-
-      const { data, error } =
-        await supabase.auth.oauth.getAuthorizationDetails(authorizationId);
-
-      if (cancelled) return;
-
-      if (error) {
-        setErrorMessage(error.message);
-        setLoading(false);
-        return;
-      }
-
-      if (!data) {
-        setErrorMessage('Unable to retrieve OAuth authorization request.');
-        setLoading(false);
-        return;
-      }
-
-      if ('redirect_url' in data && data.redirect_url) {
-        window.location.assign(data.redirect_url);
-        return;
-      }
-
-      if ('authorization_id' in data) {
-        setDetails(data);
-      } else {
-        setErrorMessage('Unexpected authorization response from Supabase.');
-      }
-      setLoading(false);
     }
 
     void loadAuthorization();
@@ -130,6 +152,11 @@ export function OAuthConsentPage() {
       }
 
       if (result.data?.redirect_url) {
+        if (!isSafeHttpRedirect(result.data.redirect_url)) {
+          setErrorMessage('Blocked unsafe OAuth redirect URL.');
+          setSubmitting(false);
+          return;
+        }
         window.location.assign(result.data.redirect_url);
         return;
       }
@@ -212,9 +239,9 @@ export function OAuthConsentPage() {
             </span>
           </div>
           {details?.redirect_uri ? (
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground">Redirect target</span>
-              <span className="truncate font-mono text-[11px] text-muted-foreground">
+            <div className="flex items-start justify-between gap-2">
+              <span className="shrink-0 text-muted-foreground">Redirect target</span>
+              <span className="break-all text-right font-mono text-[11px] text-muted-foreground">
                 {details.redirect_uri}
               </span>
             </div>

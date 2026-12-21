@@ -199,7 +199,8 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      if (!grantedScope.includes(CALENDAR_SCOPE)) {
+      const grantedTokens = grantedScope.split(/\s+/).filter(Boolean);
+      if (!grantedTokens.includes(CALENDAR_SCOPE)) {
         return errorResponse(
           'INSUFFICIENT_SCOPE',
           'Google Calendar event permission was not granted.',
@@ -222,7 +223,7 @@ Deno.serve(async (req: Request) => {
         ? await encryptSecret(tokens.refresh_token)
         : existingTokenRow?.encrypted_refresh_token ?? null;
 
-      await adminClient
+      const { error: tokenUpsertErr } = await adminClient
         .schema('private')
         .from('google_calendar_tokens')
         .upsert(
@@ -236,6 +237,13 @@ Deno.serve(async (req: Request) => {
           },
           { onConflict: 'user_id' },
         );
+      if (tokenUpsertErr) {
+        throw new CalendarServerError(
+          'TOKEN_PERSIST_FAILED',
+          'Failed to persist Google Calendar credentials.',
+          500,
+        );
+      }
 
       let calendarSummary = 'Primary Calendar';
       try {
@@ -301,10 +309,11 @@ Deno.serve(async (req: Request) => {
           const tokenToRevoke = tokenRow.encrypted_refresh_token
             ? await decryptSecret(tokenRow.encrypted_refresh_token)
             : await decryptSecret(tokenRow.encrypted_access_token);
-          await fetch(
-            `${GOOGLE_REVOKE_URL}?token=${encodeURIComponent(tokenToRevoke)}`,
-            { method: 'POST' },
-          );
+          await fetch(GOOGLE_REVOKE_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ token: tokenToRevoke }).toString(),
+          });
         } catch {
           // Best-effort remote revocation; always clear server-side tokens
         }
@@ -341,10 +350,6 @@ Deno.serve(async (req: Request) => {
         'details' in err ? err.details : undefined,
       );
     }
-    return errorResponse(
-      'INTERNAL_ERROR',
-      err instanceof Error ? err.message : 'Unexpected server error.',
-      500,
-    );
+    return errorResponse('INTERNAL_ERROR', 'Unexpected server error.', 500);
   }
 });

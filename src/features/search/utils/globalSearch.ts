@@ -159,15 +159,17 @@ export function searchWorkspace({
   // 1. Notes
   const noteHits: SearchHit[] = [];
   for (const note of notes) {
+    if (note.deletedAt) continue;
+    const isCanvas = note.type === 'canvas';
     const titleLower = note.title.toLowerCase();
-    const contentLower = note.content.toLowerCase();
+    const contentLower = isCanvas ? '' : note.content.toLowerCase();
     const tags = noteTagsMap?.get(note.id) ?? [];
     const matchingTags = tags.filter((t) =>
       t.toLowerCase().includes(normalized.replace(/^#/, '')),
     );
 
     const titleMatched = titleLower.includes(normalized);
-    const contentMatched = contentLower.includes(normalized);
+    const contentMatched = !isCanvas && contentLower.includes(normalized);
     const tagMatched = matchingTags.length > 0;
 
     if (!titleMatched && !contentMatched && !tagMatched) continue;
@@ -186,7 +188,9 @@ export function searchWorkspace({
     if (tagMatched) {
       contextParts.push(matchingTags.map((t) => `#${t}`).join(' '));
     }
-    if (contentMatched) {
+    if (isCanvas) {
+      contextParts.push('Canvas diagram');
+    } else if (contentMatched) {
       contextParts.push(buildMatchSnippet(note.content, normalized));
     } else if (!contextParts.length) {
       contextParts.push(buildMatchSnippet(note.content, normalized) || 'Note');

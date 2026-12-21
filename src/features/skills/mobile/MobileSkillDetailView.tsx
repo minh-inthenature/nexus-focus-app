@@ -153,7 +153,11 @@ export function MobileSkillDetailView({ skillId }: MobileSkillDetailViewProps) {
     () =>
       topics
         .filter((t) => t.skill_id === skillId && !t.deleted_at)
-        .sort((a, b) => a.order_index - b.order_index),
+        .sort(
+          (a, b) =>
+            a.order_index - b.order_index ||
+            a.created_at.localeCompare(b.created_at),
+        ),
     [topics, skillId],
   );
 
@@ -918,7 +922,7 @@ export function MobileSkillDetailView({ skillId }: MobileSkillDetailViewProps) {
         }}
         onDelete={async (id) => {
           await deleteSkill(id);
-          navigate('/skills');
+          navigate('/skills', { replace: true });
         }}
         onClose={() => setEditSkillOpen(false)}
       />

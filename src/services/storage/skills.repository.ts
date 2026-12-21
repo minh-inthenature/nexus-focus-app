@@ -3,6 +3,7 @@ import {
   enqueueSyncChangeInTx,
   notifySyncQueueMutated,
 } from '@/services/sync/syncQueue';
+import { fetchAllSupabaseRowsForUser } from '@/services/sync/supabasePagination';
 import { isLocalWorkspaceActive } from '@/stores/useWorkspaceStore';
 import {
   localAddTopic,
@@ -264,7 +265,7 @@ export async function deleteSkill(skillId: string): Promise<void> {
   }
   await db.transaction(
     'rw',
-    [db.skills, db.skill_topics, db.sync_changes],
+    [db.skills, db.skill_topics, db.folders, db.tasks, db.sync_changes],
     async () => {
       const existing = await db.skills.get(skillId);
       if (!existing || existing.deleted_at) return;
@@ -289,6 +290,36 @@ export async function deleteSkill(skillId: string): Promise<void> {
           deleted_at: now,
         });
         await enqueueSyncChangeInTx('skill_topics', topic.id, 'delete', 1);
+      }
+
+      // AUD-023: Clear dangling folder.skill_id and task.(skill_id, topic_id) links.
+      const linkedFolders = await db.folders
+        .filter((f) => !f.deletedAt && f.skill_id === skillId)
+        .toArray();
+      for (const folder of linkedFolders) {
+        const nextRev = (folder.revision ?? 1) + 1;
+        await db.folders.put({
+          ...folder,
+          skill_id: null,
+          revision: nextRev,
+          updatedAt: now,
+        });
+        await enqueueSyncChangeInTx('folder', folder.id, 'update', nextRev);
+      }
+
+      const linkedTasks = await db.tasks
+        .filter((t) => !t.deletedAt && t.skill_id === skillId)
+        .toArray();
+      for (const task of linkedTasks) {
+        const nextRev = task.revision + 1;
+        await db.tasks.put({
+          ...task,
+          skill_id: null,
+          topic_id: null,
+          revision: nextRev,
+          updatedAt: now,
+        });
+        await enqueueSyncChangeInTx('task', task.id, 'update', nextRev);
       }
     },
   );
@@ -755,8 +786,8 @@ export async function syncSkillsWithSupabase(userId: string): Promise<boolean> {
     { data: remoteSkillRows, error: skillsErr },
     { data: remoteTopicRows, error: topicsErr },
   ] = await Promise.all([
-    client.from('skills').select('*').eq('user_id', userId),
-    client.from('skill_topics').select('*').eq('user_id', userId),
+    fetchAllSupabaseRowsForUser(client, 'skills', userId),
+    fetchAllSupabaseRowsForUser(client, 'skill_topics', userId),
   ]);
 
   if (skillsErr || topicsErr) {
@@ -771,101 +802,104 @@ export async function syncSkillsWithSupabase(userId: string): Promise<boolean> {
     );
   }
 
-  const [localSkills, localTopics, queuedChanges] = await Promise.all([
-    db.skills.toArray(),
-    db.skill_topics.toArray(),
-    db.sync_changes
-      .where('status')
-      .anyOf(['pending', 'syncing'])
-      .toArray(),
-  ]);
-
-  const pendingSkillIds = new Set(
-    queuedChanges.filter((c) => c.entityType === 'skills').map((c) => c.entityId),
-  );
-  const pendingTopicIds = new Set(
-    queuedChanges
-      .filter((c) => c.entityType === 'skill_topics')
-      .map((c) => c.entityId),
-  );
-
-  const localSkillMap = new Map(localSkills.map((s) => [s.id, s]));
-  const localTopicMap = new Map(localTopics.map((t) => [t.id, t]));
-
   let applied = false;
 
-  await db.transaction('rw', [db.skills, db.skill_topics], async () => {
-    for (const row of remoteSkillRows ?? []) {
-      const id = String(row.id);
-      if (pendingSkillIds.has(id)) continue;
+  await db.transaction(
+    'rw',
+    [db.skills, db.skill_topics, db.sync_changes],
+    async () => {
+      const [localSkills, localTopics, queuedChanges] = await Promise.all([
+        db.skills.toArray(),
+        db.skill_topics.toArray(),
+        db.sync_changes.where('status').notEqual('synced').toArray(),
+      ]);
 
-      const remoteUpdatedAt = String(row.updated_at);
-      const local = localSkillMap.get(id);
-      const remoteNewer =
-        !local ||
-        new Date(remoteUpdatedAt).getTime() > new Date(local.updated_at).getTime();
-      if (!remoteNewer) continue;
+      const pendingSkillIds = new Set(
+        queuedChanges
+          .filter((c) => c.entityType === 'skills')
+          .map((c) => c.entityId),
+      );
+      const pendingTopicIds = new Set(
+        queuedChanges
+          .filter((c) => c.entityType === 'skill_topics')
+          .map((c) => c.entityId),
+      );
 
-      const next: SkillRecord = {
-        id,
-        name: String(row.name),
-        ...(typeof row.description === 'string' && row.description
-          ? { description: row.description }
-          : {}),
-        icon: typeof row.icon === 'string' && row.icon ? row.icon : 'book-open',
-        color: typeof row.color === 'string' && row.color ? row.color : 'sage',
-        ...(typeof row.target_hours === 'number' && Number.isFinite(row.target_hours)
-          ? { target_hours: row.target_hours }
-          : {}),
-        ...(row.mindmap_data &&
-        typeof row.mindmap_data === 'object' &&
-        !Array.isArray(row.mindmap_data)
-          ? { mindmap_data: row.mindmap_data as Record<string, unknown> }
-          : {}),
-        order_index: Number(row.order_index ?? 0),
-        created_at: String(row.created_at),
-        updated_at: remoteUpdatedAt,
-        deleted_at: typeof row.deleted_at === 'string' ? row.deleted_at : null,
-      };
-      await db.skills.put(next);
-      applied = true;
-    }
+      const localSkillMap = new Map(localSkills.map((s) => [s.id, s]));
+      const localTopicMap = new Map(localTopics.map((t) => [t.id, t]));
 
-    for (const row of remoteTopicRows ?? []) {
-      const id = String(row.id);
-      if (pendingTopicIds.has(id)) continue;
+      for (const row of remoteSkillRows ?? []) {
+        const id = String(row.id);
+        if (pendingSkillIds.has(id)) continue;
 
-      const remoteUpdatedAt = String(row.updated_at);
-      const local = localTopicMap.get(id);
-      const remoteNewer =
-        !local ||
-        new Date(remoteUpdatedAt).getTime() > new Date(local.updated_at).getTime();
-      if (!remoteNewer) continue;
+        const remoteUpdatedAt = String(row.updated_at);
+        const local = localSkillMap.get(id);
+        const remoteNewer =
+          !local ||
+          new Date(remoteUpdatedAt).getTime() > new Date(local.updated_at).getTime();
+        if (!remoteNewer) continue;
 
-      const next: SkillTopicRecord = {
-        id,
-        skill_id: String(row.skill_id),
-        section_name:
-          typeof row.section_name === 'string' && row.section_name
-            ? row.section_name
-            : 'General',
-        title: String(row.title),
-        progress_note:
-          typeof row.progress_note === 'string' && row.progress_note.trim()
-            ? row.progress_note.trim()
-            : null,
-        is_completed: Boolean(row.is_completed),
-        completed_at:
-          typeof row.completed_at === 'string' ? row.completed_at : null,
-        order_index: Number(row.order_index ?? 0),
-        created_at: String(row.created_at),
-        updated_at: remoteUpdatedAt,
-        deleted_at: typeof row.deleted_at === 'string' ? row.deleted_at : null,
-      };
-      await db.skill_topics.put(next);
-      applied = true;
-    }
-  });
+        const next: SkillRecord = {
+          id,
+          name: String(row.name),
+          ...(typeof row.description === 'string' && row.description
+            ? { description: row.description }
+            : {}),
+          icon: typeof row.icon === 'string' && row.icon ? row.icon : 'book-open',
+          color: typeof row.color === 'string' && row.color ? row.color : 'sage',
+          ...(typeof row.target_hours === 'number' && Number.isFinite(row.target_hours)
+            ? { target_hours: row.target_hours }
+            : {}),
+          ...(row.mindmap_data &&
+          typeof row.mindmap_data === 'object' &&
+          !Array.isArray(row.mindmap_data)
+            ? { mindmap_data: row.mindmap_data as Record<string, unknown> }
+            : {}),
+          order_index: Number(row.order_index ?? 0),
+          created_at: String(row.created_at),
+          updated_at: remoteUpdatedAt,
+          deleted_at: typeof row.deleted_at === 'string' ? row.deleted_at : null,
+        };
+        await db.skills.put(next);
+        applied = true;
+      }
+
+      for (const row of remoteTopicRows ?? []) {
+        const id = String(row.id);
+        if (pendingTopicIds.has(id)) continue;
+
+        const remoteUpdatedAt = String(row.updated_at);
+        const local = localTopicMap.get(id);
+        const remoteNewer =
+          !local ||
+          new Date(remoteUpdatedAt).getTime() > new Date(local.updated_at).getTime();
+        if (!remoteNewer) continue;
+
+        const next: SkillTopicRecord = {
+          id,
+          skill_id: String(row.skill_id),
+          section_name:
+            typeof row.section_name === 'string' && row.section_name
+              ? row.section_name
+              : 'General',
+          title: String(row.title),
+          progress_note:
+            typeof row.progress_note === 'string' && row.progress_note.trim()
+              ? row.progress_note.trim()
+              : null,
+          is_completed: Boolean(row.is_completed),
+          completed_at:
+            typeof row.completed_at === 'string' ? row.completed_at : null,
+          order_index: Number(row.order_index ?? 0),
+          created_at: String(row.created_at),
+          updated_at: remoteUpdatedAt,
+          deleted_at: typeof row.deleted_at === 'string' ? row.deleted_at : null,
+        };
+        await db.skill_topics.put(next);
+        applied = true;
+      }
+    },
+  );
 
   return applied;
 }

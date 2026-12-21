@@ -22,6 +22,7 @@ export function FloatingFocusMiniBar({
 
   const status = useFocusStore((s) => s.status);
   const mode = useFocusStore((s) => s.mode);
+  const phase = useFocusStore((s) => s.phase);
   const targetMinutes = useFocusStore((s) => s.targetMinutes);
   const elapsedMs = useFocusStore((s) => s.elapsedMs);
   const linkedTaskId = useFocusStore((s) => s.linkedTaskId);
@@ -56,7 +57,7 @@ export function FloatingFocusMiniBar({
     <div
       data-testid="floating-focus-minibar"
       className={cn(
-        'flex items-center gap-1.5 rounded-full border border-[#1E2623] bg-[#0D1210] pl-3 pr-1.5 py-1.5 text-xs text-[#E4E8E6]',
+        'flex items-center gap-1.5 rounded-full border border-border bg-card pl-3 pr-1.5 py-1.5 text-xs text-foreground shadow-md [.forest_&]:border-[#1E2623] [.forest_&]:bg-[#0D1210] [.forest_&]:text-[#E4E8E6]',
         variant === 'mobile'
           ? 'fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-4 z-30 max-w-[calc(100vw-6.5rem)]'
           : 'fixed bottom-5 right-5 z-40 max-w-xs',
@@ -65,21 +66,30 @@ export function FloatingFocusMiniBar({
       <button
         type="button"
         onClick={() => navigate('/focus')}
-        aria-label="Return to Focus timer"
+        aria-label={phase === 'break' ? 'Return to Break timer' : 'Return to Focus timer'}
         className="flex min-w-0 items-center gap-2 pr-0.5 text-left transition-opacity hover:opacity-85 cursor-pointer"
       >
         <span
           className={cn(
             'h-2 w-2 shrink-0 rounded-full',
-            status === 'running' ? 'bg-[#6E9E88]' : 'bg-[#D4846A]',
+            status === 'running'
+              ? phase === 'break'
+                ? 'bg-sky-400'
+                : 'bg-[#6E9E88]'
+              : 'bg-[#D4846A]',
           )}
           aria-hidden="true"
         />
-        <span className="shrink-0 font-medium tabular-nums text-[#E4E8E6]">
+        <span className="shrink-0 font-medium tabular-nums text-foreground [.forest_&]:text-[#E4E8E6]">
           {clockLabel}
         </span>
-        {liveTaskTitle ? (
-          <span className="truncate text-[#7E8B85]">· {liveTaskTitle}</span>
+        {phase === 'break' ? (
+          <span className="shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-400">
+            Break
+          </span>
+        ) : null}
+        {liveTaskTitle && phase !== 'break' ? (
+          <span className="truncate text-muted-foreground [.forest_&]:text-[#7E8B85]">· {liveTaskTitle}</span>
         ) : null}
       </button>
 

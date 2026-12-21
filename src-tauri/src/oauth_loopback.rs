@@ -128,7 +128,7 @@ pub fn parse_callback_target(
 
 fn write_http_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &str) {
     let response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     let _ = stream.write_all(response.as_bytes());
@@ -228,6 +228,16 @@ fn run_loopback_listener<F>(
                 };
 
                 if let Some(payload) = parse_callback_target(&session_id, &expected_path, &target) {
+                    // AUD-033: Ignore empty probe/prefetch requests without code or error.
+                    if payload.code.is_none() && payload.error.is_none() {
+                        write_http_response(
+                            &mut stream,
+                            "204 No Content",
+                            "text/plain; charset=utf-8",
+                            "",
+                        );
+                        continue;
+                    }
                     let is_ok = payload.error.is_none();
                     write_http_response(
                         &mut stream,

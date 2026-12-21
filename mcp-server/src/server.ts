@@ -6,7 +6,15 @@ const config = loadConfigFromEnv();
 const handler = createMcpHttpHandler({ config });
 
 const httpServer = createServer((req, res) => {
-  void handler(req, res);
+  void handler(req, res).catch((err) => {
+    console.error('[nexus-mcp] Unhandled request error:', err);
+    if (!res.headersSent) {
+      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'internal_server_error' }));
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  });
 });
 
 httpServer.listen(config.port, () => {

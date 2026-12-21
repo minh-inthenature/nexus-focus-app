@@ -23,7 +23,7 @@ pub fn is_allowed_webview_navigation(url: &Url) -> bool {
         return true;
     }
 
-    if scheme == "http" && host == Some("tauri.localhost") {
+    if scheme == "http" && host == Some("tauri.localhost") && url.port().is_none() {
         return true;
     }
 

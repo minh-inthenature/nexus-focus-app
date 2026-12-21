@@ -46,7 +46,11 @@ async function listEventsWindow(
   const timeMin = new Date(now - 90 * 24 * 60 * 60 * 1000).toISOString();
   const timeMax = new Date(now + 365 * 24 * 60 * 60 * 1000).toISOString();
 
+  const MAX_CALENDAR_PAGES = 20;
+  let pagesFetched = 0;
+
   do {
+    pagesFetched += 1;
     const params = new URLSearchParams({
       singleEvents: 'true',
       showDeleted: 'true',
@@ -95,7 +99,7 @@ async function listEventsWindow(
     if (typeof data.nextSyncToken === 'string') {
       nextSyncToken = data.nextSyncToken;
     }
-  } while (pageToken);
+  } while (pageToken && pagesFetched < MAX_CALENDAR_PAGES);
 
   return {
     items,
@@ -289,10 +293,6 @@ Deno.serve(async (req: Request) => {
         'details' in err ? err.details : undefined,
       );
     }
-    return errorResponse(
-      'INTERNAL_ERROR',
-      err instanceof Error ? err.message : 'Unexpected server error.',
-      500,
-    );
+    return errorResponse('INTERNAL_ERROR', 'Unexpected server error.', 500);
   }
 });

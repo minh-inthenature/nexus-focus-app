@@ -4,18 +4,18 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tauri::State;
+use uuid::Uuid;
 
 const DEFAULT_TIMEOUT_MS: u64 = 10_000;
 const MIN_TIMEOUT_MS: u64 = 1_000;
 const MAX_TIMEOUT_MS: u64 = 60_000;
 const MAX_STREAM_BYTES: usize = 256 * 1024; // 256 KB per stream
 const MAX_SOURCE_BYTES: usize = 1024 * 1024; // 1 MB source cap
-
-static RUN_SEQ: AtomicU64 = AtomicU64::new(1);
+const MAX_STDIN_BYTES: usize = 1024 * 1024; // 1 MB stdin cap
 
 #[derive(Default)]
 pub struct CodeRunManager {
@@ -100,12 +100,8 @@ pub struct TempRunDir {
 
 impl TempRunDir {
     pub fn create(prefix: &str) -> Result<Self, String> {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let seq = RUN_SEQ.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("{prefix}-{nanos}-{seq}"));
+        let token = Uuid::new_v4().simple();
+        let path = std::env::temp_dir().join(format!("{prefix}-{token}"));
         fs::create_dir_all(&path).map_err(|e| format!("Failed to create sandbox temp dir: {e}"))?;
         Ok(Self { path })
     }
@@ -162,6 +158,34 @@ fn probe_executable_version(executable: &str) -> Option<String> {
     Some(line)
 }
 
+pub fn is_allowed_toolchain_executable(language: LocalCodeLanguage, executable: &str) -> bool {
+    let trimmed = executable.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return false;
+    }
+    let file_name = trimmed
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let stem = file_name.strip_suffix(".exe").unwrap_or(&file_name);
+    match language {
+        LocalCodeLanguage::C => {
+            matches!(stem, "gcc" | "clang" | "cc")
+                || stem.starts_with("gcc-")
+                || stem.starts_with("clang-")
+        }
+        LocalCodeLanguage::Cpp => {
+            matches!(stem, "g++" | "clang++" | "c++")
+                || stem.starts_with("g++-")
+                || stem.starts_with("clang++-")
+        }
+        LocalCodeLanguage::Python => {
+            matches!(stem, "python" | "python3" | "py") || stem.starts_with("python3.")
+        }
+    }
+}
+
 fn resolve_executable(
     language: LocalCodeLanguage,
     overrides: Option<&ToolchainOverrides>,
@@ -174,6 +198,9 @@ fn resolve_executable(
     };
 
     if let Some(path) = custom.map(str::trim).filter(|s| !s.is_empty()) {
+        if !is_allowed_toolchain_executable(language, path) {
+            return None;
+        }
         if let Some(ver) = probe_executable_version(path) {
             return Some((path.to_string(), ver));
         }
@@ -268,34 +295,40 @@ fn wait_with_timeout_and_cancel(
 }
 
 #[tauri::command]
-pub fn desktop_detect_toolchains(overrides: Option<ToolchainOverrides>) -> Vec<ToolchainInfo> {
-    [
-        LocalCodeLanguage::C,
-        LocalCodeLanguage::Cpp,
-        LocalCodeLanguage::Python,
-    ]
-    .into_iter()
-    .map(
-        |language| match resolve_executable(language, overrides.as_ref()) {
-            Some((exe, version)) => ToolchainInfo {
-                language,
-                available: true,
-                executable: Some(exe),
-                version: Some(version),
+pub async fn desktop_detect_toolchains(
+    overrides: Option<ToolchainOverrides>,
+) -> Vec<ToolchainInfo> {
+    tauri::async_runtime::spawn_blocking(move || {
+        [
+            LocalCodeLanguage::C,
+            LocalCodeLanguage::Cpp,
+            LocalCodeLanguage::Python,
+        ]
+        .into_iter()
+        .map(
+            |language| match resolve_executable(language, overrides.as_ref()) {
+                Some((exe, version)) => ToolchainInfo {
+                    language,
+                    available: true,
+                    executable: Some(exe),
+                    version: Some(version),
+                },
+                None => ToolchainInfo {
+                    language,
+                    available: false,
+                    executable: None,
+                    version: None,
+                },
             },
-            None => ToolchainInfo {
-                language,
-                available: false,
-                executable: None,
-                version: None,
-            },
-        },
-    )
-    .collect()
+        )
+        .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
-pub fn desktop_run_local_code(
+pub async fn desktop_run_local_code(
     manager: State<'_, CodeRunManager>,
     request: LocalCodeRunRequest,
 ) -> Result<LocalCodeRunResult, String> {
@@ -317,36 +350,42 @@ pub fn desktop_run_local_code(
         return Err("Source file exceeds the 1 MB execution limit.".to_string());
     }
 
-    let Some((exe, version)) = resolve_executable(request.language, request.overrides.as_ref())
-    else {
-        let label = match request.language {
-            LocalCodeLanguage::C => "C compiler (gcc/clang)",
-            LocalCodeLanguage::Cpp => "C++ compiler (g++/clang++)",
-            LocalCodeLanguage::Python => "Python interpreter (python3/python)",
-        };
-        return Ok(LocalCodeRunResult {
-            ok: false,
-            stage: "compile".to_string(),
-            stdout: String::new(),
-            stderr: String::new(),
-            exit_code: None,
-            signal: None,
-            duration_ms: 0,
-            language_version: None,
-            error: Some(format!(
-                "No local {label} detected. Configure its path in Settings → Desktop."
-            )),
-        });
-    };
+    if request.stdin.as_deref().is_some_and(|s| s.len() > MAX_STDIN_BYTES) {
+        return Err("Standard input exceeds the 1 MB execution limit.".to_string());
+    }
 
-    let temp_dir = TempRunDir::create("nexus-code-run")?;
+    let run_id = request.run_id.clone();
     let cancel_flag = Arc::new(AtomicBool::new(false));
-    manager.register(request.run_id.clone(), Arc::clone(&cancel_flag));
+    manager.register(run_id.clone(), Arc::clone(&cancel_flag));
 
-    let timeout = Duration::from_millis(clamp_timeout_ms(request.timeout_ms));
-    let started = Instant::now();
+    let worker_cancel = Arc::clone(&cancel_flag);
+    let join_result = tauri::async_runtime::spawn_blocking(move || -> Result<LocalCodeRunResult, String> {
+        let Some((exe, version)) = resolve_executable(request.language, request.overrides.as_ref())
+        else {
+            let label = match request.language {
+                LocalCodeLanguage::C => "C compiler (gcc/clang)",
+                LocalCodeLanguage::Cpp => "C++ compiler (g++/clang++)",
+                LocalCodeLanguage::Python => "Python interpreter (python3/python)",
+            };
+            return Ok(LocalCodeRunResult {
+                ok: false,
+                stage: "compile".to_string(),
+                stdout: String::new(),
+                stderr: String::new(),
+                exit_code: None,
+                signal: None,
+                duration_ms: 0,
+                language_version: None,
+                error: Some(format!(
+                    "No local {label} detected. Configure its path in Settings → Desktop."
+                )),
+            });
+        };
 
-    let result = (|| -> Result<LocalCodeRunResult, String> {
+        let temp_dir = TempRunDir::create("nexus-code-run")?;
+        let timeout = Duration::from_millis(clamp_timeout_ms(request.timeout_ms));
+        let started = Instant::now();
+
         let (run_exe, run_args): (PathBuf, Vec<String>) = match request.language {
             LocalCodeLanguage::C | LocalCodeLanguage::Cpp => {
                 let is_cpp = request.language == LocalCodeLanguage::Cpp;
@@ -375,7 +414,7 @@ pub fn desktop_run_local_code(
                     .map_err(|e| format!("Failed to start compiler `{exe}`: {e}"))?;
 
                 let compile_wait =
-                    wait_with_timeout_and_cancel(compile_child, timeout, &cancel_flag)?;
+                    wait_with_timeout_and_cancel(compile_child, timeout, &worker_cancel)?;
                 let duration_ms = started.elapsed().as_millis() as u64;
 
                 if let Some(r) = compile_wait.stop_reason {
@@ -441,12 +480,16 @@ pub fn desktop_run_local_code(
             .map_err(|e| format!("Failed to launch process: {e}"))?;
 
         if let Some(mut stdin_pipe) = child.stdin.take() {
-            if let Some(input) = request.stdin.as_deref() {
-                let _ = stdin_pipe.write_all(input.as_bytes());
+            if let Some(input) = request.stdin {
+                let bytes = input.into_bytes();
+                let limit = bytes.len().min(MAX_STDIN_BYTES);
+                std::thread::spawn(move || {
+                    let _ = stdin_pipe.write_all(&bytes[..limit]);
+                });
             }
         }
 
-        let run_wait = wait_with_timeout_and_cancel(child, timeout, &cancel_flag)?;
+        let run_wait = wait_with_timeout_and_cancel(child, timeout, &worker_cancel)?;
         let duration_ms = started.elapsed().as_millis() as u64;
         let stdout = truncate_utf8_stream(&run_wait.stdout, MAX_STREAM_BYTES);
         let stderr = truncate_utf8_stream(&run_wait.stderr, MAX_STREAM_BYTES);
@@ -491,10 +534,11 @@ pub fn desktop_run_local_code(
                 ))
             },
         })
-    })();
+    })
+    .await;
 
-    manager.remove(&request.run_id);
-    result
+    manager.remove(&run_id);
+    join_result.map_err(|e| format!("Code runner task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -535,5 +579,15 @@ mod tests {
             fs::write(path_copy.join("main.py"), b"print(1)").unwrap();
         }
         assert!(!path_copy.exists());
+    }
+
+    #[test]
+    fn rejects_non_toolchain_executable_overrides() {
+        assert!(is_allowed_toolchain_executable(LocalCodeLanguage::C, "gcc"));
+        assert!(is_allowed_toolchain_executable(LocalCodeLanguage::Cpp, "C:\\msys64\\bin\\g++.exe"));
+        assert!(is_allowed_toolchain_executable(LocalCodeLanguage::Python, "/usr/bin/python3.12"));
+        assert!(!is_allowed_toolchain_executable(LocalCodeLanguage::C, "cmd.exe"));
+        assert!(!is_allowed_toolchain_executable(LocalCodeLanguage::Cpp, "powershell.exe"));
+        assert!(!is_allowed_toolchain_executable(LocalCodeLanguage::Python, "/bin/sh"));
     }
 }

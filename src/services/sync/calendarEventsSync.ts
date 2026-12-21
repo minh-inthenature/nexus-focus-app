@@ -118,6 +118,22 @@ export function mapRemoteCalendarRowToMetadata(
     linkedTaskIds,
     rrule,
     exdates,
+    googleEventId:
+      typeof row.google_event_id === 'string' && row.google_event_id.trim().length > 0
+        ? row.google_event_id.trim()
+        : null,
+    googleCalendarId:
+      typeof row.google_calendar_id === 'string' && row.google_calendar_id.trim().length > 0
+        ? row.google_calendar_id.trim()
+        : null,
+    googleEtag:
+      typeof row.google_etag === 'string' && row.google_etag.trim().length > 0
+        ? row.google_etag.trim()
+        : null,
+    googleUpdatedAt:
+      typeof row.google_updated_at === 'string' && row.google_updated_at.trim().length > 0
+        ? row.google_updated_at.trim()
+        : null,
     revision,
     createdAt,
     updatedAt,
@@ -176,6 +192,10 @@ function buildLegacyCalendarEventRow(
     linked_note_ids: [...event.linkedNoteIds],
     linked_task_ids: [...event.linkedTaskIds],
     revision,
+    google_event_id: event.googleEventId ?? null,
+    google_calendar_id: event.googleCalendarId ?? null,
+    google_etag: event.googleEtag ?? null,
+    google_updated_at: event.googleUpdatedAt ?? null,
     created_at: event.createdAt,
     updated_at: event.updatedAt,
     deleted_at: null,

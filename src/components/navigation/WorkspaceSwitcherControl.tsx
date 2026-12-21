@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   Cloud,
@@ -44,6 +44,31 @@ export function WorkspaceSwitcherControl({
   const clearError = useWorkspaceStore((s) => s.clearError);
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(event.target as Node)
+      ) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
 
   if (!platform.runtime.isDesktop) {
     return null;
@@ -80,12 +105,122 @@ export function WorkspaceSwitcherControl({
     setMenuOpen(false);
   };
 
+  const renderMenuContent = (floating: boolean) => (
+    <div
+      role="dialog"
+      aria-label="Switch workspace"
+      className={cn(
+        'space-y-2 rounded-xl border border-border bg-popover p-2.5 text-xs shadow-lg',
+        floating
+          ? 'absolute left-full top-2 z-50 ml-2 w-60'
+          : 'mt-1.5',
+      )}
+    >
+      {error ? (
+        <p className="rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-[11px] text-destructive">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="space-y-1">
+        <Button
+          type="button"
+          variant={isLocal ? 'outline' : 'subtle'}
+          size="sm"
+          disabled={isSwitching || !isLocal}
+          onClick={() => void handleSwitchCloud()}
+          className="h-7 w-full justify-start gap-2 px-2 text-xs"
+        >
+          <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Cloud Workspace</span>
+        </Button>
+
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={isSwitching}
+          onClick={() => void handleOpenFolder()}
+          className="h-7 w-full justify-start gap-2 px-2 text-xs"
+        >
+          <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Open Local Folder…</span>
+        </Button>
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={isSwitching}
+          onClick={() => void handleCreateFolder()}
+          className="h-7 w-full justify-start gap-2 px-2 text-xs"
+        >
+          <FolderPlus className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Create Local Workspace…</span>
+        </Button>
+      </div>
+
+      {recentWorkspaces.length > 0 ? (
+        <div className="border-t border-border pt-2">
+          <p className="mb-1 px-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+            Recent Local Folders
+          </p>
+          <div className="max-h-36 space-y-0.5 overflow-y-auto">
+            {recentWorkspaces.map((item) => {
+              const isCurrent =
+                isLocal &&
+                activeLocalWorkspace.rootPath.toLowerCase() ===
+                  item.rootPath.toLowerCase();
+              return (
+                <div
+                  key={item.rootPath}
+                  className="group flex items-center gap-1 rounded-md hover:bg-muted/60"
+                >
+                  <button
+                    type="button"
+                    disabled={isSwitching || isCurrent}
+                    onClick={() => {
+                      void openLocalWorkspace(item.rootPath).then(() => {
+                        setMenuOpen(false);
+                        navigate('/', { replace: true });
+                      });
+                    }}
+                    title={item.rootPath}
+                    className={cn(
+                      'min-w-0 flex-1 px-1.5 py-1 text-left cursor-pointer',
+                      isCurrent && 'text-primary font-medium',
+                    )}
+                  >
+                    <span className="block truncate">{item.name}</span>
+                    <span className="block truncate text-[10px] text-muted-foreground">
+                      {item.rootPath}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeRecentWorkspace(item.rootPath)}
+                    aria-label={`Remove ${item.name} from recent workspaces`}
+                    className="mr-1 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100 cursor-pointer"
+                  >
+                    <Trash2 className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+
   if (collapsed) {
     return (
-      <div className="px-2 pt-2">
+      <div ref={containerRef} className="relative px-2 pt-2">
         <button
           type="button"
           onClick={() => setMenuOpen((prev) => !prev)}
+          aria-expanded={menuOpen}
+          data-testid="workspace-switcher-collapsed-trigger"
           title={
             isLocal
               ? `Local Workspace: ${activeLabel} (${activeLocalWorkspace.rootPath})`
@@ -105,12 +240,13 @@ export function WorkspaceSwitcherControl({
             <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
           )}
         </button>
+        {menuOpen ? renderMenuContent(true) : null}
       </div>
     );
   }
 
   return (
-    <div className="relative px-2 pt-2.5">
+    <div ref={containerRef} className="relative px-2 pt-2.5">
       <button
         type="button"
         disabled={isSwitching}
@@ -157,108 +293,7 @@ export function WorkspaceSwitcherControl({
         />
       </button>
 
-      {menuOpen ? (
-        <div
-          role="dialog"
-          aria-label="Switch workspace"
-          className="mt-1.5 space-y-2 rounded-xl border border-border bg-popover p-2.5 text-xs shadow-lg"
-        >
-          {error ? (
-            <p className="rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-[11px] text-destructive">
-              {error}
-            </p>
-          ) : null}
-
-          <div className="space-y-1">
-            <Button
-              type="button"
-              variant={isLocal ? 'outline' : 'subtle'}
-              size="sm"
-              disabled={isSwitching || !isLocal}
-              onClick={() => void handleSwitchCloud()}
-              className="h-7 w-full justify-start gap-2 px-2 text-xs"
-            >
-              <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Cloud Workspace</span>
-            </Button>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={isSwitching}
-              onClick={() => void handleOpenFolder()}
-              className="h-7 w-full justify-start gap-2 px-2 text-xs"
-            >
-              <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Open Local Folder…</span>
-            </Button>
-
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={isSwitching}
-              onClick={() => void handleCreateFolder()}
-              className="h-7 w-full justify-start gap-2 px-2 text-xs"
-            >
-              <FolderPlus className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Create Local Workspace…</span>
-            </Button>
-          </div>
-
-          {recentWorkspaces.length > 0 ? (
-            <div className="border-t border-border pt-2">
-              <p className="mb-1 px-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                Recent Local Folders
-              </p>
-              <div className="max-h-36 space-y-0.5 overflow-y-auto">
-                {recentWorkspaces.map((item) => {
-                  const isCurrent =
-                    isLocal &&
-                    activeLocalWorkspace.rootPath.toLowerCase() ===
-                      item.rootPath.toLowerCase();
-                  return (
-                    <div
-                      key={item.rootPath}
-                      className="group flex items-center gap-1 rounded-md hover:bg-muted/60"
-                    >
-                      <button
-                        type="button"
-                        disabled={isSwitching || isCurrent}
-                        onClick={() => {
-                          void openLocalWorkspace(item.rootPath).then(() => {
-                            setMenuOpen(false);
-                            navigate('/', { replace: true });
-                          });
-                        }}
-                        title={item.rootPath}
-                        className={cn(
-                          'min-w-0 flex-1 px-1.5 py-1 text-left cursor-pointer',
-                          isCurrent && 'text-primary font-medium',
-                        )}
-                      >
-                        <span className="block truncate">{item.name}</span>
-                        <span className="block truncate text-[10px] text-muted-foreground">
-                          {item.rootPath}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeRecentWorkspace(item.rootPath)}
-                        aria-label={`Remove ${item.name} from recent workspaces`}
-                        className="mr-1 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100 cursor-pointer"
-                      >
-                        <Trash2 className="h-3 w-3" aria-hidden="true" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+      {menuOpen ? renderMenuContent(false) : null}
     </div>
   );
 }

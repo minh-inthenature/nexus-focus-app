@@ -206,6 +206,10 @@ export function calculateHabitStreak(
   todayKey: string = getTodayDateKey(),
 ): number {
   if (completedDates.size === 0) return 0;
+  // AUD-039: Avoid 3,650-day loops when custom_days has no target days configured.
+  if (habit.frequency === 'custom_days' && habit.targetDays.length === 0) {
+    return completedDates.has(todayKey) ? 1 : 0;
+  }
 
   let streak = 0;
   let cursor = todayKey;

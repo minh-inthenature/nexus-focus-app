@@ -115,10 +115,13 @@ async function upsertCalendarRowWithFallback(
   delete canonicalNoRrule.rrule;
   delete canonicalNoRrule.exdates;
 
-  const candidates =
-    fields.rrule || fields.exdates.length > 0
-      ? [migrationPayload, canonicalPayload, migrationNoRrule, canonicalNoRrule]
-      : [migrationNoRrule, canonicalNoRrule, migrationPayload, canonicalPayload];
+  // Always try payloads containing explicit rrule/exdates first so clearing rrule: null persists (AUD-032).
+  const candidates = [
+    migrationPayload,
+    canonicalPayload,
+    migrationNoRrule,
+    canonicalNoRrule,
+  ];
 
   let lastError: string | null = null;
   for (let i = 0; i < candidates.length; i += 1) {
@@ -784,12 +787,22 @@ export function registerWriteTools(
           );
         }
 
-        const nextStart = args.startAt
-          ? new Date(args.startAt).toISOString()
-          : existing.startAt;
-        const nextEnd = args.endAt
-          ? new Date(args.endAt).toISOString()
-          : existing.endAt;
+        let nextStart = existing.startAt;
+        if (args.startAt) {
+          const parsedStart = Date.parse(args.startAt);
+          if (!Number.isFinite(parsedStart)) {
+            return errorToolResult('Invalid startAt ISO timestamp.');
+          }
+          nextStart = new Date(parsedStart).toISOString();
+        }
+        let nextEnd = existing.endAt;
+        if (args.endAt) {
+          const parsedEnd = Date.parse(args.endAt);
+          if (!Number.isFinite(parsedEnd)) {
+            return errorToolResult('Invalid endAt ISO timestamp.');
+          }
+          nextEnd = new Date(parsedEnd).toISOString();
+        }
         const rangeErr = validateEventRange(nextStart, nextEnd);
         if (rangeErr) return errorToolResult(rangeErr);
 

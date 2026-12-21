@@ -2,6 +2,7 @@ import {
   memo,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type DragEvent,
@@ -339,7 +340,7 @@ export const FolderTree = memo(function FolderTree({
                   'h-5 w-5 shrink-0 items-center justify-center rounded transition-colors cursor-pointer hover:bg-background/60',
                   note.isFavorite
                     ? 'flex text-amber-500'
-                    : 'hidden text-muted-foreground group-hover:flex hover:text-amber-500',
+                    : 'flex text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:text-amber-500',
                 )}
               >
                 <Star
@@ -361,7 +362,7 @@ export const FolderTree = memo(function FolderTree({
                 }}
                 aria-label={`More actions for ${note.title}`}
                 title="More actions"
-                className="hidden h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground group-hover:flex focus:flex hover:bg-background/60 hover:text-foreground cursor-pointer"
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-background/60 hover:text-foreground cursor-pointer"
               >
                 <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -372,12 +373,46 @@ export const FolderTree = memo(function FolderTree({
     );
   };
 
+  const { foldersByParent, notesByFolder, folderById } = useMemo(() => {
+    const byParent = new Map<string | null, FolderRecord[]>();
+    const byId = new Map<string, FolderRecord>();
+    for (const folder of folders) {
+      byId.set(folder.id, folder);
+      const list = byParent.get(folder.parentId);
+      if (list) list.push(folder);
+      else byParent.set(folder.parentId, [folder]);
+    }
+    for (const [key, list] of byParent.entries()) {
+      byParent.set(key, sortByName(list));
+    }
+
+    const byFolder = new Map<string | null, NoteRecord[]>();
+    for (const note of notes) {
+      const list = byFolder.get(note.folderId);
+      if (list) list.push(note);
+      else byFolder.set(note.folderId, [note]);
+    }
+    for (const [key, list] of byFolder.entries()) {
+      byFolder.set(key, sortTreeNotes(list));
+    }
+
+    return {
+      foldersByParent: byParent,
+      notesByFolder: byFolder,
+      folderById: byId,
+    };
+  }, [folders, notes]);
+
   const renderFolderNode = (
     folder: FolderRecord,
     depth: number,
     index: number,
     showEmptyHint = false,
+    visited: Set<string> = new Set(),
   ) => {
+    if (visited.has(folder.id)) return null;
+    const nextVisited = new Set(visited);
+    nextVisited.add(folder.id);
     const isExpanded = expandedFolderIds.includes(folder.id);
     const isRenaming =
       editing?.kind === 'rename-folder' && editing.id === folder.id;
@@ -493,7 +528,7 @@ export const FolderTree = memo(function FolderTree({
                   : null}
               </button>
 
-              <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+              <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
                 <button
                   type="button"
                   onClick={() => onCreateNote(folder.id)}
@@ -583,25 +618,25 @@ export const FolderTree = memo(function FolderTree({
                 This folder is empty.
               </p>
             ) : null}
-            {renderBranch(folder.id, depth + 1)}
+            {renderBranch(folder.id, depth + 1, nextVisited)}
           </div>
         ) : null}
       </div>
     );
   };
 
-  const renderBranch = (parentId: string | null, depth: number) => {
-    const childFolders = sortByName(
-      folders.filter((f) => f.parentId === parentId),
-    );
-    const childNotes = sortTreeNotes(
-      notes.filter((n) => n.folderId === parentId),
-    );
+  const renderBranch = (
+    parentId: string | null,
+    depth: number,
+    visited: Set<string> = new Set(),
+  ) => {
+    const childFolders = foldersByParent.get(parentId) ?? [];
+    const childNotes = notesByFolder.get(parentId) ?? [];
 
     return (
       <>
         {childFolders.map((folder, index) =>
-          renderFolderNode(folder, depth, index),
+          renderFolderNode(folder, depth, index, false, visited),
         )}
 
         {childNotes.map((note) => renderNoteRow(note, depth))}
@@ -610,13 +645,13 @@ export const FolderTree = memo(function FolderTree({
   };
 
   const isolatedFolder = isolatedFolderId
-    ? folders.find((f) => f.id === isolatedFolderId) ?? null
+    ? folderById.get(isolatedFolderId) ?? null
     : null;
   const rootParentId = isolatedFolder ? isolatedFolder.id : null;
   const hasVisibleRootItems = isolatedFolder
     ? true
-    : folders.some((f) => f.parentId === null) ||
-      notes.some((n) => n.folderId === null);
+    : (foldersByParent.get(null)?.length ?? 0) > 0 ||
+      (notesByFolder.get(null)?.length ?? 0) > 0;
 
   return (
     <div
@@ -642,8 +677,8 @@ export const FolderTree = memo(function FolderTree({
           isolatedFolder,
           0,
           0,
-          !folders.some((f) => f.parentId === isolatedFolder.id) &&
-            !notes.some((n) => n.folderId === isolatedFolder.id),
+          (foldersByParent.get(isolatedFolder.id)?.length ?? 0) === 0 &&
+            (notesByFolder.get(isolatedFolder.id)?.length ?? 0) === 0,
         )
       ) : (
         renderBranch(null, 0)

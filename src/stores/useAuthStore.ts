@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { getPlatform } from '@/platform';
 import type { AuthSession } from '@/services/auth/auth.service';
 import { supabaseAuthService } from '@/services/auth/supabase-auth.service';
+import { clearSensitiveClientStorage } from '@/services/storage/accountIsolation.service';
 import { syncEngine } from '@/services/sync/syncEngine';
 
 export type AuthStatus =
@@ -280,12 +281,35 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
 
   signInWithGoogle: async () => {
     set({ isSigningIn: true, error: null });
+    let browserFinishHandle: { remove: () => Promise<void> } | null = null;
+    const cleanupBrowserListener = async () => {
+      const handle = browserFinishHandle;
+      browserFinishHandle = null;
+      if (handle) {
+        await handle.remove().catch(() => undefined);
+      }
+    };
     try {
+      if (getPlatform().kind === 'android') {
+        try {
+          const { Browser } = await import('@capacitor/browser');
+          browserFinishHandle = await Browser.addListener(
+            'browserFinished',
+            () => {
+              set({ isSigningIn: false });
+              void cleanupBrowserListener();
+            },
+          );
+        } catch {
+          // Ignore listener registration errors in non-native environments
+        }
+      }
       await supabaseAuthService.signInWithGoogle();
       if (getPlatform().kind === 'desktop') {
         set({ isSigningIn: false });
       }
     } catch (err) {
+      await cleanupBrowserListener();
       set({
         isSigningIn: false,
         error:
@@ -382,6 +406,7 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
       await supabaseAuthService.signOut();
     } finally {
       clearCachedSession();
+      clearSensitiveClientStorage();
       writeLocalModeFlag(false);
       set({
         status: supabaseAuthService.isConfigured()

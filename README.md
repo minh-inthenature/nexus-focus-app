@@ -2,8 +2,8 @@
 
 Nexus is a local-first, desktop-first personal knowledge management and productivity workspace unifying **Notes**, **Calendar**, and **Tasks** behind a fast, distraction-free interface.
 
-> **Release v2.1.0 — Web/PWA, Capacitor Android & Tauri 2 Desktop (Release Candidate)**  
-> Built with React 19, TypeScript (strict), Tailwind CSS v4, Dexie.js (`nexus_db` v9 — 19 tables), CodeMirror 6, Monaco Editor, Excalidraw, `sql.js` WASM, Gemini AI, Remote MCP Server (`mcp-server/`), Capacitor Android (`com.minh.vault`), Tauri 2 Desktop (`com.minh.nexus`), Supabase Auth + Postgres RLS, and server-mediated Google Drive (`drive.file`) & Google Calendar (`calendar.events`) synchronization.
+> **Release v2.3.0 (Stabilization) — Web/PWA, Capacitor Android & Tauri 2 Desktop**  
+> Built with React 19, TypeScript (strict), Tailwind CSS v4, Dexie.js (`nexus_db` v10 — 18 active tables; unused `offline_operations` removed in v10), CodeMirror 6, Monaco Editor, Excalidraw, `sql.js` WASM (Web Worker), Gemini AI, Remote MCP Server (`mcp-server/`), Capacitor Android (`com.minh.vault`), Tauri 2 Desktop (`com.minh.nexus`), Supabase Auth + Postgres RLS, and server-mediated Google Drive (`drive.file`) & Google Calendar (`calendar.events`) synchronization.
 
 ---
 
@@ -15,7 +15,7 @@ Nexus is a local-first, desktop-first personal knowledge management and producti
 - **Calendar Management (`/calendar`)**: Month, Week (overlap-safe columns), Day, and Agenda views, timed & canonical all-day events without timezone day-shifts, categories & subtle color accents, search & multi-filter controls, `.ics` & Google Calendar `.zip` import/export with duplicate detection, optional two-way Google Calendar sync, and live Task due-date visibility & Note linking.
 - **Offline Global Search (`Ctrl+K` / `Cmd+K`)**: Debounced offline full-text & metadata search across Notes, Tasks, Calendar Events, and workspace commands with highlighted matches and keyboard navigation.
 - **Hybrid Cloud Sync & Backup/Recovery (`/settings`)**:
-  - **Local Mode & Offline Access**: Core Notes, Tasks, Calendar, search, and UI work offline using browser IndexedDB (`nexus_db` v5) and queue changes cleanly in `db.sync_changes`.
+  - **Local Mode & Offline Access**: Core Notes, Tasks, Calendar, search, and UI work offline using browser IndexedDB (`nexus_db` v10) and queue changes cleanly in `db.sync_changes`.
   - **Cloud Sync (Requires Auth + Online)**: Google Sign-In via Supabase Auth, direct Postgres RLS sync for Tasks and Calendar Events, and Edge Function–mediated Google Drive (`drive.file`) sync for Markdown notes and attachments (`Nexus/Notes`, `Nexus/Attachments`, `Nexus/Backups`).
   - **Portable Backup & Restore**: Download a complete `.zip` archive (`manifest.json`, human-readable `notes/`, binary `attachments/`, and `data/*.json` + UI preferences) and restore with pre-write schema validation and explicit merge/replace confirmation.
 
@@ -26,7 +26,7 @@ Nexus is a local-first, desktop-first personal knowledge management and producti
 - **Tech Stack & Runtimes**:
 - **Frontend**: React 19, TypeScript (`strict`, `noUncheckedIndexedAccess`), Vite 6, Tailwind CSS v4, shadcn/ui-style Radix primitives, Lucide React, React Router 7, Zustand (`persist`)
 - **Editors & Media**: CodeMirror 6 (`@codemirror/lang-markdown`), Monaco Editor (`monaco-editor`), Excalidraw, `react-markdown`, `remark-gfm`, `remark-math`, `rehype-katex`, `sql.js` (WASM), `JSZip`
-- **Local Persistence & Cross-Platform**: Dexie.js 4 (`nexus_db` v9 IndexedDB), PWA Service Worker (`/sw.js`, Web only), Capacitor 8 (Android), Tauri 2 (Windows & Linux Desktop via `src/platform/` adapters)
+- **Local Persistence & Cross-Platform**: Dexie.js 4 (`nexus_db` v10 IndexedDB), PWA Service Worker (`/sw.js`, Web only, build-versioned), Capacitor 8 (Android), Tauri 2 (Windows & Linux Desktop via `src/platform/` adapters)
 - **Backend, AI & MCP**: Supabase Auth + PostgreSQL with Row Level Security (RLS), Deno Edge Functions, Gemini BYOK Chat & Agent Tools, Remote Streamable HTTP MCP Server (`mcp-server/`)
 - **Testing**: Vitest 5 + Rust `cargo test` (`src-tauri/`)
 
@@ -97,19 +97,15 @@ Set via `supabase secrets set`:
 
 ## Database Migrations & Cloud Setup
 
-1. Apply all migrations in `supabase/migrations/` in chronological order (`supabase db push` or Supabase SQL Editor):
-   - `20261125000001_phase3_google_drive.sql` (`private.*` token tables, `public.drive_connections`, `public.drive_note_mappings`, RLS)
-   - `20261125000002_phase4_hybrid_sync.sql` (`public.sync_folders`, `public.sync_attachments`, `public.sync_state`, RLS)
-   - `20261125000003_phase5_tasks.sql` (`public.tasks`, date constraint, RLS)
-   - `20261125000004_phase6_calendar_events.sql` (`public.calendar_events`, date/time constraint, RLS)
-   - `20261126000001_google_calendar_sync.sql` (`private.*` calendar token tables, `public.google_calendar_connections`, Google Calendar mapping columns)
-2. Deploy Supabase Edge Functions (`google-drive-oauth`, `google-drive-api`, `google-calendar-oauth`, `google-calendar-api`) and configure Google Cloud OAuth 2.0 credentials with your development and production redirect URLs. See [docs/PHASE3_SETUP.md](docs/PHASE3_SETUP.md) for detailed OAuth & Edge Function steps.
+1. Apply all 16 migrations in `supabase/migrations/` in chronological order (`supabase db push` or Supabase SQL Editor) — see [DEPLOYMENT.md](DEPLOYMENT.md) for the complete enumerated list including Skills, MCP Audit Logs, and Phase 2 Security Hardening.
+2. Deploy all 4 Supabase Edge Functions (`google-drive-oauth`, `google-drive-api`, `google-calendar-oauth`, `google-calendar-api`) and configure Google Cloud OAuth 2.0 credentials with your development and production redirect URLs. See [docs/PHASE3_SETUP.md](docs/PHASE3_SETUP.md) for detailed OAuth & Edge Function steps.
+3. Run `npm run check:arch` alongside `npm run typecheck`, `npm test`, and `npm run build` before opening pull requests (enforced in `.github/workflows/ci.yml`).
 
 ---
 
 ## Documentation
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — System design, Dexie v9 schema, `src/platform/` shared core, Supabase/Drive boundaries, sync engine, and backup specification
+- [ARCHITECTURE.md](ARCHITECTURE.md) — System design, Dexie v10 schema, `src/platform/` shared core, Supabase/Drive boundaries, sync engine, and backup specification
 - [DEPLOYMENT.md](DEPLOYMENT.md) — Production Vercel setup, environment configuration, OAuth redirects, and verification checklist
 - [RELEASE_NOTES.md](RELEASE_NOTES.md) — Release history, desktop candidate notes, and known limitations
 - [Desktop Architecture & Release Docs](docs/desktop/ARCHITECTURE.md) — Tauri 2 design, [Setup](docs/desktop/SETUP.md), [Installation](docs/desktop/INSTALLATION.md), [Troubleshooting](docs/desktop/TROUBLESHOOTING.md), [Security](docs/desktop/SECURITY.md), and [Release Report](docs/desktop/RELEASE_REPORT.md)

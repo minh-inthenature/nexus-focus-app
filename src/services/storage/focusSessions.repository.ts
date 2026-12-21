@@ -1,9 +1,9 @@
 import { getSupabaseClient } from '@/services/auth/supabase.client';
 import {
   enqueueSyncChangeInTx,
-  listActionableChanges,
   notifySyncQueueMutated,
 } from '@/services/sync/syncQueue';
+import { fetchAllSupabaseRowsForUser } from '@/services/sync/supabasePagination';
 import { isLocalWorkspaceActive } from '@/stores/useWorkspaceStore';
 import {
   localCreateFocusSession,
@@ -148,22 +148,16 @@ export async function syncFocusSessionsWithSupabase(
   const client = getSupabaseClient();
   if (!client || !userId || userId === 'local') return false;
 
-  const { data, error } = await client
-    .from('focus_sessions')
-    .select('*')
-    .eq('user_id', userId);
+  const { data, error } = await fetchAllSupabaseRowsForUser(
+    client,
+    'focus_sessions',
+    userId,
+  );
 
   if (error) {
     if (isMissingFocusTableError(error)) return false;
     throw new Error(error.message);
   }
-
-  const actionable = await listActionableChanges();
-  const pendingIds = new Set(
-    actionable
-      .filter((c) => c.entityType === 'focus_session')
-      .map((c) => c.entityId),
-  );
 
   const remoteSessions: FocusSessionRecord[] = (data ?? []).map((r) => ({
     id: String(r.id),
@@ -174,26 +168,47 @@ export async function syncFocusSessionsWithSupabase(
     completedAt: String(r.completed_at),
   }));
 
-  const localSessions = await db.focus_sessions.toArray();
-  const localById = new Map(localSessions.map((s) => [s.id, s]));
+  let applied = false;
+  await db.transaction(
+    'rw',
+    [db.focus_sessions, db.sync_changes],
+    async () => {
+      const [unflushedChanges, localSessions] = await Promise.all([
+        db.sync_changes.where('status').notEqual('synced').toArray(),
+        db.focus_sessions.toArray(),
+      ]);
+      const pendingIds = new Set(
+        unflushedChanges
+          .filter((c) => c.entityType === 'focus_session')
+          .map((c) => c.entityId),
+      );
+      const localById = new Map(localSessions.map((s) => [s.id, s]));
 
-  const toPut: FocusSessionRecord[] = [];
-  for (const remote of remoteSessions) {
-    if (pendingIds.has(remote.id)) continue;
-    const local = localById.get(remote.id);
-    if (
-      !local ||
-      remote.completedAt > local.completedAt ||
-      remote.durationMinutes !== local.durationMinutes ||
-      remote.taskTitle !== local.taskTitle
-    ) {
-      toPut.push(remote);
-    }
-  }
+      const toPut: FocusSessionRecord[] = [];
+      for (const remote of remoteSessions) {
+        if (pendingIds.has(remote.id)) continue;
+        const local = localById.get(remote.id);
+        const remoteMs = Date.parse(remote.completedAt);
+        const localMs = Date.parse(local?.completedAt ?? '');
+        const remoteNewer =
+          !local ||
+          (Number.isFinite(remoteMs) && Number.isFinite(localMs)
+            ? remoteMs > localMs
+            : remote.completedAt > local.completedAt);
+        if (
+          remoteNewer ||
+          remote.durationMinutes !== local!.durationMinutes ||
+          remote.taskTitle !== local!.taskTitle
+        ) {
+          toPut.push(remote);
+        }
+      }
 
-  if (toPut.length > 0) {
-    await db.focus_sessions.bulkPut(toPut);
-    return true;
-  }
-  return false;
+      if (toPut.length > 0) {
+        await db.focus_sessions.bulkPut(toPut);
+        applied = true;
+      }
+    },
+  );
+  return applied;
 }

@@ -16,8 +16,11 @@ import {
   sanitizeFileName,
 } from '@/features/notes/utils/markdown';
 import { isTextFileName, isTextNote } from '@/features/notes/utils/textNote';
-import { attachmentService } from './attachment.service';
-import { db, type NoteRecord } from './db';
+import {
+  attachmentService,
+  listActiveWorkspaceAttachments,
+} from './attachment.service';
+import type { NoteRecord } from './db';
 import {
   buildFolderPathMap,
   ensureFolderHierarchy,
@@ -34,7 +37,7 @@ const IMAGE_OR_ATTACHMENT_EXT_RE =
   /\.(png|jpe?g|gif|webp|svg|bmp|ico|pdf|txt|csv)$/i;
 const MARKDOWN_EXT_RE = /\.(md|markdown)$/i;
 const IMPORTABLE_TEXT_EXT_RE =
-  /\.(md|markdown|txt|canvas|draw|excalidraw|cpp|cc|cxx|hpp|hh|hxx|c|h|py|pyw|ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i;
+  /\.(md|markdown|txt|canvas|draw|excalidraw|cpp|cc|cxx|hpp|hh|hxx|c|h|py|pyw|sql|ts|tsx|mts|cts|js|jsx|mjs|cjs)$/i;
 
 function triggerDownload(blob: Blob, fileName: string): void {
   void getPlatform().filesystem.saveFile({
@@ -116,11 +119,8 @@ export function exportNoteAsMarkdown(note: NoteRecord): void {
  * structures, standard Markdown files, and attachments with relative links.
  */
 export async function exportVaultAsZip(): Promise<void> {
-  const [notes, folders, allAttachments] = await Promise.all([
-    listNotes(),
-    listFolders(),
-    db.attachments.filter((a) => !a.deletedAt).toArray(),
-  ]);
+  const [notes, folders] = await Promise.all([listNotes(), listFolders()]);
+  const allAttachments = await listActiveWorkspaceAttachments(notes);
 
   const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
@@ -228,11 +228,8 @@ export async function exportVaultToFolder(): Promise<number> {
     return 0;
   }
 
-  const [notes, folders, allAttachments] = await Promise.all([
-    listNotes(),
-    listFolders(),
-    db.attachments.filter((a) => !a.deletedAt).toArray(),
-  ]);
+  const [notes, folders] = await Promise.all([listNotes(), listFolders()]);
+  const allAttachments = await listActiveWorkspaceAttachments(notes);
 
   const folderPathMap = buildFolderPathMap(folders);
   const usedPaths = new Set<string>();

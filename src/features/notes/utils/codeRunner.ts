@@ -41,6 +41,32 @@ export const WANDBOX_COMPILE_URL =
   (import.meta.env.VITE_WANDBOX_API_URL as string | undefined) ||
   'https://wandbox.org/api/compile.json';
 
+export const WANDBOX_CONSENT_STORAGE_KEY = 'nexus_wandbox_remote_consent';
+
+export function hasRemoteCodeExecutionConsent(): boolean {
+  try {
+    return (
+      typeof window !== 'undefined' &&
+      window.localStorage?.getItem(WANDBOX_CONSENT_STORAGE_KEY) === 'granted'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function setRemoteCodeExecutionConsent(granted: boolean): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (granted) {
+      window.localStorage.setItem(WANDBOX_CONSENT_STORAGE_KEY, 'granted');
+    } else {
+      window.localStorage.removeItem(WANDBOX_CONSENT_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 const REQUEST_TIMEOUT_MS = 20_000;
 
 export function isCompiledRunnableLanguage(

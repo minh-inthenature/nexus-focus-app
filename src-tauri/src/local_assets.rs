@@ -7,6 +7,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 const DEFAULT_MAX_READ_BYTES: u64 = 50 * 1024 * 1024; // 50 MB
+const MAX_ASSET_READ_BYTES: u64 = 50 * 1024 * 1024; // 50 MB hard ceiling (AUD-010)
 const MANIFEST_DIR_NAME: &str = ".nexus-assets";
 const MANIFEST_FILE_NAME: &str = "manifest.json";
 
@@ -333,6 +334,12 @@ pub fn local_assets_import_file(
     let target_dir = root.join(&subdir);
     fs::create_dir_all(&target_dir)
         .map_err(|e| format!("Failed to create asset subdirectory: {e}"))?;
+    let canon_target_dir = target_dir
+        .canonicalize()
+        .map_err(|e| format!("Failed to resolve asset subdirectory: {e}"))?;
+    if !canon_target_dir.starts_with(&root) {
+        return Err("Asset subdirectory escapes the approved root directory.".to_string());
+    }
 
     let raw_name = suggested_name
         .filter(|s| !s.trim().is_empty())
@@ -343,7 +350,7 @@ pub fn local_assets_import_file(
                 .map(|s| s.to_string())
         })
         .unwrap_or_else(|| "asset".to_string());
-    let dest = unique_target_path(&target_dir, &raw_name);
+    let dest = unique_target_path(&canon_target_dir, &raw_name);
     fs::copy(&canon_src, &dest)
         .map_err(|e| format!("Failed to copy file into local asset library: {e}"))?;
 
@@ -368,19 +375,28 @@ pub fn local_assets_save_bytes(
     let target_dir = root.join(&subdir);
     fs::create_dir_all(&target_dir)
         .map_err(|e| format!("Failed to create asset subdirectory: {e}"))?;
+    let canon_target_dir = target_dir
+        .canonicalize()
+        .map_err(|e| format!("Failed to resolve asset subdirectory: {e}"))?;
+    if !canon_target_dir.starts_with(&root) {
+        return Err("Asset subdirectory escapes the approved root directory.".to_string());
+    }
 
-    let dest = unique_target_path(&target_dir, &file_name);
+    let dest = unique_target_path(&canon_target_dir, &file_name);
     let tmp_name = format!(
-        ".{}.tmp",
+        ".{}.{}.tmp",
         dest.file_name()
             .and_then(|s| s.to_str())
-            .unwrap_or("asset")
+            .unwrap_or("asset"),
+        uuid::Uuid::new_v4().simple()
     );
-    let tmp_path = target_dir.join(tmp_name);
+    let tmp_path = canon_target_dir.join(tmp_name);
     fs::write(&tmp_path, &bytes)
         .map_err(|e| format!("Failed to write temporary asset file: {e}"))?;
-    fs::rename(&tmp_path, &dest)
-        .map_err(|e| format!("Failed to finalize saved asset file: {e}"))?;
+    if let Err(e) = fs::rename(&tmp_path, &dest) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Failed to finalize saved asset file: {e}"));
+    }
 
     let canon_dest = dest
         .canonicalize()
@@ -393,13 +409,15 @@ pub fn local_assets_read_bytes(
     root_dir: String,
     relative_path: String,
     max_bytes: Option<u64>,
-) -> Result<Vec<u8>, String> {
+) -> Result<tauri::ipc::Response, String> {
     let root = canonicalize_root(&root_dir)?;
     let full = resolve_safe_relative_path(&root, &relative_path)?;
     if !full.exists() || !full.is_file() {
         return Err("Local asset file was not found on disk.".to_string());
     }
-    let cap = max_bytes.unwrap_or(DEFAULT_MAX_READ_BYTES);
+    let cap = max_bytes
+        .unwrap_or(DEFAULT_MAX_READ_BYTES)
+        .min(MAX_ASSET_READ_BYTES);
     let len = fs::metadata(&full)
         .map_err(|e| format!("Failed to inspect asset size: {e}"))?
         .len();
@@ -409,7 +427,8 @@ pub fn local_assets_read_bytes(
             cap / (1024 * 1024)
         ));
     }
-    fs::read(&full).map_err(|e| format!("Failed to read local asset: {e}"))
+    let bytes = fs::read(&full).map_err(|e| format!("Failed to read local asset: {e}"))?;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command]

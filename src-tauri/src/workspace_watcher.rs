@@ -4,13 +4,21 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::local_workspace::LocalWorkspaceManager;
 
-const IGNORED_COMPONENTS: &[&str] = &[".nexus", ".git", "node_modules"];
+const IGNORED_COMPONENTS: &[&str] = &[
+    ".nexus",
+    ".nexus-assets",
+    ".git",
+    "node_modules",
+    ".DS_Store",
+    "Thumbs.db",
+];
 const DEBOUNCE_WINDOW: Duration = Duration::from_millis(300);
+const MAX_DEBOUNCE_WAIT: Duration = Duration::from_millis(1500);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -78,15 +86,17 @@ impl WorkspaceWatcherManager {
         let root_for_worker = root_path.clone();
         std::thread::spawn(move || {
             let mut pending: HashSet<String> = HashSet::new();
+            let mut first_pending_at: Option<Instant> = None;
             loop {
                 if stop_rx.try_recv().is_ok() {
                     break;
                 }
 
-                let timeout = if pending.is_empty() {
-                    Duration::from_millis(500)
+                let timeout = if let Some(started) = first_pending_at {
+                    let remaining = MAX_DEBOUNCE_WAIT.saturating_sub(started.elapsed());
+                    remaining.min(DEBOUNCE_WINDOW)
                 } else {
-                    DEBOUNCE_WINDOW
+                    Duration::from_millis(500)
                 };
 
                 match event_rx.recv_timeout(timeout) {
@@ -97,12 +107,30 @@ impl WorkspaceWatcherManager {
                             .to_string_lossy()
                             .replace('\\', "/");
                         if !rel.is_empty() {
+                            if pending.is_empty() {
+                                first_pending_at = Some(Instant::now());
+                            }
                             pending.insert(rel);
+                        }
+                        if first_pending_at
+                            .is_some_and(|started| started.elapsed() >= MAX_DEBOUNCE_WAIT)
+                        {
+                            let paths: Vec<String> = pending.drain().collect();
+                            first_pending_at = None;
+                            let _ = app.emit(
+                                "local-workspace-fs-event",
+                                LocalWorkspaceFsEventPayload {
+                                    workspace_id: workspace_id.clone(),
+                                    kind: "changed".to_string(),
+                                    paths,
+                                },
+                            );
                         }
                     }
                     Err(RecvTimeoutError::Timeout) => {
                         if !pending.is_empty() {
                             let paths: Vec<String> = pending.drain().collect();
+                            first_pending_at = None;
                             let _ = app.emit(
                                 "local-workspace-fs-event",
                                 LocalWorkspaceFsEventPayload {

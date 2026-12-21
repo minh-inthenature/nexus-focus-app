@@ -366,20 +366,20 @@ export function QuickAiChatWidget({
     } finally {
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null;
+        setToolActivity(null);
+        setStreaming(false);
       }
-      setToolActivity(null);
-      setStreaming(false);
     }
   };
 
   useEffect(() => {
-    if (!pendingAiPrompt) return;
+    if (!pendingAiPrompt || streaming) return;
     const promptToRun = pendingAiPrompt.prompt;
     clearPendingAiPrompt();
     setOpen(true);
     void sendMessage(promptToRun, null, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingAiPrompt]);
+  }, [pendingAiPrompt, streaming]);
 
   const handleSend = async () => {
     await sendMessage(input, pendingImage, true);

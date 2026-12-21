@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Excalidraw } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
 import { Check, Shapes } from 'lucide-react';
@@ -37,29 +37,40 @@ export function ExcalidrawModal({
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme !== 'light';
 
-  const latestJsonRef = useRef<string>(
-    serializeCanvasScene(parseCanvasScene(initialRawJson)),
+  const parsedInitial = useMemo(
+    () => parseCanvasScene(initialRawJson),
+    [initialRawJson],
   );
+  const latestSceneRef = useRef<{
+    elements: readonly Record<string, unknown>[];
+    appState: Record<string, unknown>;
+    files: Record<string, unknown>;
+  } | null>(null);
   const [elementCount, setElementCount] = useState<number>(() =>
     getCanvasElementCount(initialRawJson),
   );
 
+  useEffect(() => {
+    if (open) {
+      latestSceneRef.current = null;
+      setElementCount(getCanvasElementCount(initialRawJson));
+    }
+  }, [open, initialRawJson]);
+
   const initialData = useMemo(() => {
-    const parsed = parseCanvasScene(initialRawJson);
-    latestJsonRef.current = serializeCanvasScene(parsed);
     return {
-      elements: parsed.elements as never,
+      elements: parsedInitial.elements as never,
       appState: {
-        ...parsed.appState,
+        ...parsedInitial.appState,
         viewBackgroundColor: normalizeCanvasBgForTheme(
-          parsed.appState.viewBackgroundColor,
+          parsedInitial.appState.viewBackgroundColor,
           isDark,
         ),
         theme: isDark ? ('dark' as const) : ('light' as const),
       },
-      files: parsed.files as never,
+      files: parsedInitial.files as never,
     };
-  }, [initialRawJson, isDark]);
+  }, [parsedInitial, isDark]);
 
   const handleSceneChange = useCallback(
     (
@@ -73,23 +84,26 @@ export function ExcalidrawModal({
           ? '#141414'
           : appState.viewBackgroundColor;
 
-      latestJsonRef.current = serializeCanvasScene({
+      latestSceneRef.current = {
         elements,
         appState: {
           ...appState,
           viewBackgroundColor: normalizedBg,
         },
         files,
-      });
+      };
 
       const nextCount = elements.filter((el) => !el.isDeleted).length;
-      setElementCount(nextCount);
+      setElementCount((prev) => (prev === nextCount ? prev : nextCount));
     },
     [],
   );
 
   const commitAndClose = () => {
-    onSave(latestJsonRef.current);
+    const serialized = serializeCanvasScene(
+      latestSceneRef.current ?? parsedInitial,
+    );
+    onSave(serialized);
     onClose();
   };
 
@@ -98,7 +112,7 @@ export function ExcalidrawModal({
       open={open}
       onOpenChange={(nextOpen) => {
         if (!nextOpen) {
-          commitAndClose();
+          onClose();
         }
       }}
     >
@@ -120,15 +134,25 @@ export function ExcalidrawModal({
             Draw blocks, arrows, circles, and sketches in Excalidraw and save
             inline inside your Markdown note.
           </DialogDescription>
-          <Button
-            type="button"
-            variant="default"
-            size="sm"
-            onClick={commitAndClose}
-          >
-            <Check className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Done</span>
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={onClose}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              onClick={commitAndClose}
+            >
+              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Done</span>
+            </Button>
+          </div>
         </div>
 
         <div className="nexus-excalidraw min-h-0 flex-1 overflow-hidden">

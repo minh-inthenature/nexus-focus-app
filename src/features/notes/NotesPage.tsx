@@ -342,7 +342,15 @@ export function NotesPage() {
                 pane="left"
                 splitViewOpen={showDualPane}
                 onToggleSplitView={compact ? undefined : toggleSplitView}
-                onClosePane={showDualPane ? () => closePane('left') : undefined}
+                onClosePane={
+                  showDualPane
+                    ? () => {
+                        void flushSignalRef.current?.();
+                        void secondaryFlushSignalRef.current?.();
+                        closePane('left');
+                      }
+                    : undefined
+                }
                 onBackToFolder={() => void handleBackToFolder(activeNote.folderId ?? null)}
               />
             </div>
@@ -385,7 +393,10 @@ export function NotesPage() {
                       secondaryNote.id === activeNote.id ? 'preview' : 'edit'
                     }
                     splitViewOpen
-                    onClosePane={() => closePane('right')}
+                    onClosePane={() => {
+                      void secondaryFlushSignalRef.current?.();
+                      closePane('right');
+                    }}
                   />
                 </div>
               </>

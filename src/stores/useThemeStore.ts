@@ -37,7 +37,11 @@ export const useThemeStore = create<ThemeState>()(
               : 'light'
             : current;
         const next: ThemePreference =
-          resolvedCurrent === 'forest' ? 'dark' : 'forest';
+          resolvedCurrent === 'light'
+            ? 'dark'
+            : resolvedCurrent === 'dark'
+              ? 'forest'
+              : 'light';
         writePreHydrationThemeKey(next);
         set({ preference: next });
       },

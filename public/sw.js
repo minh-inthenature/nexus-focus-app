@@ -1,5 +1,7 @@
 const CACHE_PREFIX = 'nexus-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v1`;
+const CACHE_VERSION = 'v1';
+const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
+const MAX_ASSET_CACHE_ENTRIES = 120;
 const PRECACHE_URLS = [
   '/',
   '/index.html',
@@ -41,12 +43,33 @@ async function matchShellCache(request) {
   }
 }
 
+async function trimAssetCache(cache) {
+  if (typeof cache.keys !== 'function' || typeof cache.delete !== 'function') {
+    return;
+  }
+  const keys = await cache.keys();
+  const assetKeys = keys.filter((req) => {
+    const reqUrl = typeof req === 'string' ? req : req.url;
+    try {
+      return new URL(reqUrl, self.location.origin).pathname.startsWith('/assets/');
+    } catch {
+      return false;
+    }
+  });
+  const overflow = assetKeys.length - MAX_ASSET_CACHE_ENTRIES;
+  if (overflow <= 0) return;
+  await Promise.all(assetKeys.slice(0, overflow).map((stale) => cache.delete(stale)));
+}
+
 function updateShellCache(event, request, response) {
   if (response.status === 200 && !response.redirected) {
     const copy = response.clone();
     event.waitUntil(
       caches.open(CACHE_NAME)
-        .then((cache) => cache.put(request, copy))
+        .then(async (cache) => {
+          await cache.put(request, copy);
+          await trimAssetCache(cache);
+        })
         .catch(() => undefined),
     );
   }
@@ -59,7 +82,7 @@ function isHtml(response) {
 async function navigate(event, url) {
   try {
     const response = await fetch(event.request);
-    if (url.pathname === '/' && !url.search && isHtml(response)) {
+    if (!url.search && isHtml(response)) {
       updateShellCache(event, '/index.html', response);
     }
     return response;

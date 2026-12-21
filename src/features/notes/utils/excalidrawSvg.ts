@@ -44,6 +44,22 @@ export function renderExcalidrawSvg(
   return preview;
 }
 
+/**
+ * Defense-in-depth SVG sanitizer stripping active content, foreignObject,
+ * inline event handlers, javascript: URIs, and external image references (AUD-012).
+ */
+export function sanitizeExcalidrawSvgMarkup(svgMarkup: string): string {
+  return svgMarkup
+    .replace(/<script\b[\s\S]*?<\/script>/gi, '')
+    .replace(/<script\b[^>]*\/>/gi, '')
+    .replace(/<foreignObject\b[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(
+      /\s+(?:xlink:)?href\s*=\s*(?:"\s*(?:javascript:|https?:|\/\/)[^"]*"|'\s*(?:javascript:|https?:|\/\/)[^']*')/gi,
+      '',
+    );
+}
+
 async function exportPreview(rawJson: string, isDark: boolean): Promise<string | null> {
   const scene = parseCanvasScene(rawJson);
   const activeElements = scene.elements.filter((el) => !el.isDeleted);
@@ -82,5 +98,5 @@ async function exportPreview(rawJson: string, isDark: boolean): Promise<string |
     svgElement.style.backgroundColor = 'transparent';
   }
 
-  return svgElement.outerHTML;
+  return sanitizeExcalidrawSvgMarkup(svgElement.outerHTML);
 }

@@ -121,25 +121,47 @@ export async function ensureFolderHierarchy(
   if (segments.length === 0) return null;
 
   let currentParentId: string | null = null;
-  const existingFolders = await listFolders();
+  let createdAny = false;
 
-  for (const rawSegment of segments) {
-    const segment = rawSegment.trim();
-    if (!segment) continue;
+  // AUD-044: Wrap read-check-create in a single rw transaction to avoid duplicate folders.
+  await db.transaction('rw', [db.folders, db.sync_changes], async () => {
+    const existingFolders = await db.folders
+      .filter((f) => !f.deletedAt)
+      .toArray();
 
-    const existing = existingFolders.find(
-      (f) =>
-        f.parentId === currentParentId &&
-        f.name.toLowerCase() === segment.toLowerCase(),
-    );
+    for (const rawSegment of segments) {
+      const segment = rawSegment.trim();
+      if (!segment) continue;
 
-    if (existing) {
-      currentParentId = existing.id;
-    } else {
-      const created = await createFolder(segment, currentParentId);
-      existingFolders.push(created);
-      currentParentId = created.id;
+      const existing = existingFolders.find(
+        (f) =>
+          f.parentId === currentParentId &&
+          f.name.toLowerCase() === segment.toLowerCase(),
+      );
+
+      if (existing) {
+        currentParentId = existing.id;
+      } else {
+        const now = new Date().toISOString();
+        const created: FolderRecord = {
+          id: createUuid(),
+          name: segment,
+          parentId: currentParentId,
+          revision: 1,
+          createdAt: now,
+          updatedAt: now,
+        };
+        await db.folders.add(created);
+        await enqueueSyncChangeInTx('folder', created.id, 'create', 1);
+        existingFolders.push(created);
+        currentParentId = created.id;
+        createdAny = true;
+      }
     }
+  });
+
+  if (createdAny) {
+    notifySyncQueueMutated();
   }
 
   return currentParentId;

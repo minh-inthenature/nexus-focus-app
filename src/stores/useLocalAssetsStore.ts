@@ -53,31 +53,63 @@ const EMPTY_BUCKET: LocalAssetScopeBucket = {
   lastBackupPath: null,
 };
 
-const objectUrlCache = new Map<string, string>();
+export const MAX_OBJECT_URL_CACHE_ENTRIES = 50;
+export const MAX_OBJECT_URL_CACHE_BYTES = 100 * 1024 * 1024; // 100 MB
+
+interface CachedObjectUrlEntry {
+  url: string;
+  bytes: number;
+}
+
+const objectUrlCache = new Map<string, CachedObjectUrlEntry>();
+const inFlightObjectUrlPromises = new Map<string, Promise<string | null>>();
+let objectUrlCacheBytes = 0;
 
 function clearObjectUrlCache(): void {
   if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-    for (const url of objectUrlCache.values()) {
+    for (const entry of objectUrlCache.values()) {
       try {
-        URL.revokeObjectURL(url);
+        URL.revokeObjectURL(entry.url);
       } catch {
         // ignore
       }
     }
   }
   objectUrlCache.clear();
+  inFlightObjectUrlPromises.clear();
+  objectUrlCacheBytes = 0;
 }
 
 function revokeObjectUrl(cacheKey: string): void {
   const existing = objectUrlCache.get(cacheKey);
-  if (existing && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-    try {
-      URL.revokeObjectURL(existing);
-    } catch {
-      // ignore
+  if (existing) {
+    objectUrlCacheBytes = Math.max(0, objectUrlCacheBytes - existing.bytes);
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      try {
+        URL.revokeObjectURL(existing.url);
+      } catch {
+        // ignore
+      }
     }
   }
   objectUrlCache.delete(cacheKey);
+}
+
+function setCachedObjectUrl(cacheKey: string, url: string, bytes: number): void {
+  if (objectUrlCache.has(cacheKey)) {
+    revokeObjectUrl(cacheKey);
+  }
+  objectUrlCache.set(cacheKey, { url, bytes });
+  objectUrlCacheBytes += bytes;
+
+  while (
+    objectUrlCache.size > MAX_OBJECT_URL_CACHE_ENTRIES ||
+    (objectUrlCache.size > 1 && objectUrlCacheBytes > MAX_OBJECT_URL_CACHE_BYTES)
+  ) {
+    const oldestKey = objectUrlCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    revokeObjectUrl(oldestKey);
+  }
 }
 
 export function buildLocalAssetScopeKey(
@@ -186,20 +218,27 @@ export const useLocalAssetsStore = create<LocalAssetsStoreState>()(
       const readBucket = (scopeKey: string): LocalAssetScopeBucket =>
         get().buckets[scopeKey] ?? EMPTY_BUCKET;
 
-      const writeBucket = (patch: Partial<LocalAssetScopeBucket>) => {
-        const { activeScopeKey } = get();
-        const prev = readBucket(activeScopeKey);
+      const writeBucket = (
+        patch: Partial<LocalAssetScopeBucket>,
+        targetScopeKey?: string,
+      ) => {
+        const scopeKey = targetScopeKey ?? get().activeScopeKey;
+        const prev = readBucket(scopeKey);
         const next: LocalAssetScopeBucket = { ...prev, ...patch };
         set((state) => ({
           buckets: {
             ...state.buckets,
-            [activeScopeKey]: next,
+            [scopeKey]: next,
           },
-          rootDir: next.rootDir,
-          assets: next.assets,
-          pdfLastPageByAssetId: next.pdfLastPageByAssetId,
-          lastBackupAt: next.lastBackupAt,
-          lastBackupPath: next.lastBackupPath,
+          ...(scopeKey === state.activeScopeKey
+            ? {
+                rootDir: next.rootDir,
+                assets: next.assets,
+                pdfLastPageByAssetId: next.pdfLastPageByAssetId,
+                lastBackupAt: next.lastBackupAt,
+                lastBackupPath: next.lastBackupPath,
+              }
+            : {}),
         }));
         return next;
       };
@@ -243,6 +282,7 @@ export const useLocalAssetsStore = create<LocalAssetsStoreState>()(
         },
 
         ensureRootDirectory: async () => {
+          const scopeKey = get().activeScopeKey;
           const existing = get().rootDir;
           if (existing) return existing;
           const adapter = getPlatform().desktop?.localAssets;
@@ -250,11 +290,12 @@ export const useLocalAssetsStore = create<LocalAssetsStoreState>()(
             throw new Error('Local asset library is available on Nexus Desktop.');
           }
           const defaultDir = await adapter.getDefaultDir();
-          writeBucket({ rootDir: defaultDir });
+          writeBucket({ rootDir: defaultDir }, scopeKey);
           return defaultDir;
         },
 
         setRootDirectory: async (dir) => {
+          const scopeKey = get().activeScopeKey;
           const trimmed = dir.trim();
           if (!trimmed) return;
           clearObjectUrlCache();
@@ -262,7 +303,7 @@ export const useLocalAssetsStore = create<LocalAssetsStoreState>()(
           const currentAssets = get().assets;
 
           if (!adapter) {
-            writeBucket({ rootDir: trimmed });
+            writeBucket({ rootDir: trimmed }, scopeKey);
             return;
           }
 
@@ -330,7 +371,7 @@ export const useLocalAssetsStore = create<LocalAssetsStoreState>()(
             }
 
             const nextAssets = Array.from(mergedById.values());
-            writeBucket({ rootDir: trimmed, assets: nextAssets });
+            writeBucket({ rootDir: trimmed, assets: nextAssets }, scopeKey);
             await syncManifestToDisk(trimmed, nextAssets);
           } catch (err) {
             const msg = err instanceof Error ? err.message : 'Failed to configure local asset directory.';
@@ -606,28 +647,47 @@ export const useLocalAssetsStore = create<LocalAssetsStoreState>()(
           if (!existing || existing.missing) return null;
           const cacheKey = `${get().activeScopeKey}:${assetId}`;
           const cached = objectUrlCache.get(cacheKey);
-          if (cached) return cached;
+          if (cached) {
+            // Refresh LRU order on read
+            objectUrlCache.delete(cacheKey);
+            objectUrlCache.set(cacheKey, cached);
+            return cached.url;
+          }
+
+          const inFlight = inFlightObjectUrlPromises.get(cacheKey);
+          if (inFlight) return inFlight;
 
           const adapter = getPlatform().desktop?.localAssets;
           const rootDir = get().rootDir;
           if (!adapter || !rootDir) return null;
 
-          try {
-            const bytes = await adapter.readBytes({
-              rootDir,
-              relativePath: existing.relativePath,
-            });
-            const copy = new Uint8Array(bytes.byteLength);
-            copy.set(bytes);
-            const blob = new Blob([copy.buffer], {
-              type: existing.mimeType || 'application/octet-stream',
-            });
-            const url = URL.createObjectURL(blob);
-            objectUrlCache.set(cacheKey, url);
-            return url;
-          } catch {
-            return null;
-          }
+          const loadPromise = (async () => {
+            try {
+              const bytes = await adapter.readBytes({
+                rootDir,
+                relativePath: existing.relativePath,
+              });
+              const blobPart: ArrayBuffer =
+                bytes.buffer instanceof ArrayBuffer &&
+                bytes.byteOffset === 0 &&
+                bytes.byteLength === bytes.buffer.byteLength
+                  ? bytes.buffer
+                  : bytes.slice().buffer;
+              const blob = new Blob([blobPart], {
+                type: existing.mimeType || 'application/octet-stream',
+              });
+              const url = URL.createObjectURL(blob);
+              setCachedObjectUrl(cacheKey, url, bytes.byteLength);
+              return url;
+            } catch {
+              return null;
+            } finally {
+              inFlightObjectUrlPromises.delete(cacheKey);
+            }
+          })();
+
+          inFlightObjectUrlPromises.set(cacheKey, loadPromise);
+          return loadPromise;
         },
 
         verifyAssets: async () => {
@@ -645,6 +705,7 @@ export const useLocalAssetsStore = create<LocalAssetsStoreState>()(
             };
           }
 
+          const scopeKey = get().activeScopeKey;
           set({ verifying: true, lastError: null });
           try {
             const stats = await adapter.statBatch(
@@ -668,7 +729,7 @@ export const useLocalAssetsStore = create<LocalAssetsStoreState>()(
                 updatedAt: stat.modifiedAt ?? asset.updatedAt,
               };
             });
-            writeBucket({ assets: nextAssets });
+            writeBucket({ assets: nextAssets }, scopeKey);
             set({ verifying: false });
             return { missingCount, totalBytes };
           } catch (err) {
@@ -681,6 +742,7 @@ export const useLocalAssetsStore = create<LocalAssetsStoreState>()(
         },
 
         backupAssetLibrary: async () => {
+          const scopeKey = get().activeScopeKey;
           const platform = getPlatform();
           const adapter = platform.desktop?.localAssets;
           const rootDir = get().rootDir;
@@ -694,10 +756,13 @@ export const useLocalAssetsStore = create<LocalAssetsStoreState>()(
 
           await syncManifestToDisk(rootDir, get().assets);
           const result = await adapter.backupDirectory(rootDir, destDir);
-          writeBucket({
-            lastBackupAt: new Date().toISOString(),
-            lastBackupPath: result.backupPath,
-          });
+          writeBucket(
+            {
+              lastBackupAt: new Date().toISOString(),
+              lastBackupPath: result.backupPath,
+            },
+            scopeKey,
+          );
           return result;
         },
 

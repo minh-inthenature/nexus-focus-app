@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { getPlatform } from '@/platform';
 import {
   applyRemoteCalendarEventUpsert,
+  deleteCalendarEvent,
   DISCONNECTED_CALENDAR_INFO,
   googleCalendarService,
   listAllCalendarEventsIncludingDeleted,
@@ -39,6 +40,8 @@ function getCallbackRedirectUri(): string {
 
 let inflightSync: Promise<void> | null = null;
 let resyncRequested = false;
+let resyncForceFull = false;
+let sessionEpoch = 0;
 
 export const useGoogleCalendarStore = create<GoogleCalendarStoreState>(
   (set, get) => ({
@@ -183,17 +186,24 @@ export const useGoogleCalendarStore = create<GoogleCalendarStoreState>(
 
       if (inflightSync) {
         resyncRequested = true;
+        if (options?.forceFullSync) {
+          resyncForceFull = true;
+        }
         return inflightSync;
       }
 
+      const activeEpoch = sessionEpoch;
+
       const runPass = async (forceFullSync: boolean): Promise<void> => {
         const userId = useAuthStore.getState().session?.user.id;
-        if (!userId) return;
+        if (!userId || activeEpoch !== sessionEpoch) return;
 
         const listResult = await googleCalendarService.listEvents({
           forceFullSync,
         });
+        if (activeEpoch !== sessionEpoch) return;
         const localEvents = await listAllCalendarEventsIncludingDeleted();
+        if (activeEpoch !== sessionEpoch) return;
 
         const plan = planGoogleCalendarTwoWaySync({
           localEvents,
@@ -257,24 +267,31 @@ export const useGoogleCalendarStore = create<GoogleCalendarStoreState>(
           pushedCount += 1;
         }
 
-        // 4. Apply remote cancellations locally
+        // 4. Apply remote cancellations locally using tombstoned delete so
+        //    Supabase sync propagates the deletion instead of resurrecting it (AUD-007).
+        if (activeEpoch !== sessionEpoch) return;
         for (const localId of plan.pullDeletes) {
-          await purgeDeletedCalendarEventTombstone(localId);
+          if (activeEpoch !== sessionEpoch) return;
+          await deleteCalendarEvent(localId);
           pulledCount += 1;
         }
 
         // 5. Apply remote creations & updates locally
         for (const remoteEv of plan.pullUpserts) {
+          if (activeEpoch !== sessionEpoch) return;
           await applyRemoteCalendarEventUpsert(remoteEv);
           pulledCount += 1;
         }
 
+        if (activeEpoch !== sessionEpoch) return;
         // Refresh UI store cleanly without triggering recursive writes
         const { useCalendarStore } = await import(
           '@/features/calendar/stores/useCalendarStore'
         );
+        if (activeEpoch !== sessionEpoch) return;
         await useCalendarStore.getState().refreshEvents();
 
+        if (activeEpoch !== sessionEpoch) return;
         const now = new Date().toISOString();
         const prevConn = get().connection;
         set({
@@ -293,11 +310,15 @@ export const useGoogleCalendarStore = create<GoogleCalendarStoreState>(
       inflightSync = (async () => {
         try {
           await runPass(Boolean(options?.forceFullSync));
-          while (resyncRequested) {
+          while (resyncRequested && activeEpoch === sessionEpoch) {
+            const nextForceFull = resyncForceFull;
             resyncRequested = false;
-            await runPass(false);
+            resyncForceFull = false;
+            await runPass(nextForceFull);
           }
-          set({ syncing: false });
+          if (activeEpoch === sessionEpoch) {
+            set({ syncing: false });
+          }
         } catch (err) {
           resyncRequested = false;
           const msg =
@@ -328,7 +349,9 @@ export const useGoogleCalendarStore = create<GoogleCalendarStoreState>(
     clearError: () => set({ error: null }),
 
     reset: () => {
+      sessionEpoch += 1;
       resyncRequested = false;
+      resyncForceFull = false;
       set({
         connection: DISCONNECTED_CALENDAR_INFO,
         loadingStatus: false,

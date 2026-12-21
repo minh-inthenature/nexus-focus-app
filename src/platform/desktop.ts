@@ -61,13 +61,11 @@ export function resolveExternalAnchorHref(
     }
 
     const isSameOrigin = resolved.origin === currentOrigin;
-    if (isSameOrigin && descriptor.target !== '_blank') {
+    if (isSameOrigin) {
       return null;
     }
 
-    if (!isSameOrigin || descriptor.target === '_blank') {
-      return resolved.href;
-    }
+    return resolved.href;
   } catch {
     return null;
   }
@@ -114,7 +112,13 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
     runtime,
     auth: {
       async openExternalAuthUrl(url: string): Promise<void> {
-        if (!isAllowedExternalUrl(url)) {
+        let parsed: URL;
+        try {
+          parsed = new URL(url);
+        } catch {
+          throw new Error('Blocked unsupported external authentication URL.');
+        }
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
           throw new Error('Blocked unsupported external authentication URL.');
         }
         await openExternalUrl(url);
@@ -137,9 +141,18 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
         const buffered: DesktopOAuthCallbackPayload[] = [];
         let activeSessionId: string | null = null;
         let settled = false;
-        let resolvePromise: ((payload: DesktopOAuthCallbackPayload) => void) | null =
-          null;
-        let rejectPromise: ((err: Error) => void) | null = null;
+        let resolvePromise!: (payload: DesktopOAuthCallbackPayload) => void;
+        let rejectPromise!: (err: Error) => void;
+        let deliveredEarly: DesktopOAuthCallbackPayload | null = null;
+
+        // AUD-033: Eagerly construct the callback Promise so events arriving
+        // before waitForCallback() is invoked never hang.
+        const callbackPromise = new Promise<DesktopOAuthCallbackPayload>(
+          (resolve, reject) => {
+            resolvePromise = resolve;
+            rejectPromise = reject;
+          },
+        );
 
         const unlisten = await listen<DesktopOAuthCallbackPayload>(
           'oauth-loopback-callback',
@@ -154,8 +167,9 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
               return;
             }
             settled = true;
+            deliveredEarly = payload;
             unlisten();
-            resolvePromise?.(payload);
+            resolvePromise(payload);
           },
         );
 
@@ -181,25 +195,22 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
         }
 
         activeSessionId = startInfo.sessionId;
-        const earlyMatch = buffered.find((p) => p.sessionId === activeSessionId);
+        const earlyMatch =
+          deliveredEarly ?? buffered.find((p) => p.sessionId === activeSessionId);
+        if (earlyMatch && !settled) {
+          settled = true;
+          unlisten();
+          resolvePromise(earlyMatch);
+        }
 
-        const waitForCallback = (): Promise<DesktopOAuthCallbackPayload> => {
-          if (earlyMatch) {
-            settled = true;
-            unlisten();
-            return Promise.resolve(earlyMatch);
-          }
-          return new Promise<DesktopOAuthCallbackPayload>((resolve, reject) => {
-            resolvePromise = resolve;
-            rejectPromise = reject;
-          });
-        };
+        const waitForCallback = (): Promise<DesktopOAuthCallbackPayload> =>
+          callbackPromise;
 
         const cancel = async (): Promise<void> => {
           if (!settled) {
             settled = true;
             unlisten();
-            rejectPromise?.(new Error('OAuth authorization was cancelled.'));
+            rejectPromise(new Error('OAuth authorization was cancelled.'));
           }
           await invoke('oauth_cancel_loopback', {
             sessionId: startInfo.sessionId,
@@ -241,7 +252,7 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
 
           event.preventDefault();
           if (isAllowedExternalUrl(candidateHref)) {
-            void openExternalUrl(candidateHref);
+            void openExternalUrl(candidateHref).catch(() => undefined);
           }
         };
 
@@ -267,8 +278,27 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
                 await handler();
               } catch {
                 // Never block window close indefinitely if flush fails
+              }
+              try {
+                let hiddenToTray = false;
+                if (appWindow.label === 'main') {
+                  try {
+                    const { useDesktopSettingsStore } = await import(
+                      '@/stores/useDesktopSettingsStore'
+                    );
+                    if (useDesktopSettingsStore.getState().minimizeToTray) {
+                      await appWindow.hide();
+                      hiddenToTray = true;
+                    }
+                  } catch {
+                    // Fall back to closing the window if tray hiding fails
+                  }
+                }
+                if (!hiddenToTray) {
+                  await appWindow.destroy().catch(() => undefined);
+                }
               } finally {
-                await appWindow.destroy().catch(() => undefined);
+                closing = false;
               }
             });
             if (disposed) {
@@ -735,11 +765,16 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
         async readBytes(params): Promise<Uint8Array> {
           const { invoke } = await import('@tauri-apps/api/core');
           try {
-            const raw = await invoke<number[]>('local_assets_read_bytes', {
-              rootDir: params.rootDir,
-              relativePath: params.relativePath,
-              maxBytes: params.maxBytes ?? null,
-            });
+            const raw = await invoke<ArrayBuffer | Uint8Array | number[]>(
+              'local_assets_read_bytes',
+              {
+                rootDir: params.rootDir,
+                relativePath: params.relativePath,
+                maxBytes: params.maxBytes ?? null,
+              },
+            );
+            if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
+            if (raw instanceof Uint8Array) return raw;
             return new Uint8Array(raw);
           } catch (err) {
             throw err instanceof Error
@@ -992,10 +1027,15 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
         let count = 0;
 
         for (const entry of entries) {
-          const safeParts = entry.relativePath
-            .split('/')
+          // AUD-033: Split on both '/' and '\\' and reject drive-letter / traversal segments.
+          const rawParts = entry.relativePath
+            .split(/[/\\]+/)
             .map((p) => p.trim())
-            .filter((p) => p && p !== '.' && p !== '..');
+            .filter(Boolean);
+          if (rawParts.some((p) => p === '..' || p.includes(':') || p.includes('\0'))) {
+            continue;
+          }
+          const safeParts = rawParts.filter((p) => p !== '.');
           if (safeParts.length === 0) continue;
 
           if (safeParts.length > 1) {

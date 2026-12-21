@@ -75,6 +75,10 @@ export interface RemoteCalendarEventMetadata {
   readonly linkedTaskIds: readonly EntityId[];
   readonly rrule?: string | null;
   readonly exdates?: readonly string[];
+  readonly googleEventId?: string | null;
+  readonly googleCalendarId?: string | null;
+  readonly googleEtag?: string | null;
+  readonly googleUpdatedAt?: ISODateString | null;
   readonly revision: number;
   readonly createdAt: ISODateString;
   readonly updatedAt: ISODateString;

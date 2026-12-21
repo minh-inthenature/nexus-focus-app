@@ -107,7 +107,16 @@ export function validateDesktopShortcuts(
       continue;
     }
 
-    const canonical = parts.map((p) => p.toLowerCase()).join('+');
+    const normalizeModifier = (mod: string): string => {
+      const lower = mod.toLowerCase();
+      if (lower === 'ctrl') return 'control';
+      if (lower === 'cmd' || lower === 'meta') return 'command';
+      if (lower === 'option') return 'alt';
+      if (lower === 'cmdorctrl') return 'commandorcontrol';
+      return lower;
+    };
+    const canonicalModifiers = modifiers.map(normalizeModifier).sort();
+    const canonical = [...canonicalModifiers, key.toLowerCase()].join('+');
     const existingAction = seen.get(canonical);
     if (existingAction) {
       errors[action] = `Conflicts with "${existingAction}" shortcut.`;

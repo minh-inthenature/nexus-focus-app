@@ -2,12 +2,14 @@ import { create } from 'zustand';
 import {
   listSyncConflicts,
   resolveSyncConflict,
-  syncEngine,
-  type SyncConflictRecord,
-  type SyncConflictResolution,
-  type SyncStatusSnapshot,
-  type SyncTrigger,
-} from '@/services';
+} from '@/services/sync/conflictResolver';
+import { syncEngine } from '@/services/sync/syncEngine';
+import type {
+  SyncConflictRecord,
+  SyncConflictResolution,
+  SyncStatusSnapshot,
+  SyncTrigger,
+} from '@/services/sync/syncTypes';
 import { useCalendarStore } from '@/features/calendar/stores/useCalendarStore';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
 import { useTasksStore } from '@/features/tasks/stores/useTasksStore';
@@ -46,7 +48,9 @@ export const useSyncStore = create<SyncStoreState>((set, get) => ({
         status: snapshot,
         isSyncing: snapshot.state === 'syncing' || syncEngine.getIsSyncing(),
       });
-      void get().refreshConflicts();
+      if (snapshot.conflictCount > 0 || get().conflicts.length > 0) {
+        void get().refreshConflicts();
+      }
     });
   },
 

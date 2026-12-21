@@ -27,7 +27,12 @@ async function importEncryptionKey(): Promise<CryptoKey> {
     throw new Error('Server configuration error: missing DRIVE_TOKEN_ENCRYPTION_KEY.');
   }
 
-  let rawKey = fromBase64(secret);
+  let rawKey: Uint8Array;
+  try {
+    rawKey = fromBase64(secret);
+  } catch {
+    rawKey = new Uint8Array(0);
+  }
   if (rawKey.byteLength !== 32) {
     // Derive a fixed 256-bit key if user supplied a passphrase rather than raw 32-byte base64
     const hash = await crypto.subtle.digest('SHA-256', encoder.encode(secret));
@@ -62,13 +67,17 @@ export async function encryptSecret(plaintext: string): Promise<string> {
  * Decrypts AES-256-GCM token strings from DB.
  */
 export async function decryptSecret(payload: string): Promise<string> {
-  const [ivPart, cipherPart] = payload.split('.');
-  if (!ivPart || !cipherPart) {
+  const parts = payload.split('.');
+  const [ivPart, cipherPart] = parts;
+  if (parts.length !== 2 || !ivPart || !cipherPart) {
     throw new Error('Corrupted encrypted token format.');
   }
 
   const key = await importEncryptionKey();
   const iv = fromBase64(ivPart);
+  if (iv.byteLength !== 12) {
+    throw new Error('Corrupted encrypted token IV length.');
+  }
   const cipherBytes = fromBase64(cipherPart);
   const plainBuffer = await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv },

@@ -1,5 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -12,6 +11,7 @@ import {
   Star,
   Trash2,
 } from 'lucide-react';
+import { PortalContextMenu } from '@/components/common/PortalContextMenu';
 import { buildFolderPathMap, type FolderRecord, type NoteRecord } from '@/services';
 import { cn } from '@/utils/cn';
 
@@ -33,12 +33,6 @@ export interface NoteContextMenuProps {
   onDelete: (note: NoteRecord) => Promise<unknown> | void;
 }
 
-const VIEWPORT_PADDING = 8;
-
-/**
- * Floating cursor-anchored context menu for note items across Desktop sidebars,
- * Vault file trees, and Mobile long-press triggers.
- */
 export function NoteContextMenu({
   menu,
   folders,
@@ -50,64 +44,14 @@ export function NoteContextMenu({
   onDuplicate,
   onDelete,
 }: NoteContextMenuProps) {
-  const menuRef = useRef<HTMLDivElement | null>(null);
   const [view, setView] = useState<'actions' | 'move' | 'confirm-delete'>('actions');
   const [busy, setBusy] = useState(false);
-  const [coords, setCoords] = useState<{ left: number; top: number }>({
-    left: 0,
-    top: 0,
-  });
 
   useEffect(() => {
     if (!menu) return;
     setView('actions');
     setBusy(false);
-    setCoords({ left: menu.x, top: menu.y });
   }, [menu]);
-
-  useLayoutEffect(() => {
-    if (!menu || !menuRef.current) return;
-    const rect = menuRef.current.getBoundingClientRect();
-    const maxLeft = Math.max(
-      VIEWPORT_PADDING,
-      window.innerWidth - rect.width - VIEWPORT_PADDING,
-    );
-    const maxTop = Math.max(
-      VIEWPORT_PADDING,
-      window.innerHeight - rect.height - VIEWPORT_PADDING,
-    );
-    const clampedLeft = Math.min(Math.max(VIEWPORT_PADDING, menu.x), maxLeft);
-    const clampedTop = Math.min(Math.max(VIEWPORT_PADDING, menu.y), maxTop);
-    setCoords({ left: clampedLeft, top: clampedTop });
-  }, [menu, view]);
-
-  useEffect(() => {
-    if (!menu) return;
-
-    const handlePointerDown = (event: PointerEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        onClose();
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    const handleScroll = () => {
-      onClose();
-    };
-
-    window.addEventListener('pointerdown', handlePointerDown);
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('scroll', handleScroll, true);
-    return () => {
-      window.removeEventListener('pointerdown', handlePointerDown);
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('scroll', handleScroll, true);
-    };
-  }, [menu, onClose]);
 
   const sortedFolders = useMemo(() => {
     const pathMap = buildFolderPathMap(folders);
@@ -136,15 +80,15 @@ export function NoteContextMenu({
     }
   };
 
-  const content = (
-    <div
-      ref={menuRef}
-      role="menu"
-      aria-label={`Actions for ${note.title || 'Untitled note'}`}
-      data-testid="note-context-menu"
-      style={{ left: `${coords.left}px`, top: `${coords.top}px` }}
-      onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-[90] w-56 rounded-lg border border-[#1E2623] bg-[#0D1210] p-1.5 text-[13px] text-[#E4E8E6] shadow-[0_12px_32px_rgba(0,0,0,0.55)] select-none"
+  return (
+    <PortalContextMenu
+      open={Boolean(menu)}
+      x={menu.x}
+      y={menu.y}
+      onClose={onClose}
+      reclampKey={view}
+      ariaLabel={`Actions for ${note.title || 'Untitled note'}`}
+      testId="note-context-menu"
     >
       {view === 'actions' ? (
         <div className="space-y-0.5">
@@ -312,10 +256,6 @@ export function NoteContextMenu({
           </div>
         </div>
       )}
-    </div>
+    </PortalContextMenu>
   );
-
-  return typeof document !== 'undefined'
-    ? createPortal(content, document.body)
-    : content;
 }

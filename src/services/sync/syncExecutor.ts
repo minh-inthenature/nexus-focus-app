@@ -7,6 +7,8 @@ import { googleDriveService } from '@/services/google-drive/google-drive.service
 import {
   applyRemoteAttachmentUpsert,
   purgeDeletedAttachmentTombstone,
+  sanitizeAttachmentFileName,
+  validateAttachmentFile,
 } from '@/services/storage/attachment.service';
 import type {
   CodeLanguage,
@@ -30,13 +32,17 @@ import {
   purgeDeletedNoteTombstone,
 } from '@/services/storage/notes.repository';
 import {
-  applyRemoteCalendarEventUpsert,
+  applyRemoteCalendarEventUpsertIfClean,
+  deleteLocalCalendarEventIfClean,
   listAllCalendarEventsIncludingDeleted,
+  markCalendarEventSyncedIfRevisionMatches,
   purgeDeletedCalendarEventTombstone,
 } from '@/services/storage/calendarEvents.repository';
 import {
-  applyRemoteTaskUpsert,
+  applyRemoteTaskUpsertIfClean,
+  deleteLocalTaskIfClean,
   listAllTasksIncludingDeleted,
+  markTaskSyncedIfRevisionMatches,
   purgeDeletedTaskTombstone,
 } from '@/services/storage/tasks.repository';
 import {
@@ -55,6 +61,7 @@ import { buildSyncPlan } from './syncPlanner';
 import { runFocusSessionsSyncPhase } from './focusSync';
 import { runHabitsSyncPhase } from './habitsSync';
 import { runSkillsSyncPhase } from './skillsSync';
+import { fetchAllSupabaseRowsForUser } from './supabasePagination';
 import {
   listActionableChanges,
   markChangeFailed,
@@ -90,6 +97,33 @@ function isFatalConnectivityOrAuthError(err: unknown): boolean {
       err.code === 'DRIVE_REVOKED' ||
       err.code === 'NOT_CONFIGURED'
     );
+  }
+  if (err && typeof err === 'object') {
+    const record = err as { status?: unknown; code?: unknown; message?: unknown };
+    const status = typeof record.status === 'number' ? record.status : undefined;
+    if (
+      status === 401 ||
+      status === 403 ||
+      status === 408 ||
+      status === 429 ||
+      status === 500 ||
+      status === 502 ||
+      status === 503 ||
+      status === 504
+    ) {
+      return true;
+    }
+    if (typeof record.code === 'string' && record.code === 'PGRST301') {
+      return true;
+    }
+    if (
+      typeof record.message === 'string' &&
+      /jwt expired|invalid jwt|failed to fetch|network|timeout|offline|econn|502|503|504|429/i.test(
+        record.message,
+      )
+    ) {
+      return true;
+    }
   }
   return false;
 }
@@ -138,30 +172,44 @@ export async function executeSyncCycle(
   ]);
 
   // 2. Gather remote Supabase tasks, calendar events, folders, and cloud notes (always when signed in)
-  //    plus Drive metadata when Drive backup is connected
+  //    plus Drive metadata when Drive backup is connected (paginated — AUD-003)
   const [
-    { data: taskRows, error: taskErr },
-    { data: eventRows, error: eventErr },
-    { data: folderRows, error: folderErr },
-    { data: cloudNoteRows, error: cloudNoteErr },
+    taskRes,
+    eventRes,
+    folderRes,
+    cloudNoteRes,
     mappingQuery,
     attQuery,
-    driveFiles,
+    driveListResult,
   ] = await Promise.all([
-    client.from('tasks').select('*').eq('user_id', userId),
-    client.from(CALENDAR_EVENTS_TABLE).select('*').eq('user_id', userId),
-    client.from('sync_folders').select('*').eq('user_id', userId),
-    client.from('notes').select('*').eq('user_id', userId),
+    fetchAllSupabaseRowsForUser(client, 'tasks', userId),
+    fetchAllSupabaseRowsForUser(client, CALENDAR_EVENTS_TABLE, userId),
+    fetchAllSupabaseRowsForUser(client, 'sync_folders', userId),
+    fetchAllSupabaseRowsForUser(client, 'notes', userId),
     includeDriveSync
-      ? client.from('drive_note_mappings').select('*').eq('user_id', userId)
-      : Promise.resolve({ data: [], error: null }),
+      ? fetchAllSupabaseRowsForUser(client, 'drive_note_mappings', userId)
+      : Promise.resolve({ data: [], error: null, isComplete: true, pagesFetched: 0 }),
     includeDriveSync
-      ? client.from('sync_attachments').select('*').eq('user_id', userId)
-      : Promise.resolve({ data: [], error: null }),
+      ? fetchAllSupabaseRowsForUser(client, 'sync_attachments', userId)
+      : Promise.resolve({ data: [], error: null, isComplete: true, pagesFetched: 0 }),
     includeDriveSync
-      ? googleDriveService.listMarkdownFiles()
-      : Promise.resolve([]),
+      ? typeof googleDriveService.listMarkdownFilesWithMeta === 'function'
+        ? googleDriveService.listMarkdownFilesWithMeta()
+        : googleDriveService
+            .listMarkdownFiles()
+            .then((files) => ({ files, truncated: false }))
+      : Promise.resolve({ files: [] as DriveFileRef[], truncated: false }),
   ]);
+
+  const taskRows = taskRes.data;
+  const taskErr = taskRes.error;
+  const eventRows = eventRes.data;
+  const eventErr = eventRes.error;
+  const folderRows = folderRes.data;
+  const folderErr = folderRes.error;
+  const cloudNoteRows = cloudNoteRes.data;
+  const cloudNoteErr = cloudNoteRes.error;
+  const driveFiles = driveListResult.files;
 
   if (cloudNoteErr) {
     const missingTable =
@@ -336,6 +384,11 @@ export async function executeSyncCycle(
     remoteCalendarEvents,
     includeDriveSync,
     includeCloudNotesSync: true,
+    remoteDriveFilesComplete: !driveListResult.truncated,
+    remoteCalendarEventsComplete: eventRes.isComplete,
+    remoteTasksComplete: taskRes.isComplete,
+    remoteFoldersComplete: folderRes.isComplete,
+    remoteCloudNotesComplete: cloudNoteRes.isComplete,
   });
 
   let appliedRemoteChanges = false;
@@ -343,6 +396,20 @@ export async function executeSyncCycle(
   let syncedCount = 0;
   let errorCount = 0;
   let lastError: string | undefined;
+
+  // AUD-008: Push/pull skills & skill_topics BEFORE folders and tasks so foreign
+  // keys `sync_folders.skill_id` and `tasks.(skill_id, topic_id)` exist remotely.
+  try {
+    const skillsResult = await runSkillsSyncPhase(userId);
+    if (skillsResult.appliedRemoteChanges) appliedRemoteChanges = true;
+    syncedCount += skillsResult.syncedCount;
+    errorCount += skillsResult.errorCount;
+  } catch (err) {
+    errorCount += 1;
+    lastError =
+      lastError ??
+      (err instanceof Error ? err.message : 'Skills sync phase failed.');
+  }
 
   const localFolderMap = new Map(localFolders.map((f) => [f.id, f]));
   const localAttachmentMap = new Map(localAttachments.map((a) => [a.id, a]));
@@ -380,9 +447,7 @@ export async function executeSyncCycle(
             );
             if (error) {
               const missingSkillCol =
-                error.code === '42703' ||
-                error.code === 'PGRST204' ||
-                /skill_id/i.test(error.message);
+                error.code === '42703' || error.code === 'PGRST204';
               if (missingSkillCol) {
                 const retry = await client
                   .from('sync_folders')
@@ -495,10 +560,21 @@ export async function executeSyncCycle(
           const { data } = await googleDriveService.downloadAttachmentFile(
             action.attachment.driveFileId,
           );
+          // AUD-025: Validate remote Drive attachments identically to local uploads.
+          const safeFileName = sanitizeAttachmentFileName(
+            action.attachment.fileName,
+          );
+          validateAttachmentFile(
+            {
+              size: data.size,
+              type: action.attachment.mimeType || data.type || 'application/octet-stream',
+            },
+            safeFileName,
+          );
           await applyRemoteAttachmentUpsert({
             id: action.attachment.localAttachmentId,
             noteId: action.attachment.localNoteId,
-            fileName: action.attachment.fileName,
+            fileName: safeFileName,
             mimeType: action.attachment.mimeType,
             size: data.size,
             data,
@@ -696,16 +772,15 @@ export async function executeSyncCycle(
             userId,
           );
 
-          await applyRemoteTaskUpsert({
-            ...task,
+          await markTaskSyncedIfRevisionMatches(
+            task.id,
+            task.revision,
             userId,
-            revision: Number(upsertedRow?.revision ?? task.revision),
-            lastSyncedRevision: Number(upsertedRow?.revision ?? task.revision),
-            lastSyncedUpdatedAt:
-              typeof upsertedRow?.updated_at === 'string'
-                ? upsertedRow.updated_at
-                : task.updatedAt,
-          });
+            Number(upsertedRow?.revision ?? task.revision),
+            typeof upsertedRow?.updated_at === 'string'
+              ? upsertedRow.updated_at
+              : task.updatedAt,
+          );
 
           await markChangeSynced(action.changeId);
           syncedCount += 1;
@@ -729,14 +804,16 @@ export async function executeSyncCycle(
         }
 
         case 'pull_remote_task': {
-          await applyRemoteTaskUpsert(mapRemoteTaskToLocal(action.task, userId));
-          appliedRemoteChanges = true;
+          const applied = await applyRemoteTaskUpsertIfClean(
+            mapRemoteTaskToLocal(action.task, userId),
+          );
+          if (applied) appliedRemoteChanges = true;
           break;
         }
 
         case 'delete_local_task': {
-          await purgeDeletedTaskTombstone(action.taskId);
-          appliedRemoteChanges = true;
+          const deleted = await deleteLocalTaskIfClean(action.taskId);
+          if (deleted) appliedRemoteChanges = true;
           break;
         }
 
@@ -775,13 +852,13 @@ export async function executeSyncCycle(
             userId,
           );
 
-          await applyRemoteCalendarEventUpsert({
-            ...ev,
+          await markCalendarEventSyncedIfRevisionMatches(
+            ev.id,
+            ev.revision,
             userId,
-            revision: Number(upsertedEvRow.revision ?? ev.revision),
-            lastSyncedRevision: Number(upsertedEvRow.revision ?? ev.revision),
-            lastSyncedUpdatedAt: upsertedEvRow.updated_at || ev.updatedAt,
-          });
+            Number(upsertedEvRow.revision ?? ev.revision),
+            upsertedEvRow.updated_at || ev.updatedAt,
+          );
 
           if (action.changeId) {
             await markChangeSynced(action.changeId);
@@ -806,7 +883,7 @@ export async function executeSyncCycle(
         case 'pull_remote_calendar_event': {
           const existingLocal = localEventMap.get(action.event.id);
           const mapped = mapRemoteCalendarEventToLocal(action.event, userId);
-          await applyRemoteCalendarEventUpsert({
+          const applied = await applyRemoteCalendarEventUpsertIfClean({
             ...mapped,
             ...(existingLocal?.googleEventId !== undefined
               ? { googleEventId: existingLocal.googleEventId }
@@ -824,13 +901,13 @@ export async function executeSyncCycle(
               ? { googleSyncedRevision: existingLocal.googleSyncedRevision }
               : {}),
           });
-          appliedRemoteChanges = true;
+          if (applied) appliedRemoteChanges = true;
           break;
         }
 
         case 'delete_local_calendar_event': {
-          await purgeDeletedCalendarEventTombstone(action.eventId);
-          appliedRemoteChanges = true;
+          const deleted = await deleteLocalCalendarEventIfClean(action.eventId);
+          if (deleted) appliedRemoteChanges = true;
           break;
         }
 
@@ -977,19 +1054,10 @@ export async function executeSyncCycle(
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Sync action failed.';
       if ('changeId' in action && action.changeId) {
-        const isNetworkFailure =
-          isFatalConnectivityOrAuthError(err) ||
-          /failed to fetch|network|timeout|offline|econn/i.test(msg);
-        const existingChange = pendingChanges.find((c) => c.id === action.changeId);
-        if (!isNetworkFailure && existingChange && existingChange.retryCount >= 2) {
-          // Prune stale legacy queue entries that fail repeatedly so the outbox
-          // never stays wedged on obsolete/unrecoverable records.
-          await markChangeSynced(action.changeId);
-        } else {
-          await markChangeFailed(action.changeId, msg);
-          errorCount += 1;
-          lastError = msg;
-        }
+        // AUD-002: Never auto-mark failed outbox entries as 'synced'.
+        await markChangeFailed(action.changeId, msg);
+        errorCount += 1;
+        lastError = msg;
       } else {
         errorCount += 1;
         lastError = msg;
@@ -1062,11 +1130,6 @@ export async function executeSyncCycle(
     if (focusResult.appliedRemoteChanges) appliedRemoteChanges = true;
     syncedCount += focusResult.syncedCount;
     errorCount += focusResult.errorCount;
-
-    const skillsResult = await runSkillsSyncPhase(userId);
-    if (skillsResult.appliedRemoteChanges) appliedRemoteChanges = true;
-    syncedCount += skillsResult.syncedCount;
-    errorCount += skillsResult.errorCount;
   } catch (err) {
     errorCount += 1;
     lastError =

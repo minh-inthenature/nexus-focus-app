@@ -1,11 +1,11 @@
 import { lazy, Suspense, type ReactNode } from 'react';
-import { Compass } from 'lucide-react';
-import { createBrowserRouter, Link } from 'react-router-dom';
+import { AlertTriangle, Compass } from 'lucide-react';
+import { createBrowserRouter, isRouteErrorResponse, Link, useRouteError } from 'react-router-dom';
 import { EmptyState } from '@/components/common/EmptyState';
 import { LoadingState } from '@/components/common/LoadingState';
 import { AppShell } from '@/components/layout/AppShell';
 import { Button } from '@/components/ui/button';
-import { ProtectedRoute } from '@/features/auth';
+import { ProtectedRoute } from '@/features/auth/ProtectedRoute';
 import { HomePage } from '@/features/dashboard';
 
 const LoginPage = lazy(() =>
@@ -96,9 +96,52 @@ function NotFoundPage() {
   );
 }
 
+function RouteErrorFallback() {
+  const error = useRouteError();
+  const description = isRouteErrorResponse(error)
+    ? error.statusText || `Route error (${error.status}).`
+    : error instanceof Error
+      ? error.message
+      : 'An unexpected error occurred while loading this page.';
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-background px-6 text-foreground">
+      <div className="w-full max-w-md space-y-4 rounded-lg border border-border bg-card p-6">
+        <div className="flex items-start gap-2.5">
+          <AlertTriangle
+            className="mt-0.5 h-4 w-4 shrink-0 text-destructive"
+            aria-hidden="true"
+          />
+          <div className="space-y-1">
+            <h1 className="text-sm font-semibold">Unable to load view</h1>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {description}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => window.location.reload()}
+          >
+            Reload app
+          </Button>
+          <Button variant="ghost" size="sm" asChild>
+            <Link to="/">Return to Home</Link>
+          </Button>
+        </div>
+      </div>
+    </main>
+  );
+}
+
 export const router = createBrowserRouter([
   {
-    path: '/login',
+    errorElement: <RouteErrorFallback />,
+    children: [
+      {
+        path: '/login',
     element: (
       <LazyRoute label="Loading sign-in…">
         <LoginPage />
@@ -138,16 +181,16 @@ export const router = createBrowserRouter([
     ),
   },
   {
-    path: '/quick-note',
-    element: (
-      <LazyRoute label="Loading Quick Note…">
-        <QuickNoteWindowPage />
-      </LazyRoute>
-    ),
-  },
-  {
     element: <ProtectedRoute />,
     children: [
+      {
+        path: '/quick-note',
+        element: (
+          <LazyRoute label="Loading Quick Note…">
+            <QuickNoteWindowPage />
+          </LazyRoute>
+        ),
+      },
       {
         path: '/',
         element: <AppShell />,
@@ -226,6 +269,8 @@ export const router = createBrowserRouter([
           },
         ],
       },
+    ],
+  },
     ],
   },
 ]);

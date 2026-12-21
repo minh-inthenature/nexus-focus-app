@@ -1,5 +1,13 @@
 import { AuthError, requireAuthenticatedUser } from '../_shared/auth.ts';
-import { corsHeaders, errorResponse, jsonResponse } from '../_shared/cors.ts';
+import {
+  corsHeaders,
+  errorResponse,
+  jsonResponse,
+  safeDecodeURIComponent,
+} from '../_shared/cors.ts';
+
+const SAFE_MIME_TYPE_RE =
+  /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i;
 import {
   DriveServerError,
   ensureNexusFolders,
@@ -241,20 +249,48 @@ Deno.serve(async (req: Request) => {
         `mimeType != 'application/vnd.google-apps.folder'`,
       ].join(' and ');
 
-      const listResp = await fetch(
-        `${DRIVE_API_BASE}/files?q=${encodeURIComponent(query)}&fields=files(id,name,mimeType,parents,modifiedTime,md5Checksum,appProperties)&orderBy=modifiedTime desc&pageSize=100`,
-        { headers: { Authorization: `Bearer ${accessToken}` } },
-      );
+      const MAX_DRIVE_LIST_PAGES = 50;
+      const allFiles: Array<Record<string, unknown>> = [];
+      let pageToken: string | undefined;
+      let pagesFetched = 0;
 
-      if (!listResp.ok) {
-        return errorResponse(
-          'DRIVE_API_ERROR',
-          'Failed to list Markdown notes from Google Drive.',
-          502,
+      while (pagesFetched < MAX_DRIVE_LIST_PAGES) {
+        pagesFetched += 1;
+        const url = new URL(`${DRIVE_API_BASE}/files`);
+        url.searchParams.set('q', query);
+        url.searchParams.set(
+          'fields',
+          'nextPageToken,files(id,name,mimeType,parents,modifiedTime,md5Checksum,appProperties)',
         );
+        url.searchParams.set('orderBy', 'modifiedTime desc');
+        url.searchParams.set('pageSize', '100');
+        if (pageToken) {
+          url.searchParams.set('pageToken', pageToken);
+        }
+
+        const listResp = await fetch(url.toString(), {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+
+        if (!listResp.ok) {
+          return errorResponse(
+            'DRIVE_API_ERROR',
+            'Failed to list Markdown notes from Google Drive.',
+            502,
+          );
+        }
+
+        const data = await listResp.json();
+        if (Array.isArray(data.files)) {
+          allFiles.push(...data.files);
+        }
+        pageToken =
+          typeof data.nextPageToken === 'string' && data.nextPageToken.length > 0
+            ? data.nextPageToken
+            : undefined;
+        if (!pageToken) break;
       }
 
-      const data = await listResp.json();
       await adminClient
         .from('drive_connections')
         .update({ last_operation_at: new Date().toISOString() })
@@ -262,7 +298,8 @@ Deno.serve(async (req: Request) => {
 
       return jsonResponse({
         notesFolderId: conn.notes_folder_id,
-        files: data.files ?? [],
+        files: allFiles,
+        truncated: Boolean(pageToken),
       });
     }
 
@@ -322,7 +359,10 @@ Deno.serve(async (req: Request) => {
 
     // Operations targeting a specific file: /notes/:fileId
     if (routeSegments[0] === 'notes' && routeSegments[1]) {
-      const fileId = decodeURIComponent(routeSegments[1]);
+      const fileId = safeDecodeURIComponent(routeSegments[1]);
+      if (!fileId) {
+        return errorResponse('VALIDATION_ERROR', 'Invalid file identifier encoding.', 400);
+      }
 
       // GET /notes/:fileId
       if (req.method === 'GET') {
@@ -481,15 +521,35 @@ Deno.serve(async (req: Request) => {
 
       const body = await req.json().catch(() => null);
       const fileName = sanitizeDriveFilename(String(body?.fileName ?? 'attachment'));
-      const mimeType = String(body?.mimeType ?? 'application/octet-stream');
+      const mimeType = String(body?.mimeType ?? 'application/octet-stream').trim();
       const base64Data = String(body?.base64Data ?? '');
       const localAttachmentId: string | undefined = body?.localAttachmentId;
+
+      // AUD-018: Strict MIME-type token validation prevents CRLF header injection.
+      if (mimeType.length > 127 || !SAFE_MIME_TYPE_RE.test(mimeType)) {
+        return errorResponse('VALIDATION_ERROR', 'Invalid attachment MIME type.', 400);
+      }
 
       if (!base64Data) {
         return errorResponse('VALIDATION_ERROR', 'Missing attachment content.', 400);
       }
 
-      const binaryBytes = decodeBase64(base64Data);
+      // AUD-018: Reject oversized base64 payload BEFORE allocating/decoding.
+      const maxEncodedLength = Math.ceil((MAX_ATTACHMENT_BYTES * 4) / 3) + 4;
+      if (base64Data.length > maxEncodedLength) {
+        return errorResponse(
+          'VALIDATION_ERROR',
+          'Attachment exceeds the 10 MB upload limit.',
+          400,
+        );
+      }
+
+      let binaryBytes: Uint8Array;
+      try {
+        binaryBytes = decodeBase64(base64Data);
+      } catch {
+        return errorResponse('VALIDATION_ERROR', 'Malformed base64 attachment data.', 400);
+      }
       if (binaryBytes.byteLength > MAX_ATTACHMENT_BYTES) {
         return errorResponse(
           'VALIDATION_ERROR',
@@ -545,7 +605,10 @@ Deno.serve(async (req: Request) => {
 
     // /attachments/:fileId
     if (routeSegments[0] === 'attachments' && routeSegments[1]) {
-      const fileId = decodeURIComponent(routeSegments[1]);
+      const fileId = safeDecodeURIComponent(routeSegments[1]);
+      if (!fileId) {
+        return errorResponse('VALIDATION_ERROR', 'Invalid attachment identifier encoding.', 400);
+      }
 
       if (req.method === 'GET') {
         const meta = await verifyFileInNexusFolders(
@@ -605,10 +668,6 @@ Deno.serve(async (req: Request) => {
         'details' in err ? err.details : undefined,
       );
     }
-    return errorResponse(
-      'INTERNAL_ERROR',
-      err instanceof Error ? err.message : 'Unexpected server error.',
-      500,
-    );
+    return errorResponse('INTERNAL_ERROR', 'Unexpected server error.', 500);
   }
 });

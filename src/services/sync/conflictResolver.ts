@@ -295,6 +295,8 @@ async function resolveTaskConflict(
       ...(snap.isBacklog !== undefined ? { isBacklog: snap.isBacklog } : {}),
       ...(snap.isStarred !== undefined ? { isStarred: snap.isStarred } : {}),
       linkedNoteIds: snap.linkedNoteIds,
+      ...(snap.skillId !== undefined ? { skill_id: snap.skillId } : {}),
+      ...(snap.topicId !== undefined ? { topic_id: snap.topicId } : {}),
     });
   }
 
@@ -331,6 +333,14 @@ export function mapRemoteCalendarEventToLocal(
     ...(remote.rrule ? { rrule: remote.rrule } : {}),
     ...(remote.exdates && remote.exdates.length > 0
       ? { exdates: [...remote.exdates] }
+      : {}),
+    ...(remote.googleEventId ? { googleEventId: remote.googleEventId } : {}),
+    ...(remote.googleCalendarId
+      ? { googleCalendarId: remote.googleCalendarId }
+      : {}),
+    ...(remote.googleEtag ? { googleEtag: remote.googleEtag } : {}),
+    ...(remote.googleUpdatedAt
+      ? { googleUpdatedAt: remote.googleUpdatedAt }
       : {}),
     createdAt: remote.createdAt,
     updatedAt: remote.updatedAt,

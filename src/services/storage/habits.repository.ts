@@ -8,6 +8,7 @@ import {
   enqueueSyncChangeInTx,
   notifySyncQueueMutated,
 } from '@/services/sync/syncQueue';
+import { fetchAllSupabaseRowsForUser } from '@/services/sync/supabasePagination';
 import { isLocalWorkspaceActive } from '@/stores/useWorkspaceStore';
 import {
   localCreateHabit,
@@ -408,8 +409,8 @@ export async function syncHabitsWithSupabase(userId: string): Promise<boolean> {
   if (!client || !userId || userId === 'local') return false;
 
   const [habitsRes, logsRes] = await Promise.all([
-    client.from('habits').select('*').eq('user_id', userId),
-    client.from('habit_logs').select('*').eq('user_id', userId),
+    fetchAllSupabaseRowsForUser(client, 'habits', userId),
+    fetchAllSupabaseRowsForUser(client, 'habit_logs', userId),
   ]);
 
   if (habitsRes.error || logsRes.error) {
@@ -485,26 +486,40 @@ export async function syncHabitsWithSupabase(userId: string): Promise<boolean> {
       for (const remote of remoteHabits) {
         if (pendingHabitIds.has(remote.id)) continue;
         const local = localById.get(remote.id);
+        const remoteMs = Date.parse(remote.updatedAt);
+        const localMs = Date.parse(local?.updatedAt ?? '');
+        const remoteNewer =
+          !local ||
+          (Number.isFinite(remoteMs) && Number.isFinite(localMs)
+            ? remoteMs > localMs
+            : remote.updatedAt > local.updatedAt);
+        const sameTimestamp =
+          Boolean(local) &&
+          (Number.isFinite(remoteMs) && Number.isFinite(localMs)
+            ? remoteMs === localMs
+            : remote.updatedAt === local!.updatedAt);
         const differsAtSameTime =
-          local &&
-          remote.updatedAt === local.updatedAt &&
-          (remote.title !== local.title ||
+          Boolean(local) &&
+          sameTimestamp &&
+          (remote.title !== local!.title ||
             (remote.description ?? undefined) !==
-              (local.description ?? undefined) ||
-            remote.category !== local.category ||
-            remote.frequency !== local.frequency ||
-            remote.accentColor !== local.accentColor ||
-            remote.sortOrder !== local.sortOrder ||
-            remote.isArchived !== local.isArchived ||
-            remote.targetDays.join(',') !== local.targetDays.join(','));
-        if (!local || remote.updatedAt > local.updatedAt || differsAtSameTime) {
+              (local!.description ?? undefined) ||
+            remote.category !== local!.category ||
+            remote.frequency !== local!.frequency ||
+            remote.accentColor !== local!.accentColor ||
+            remote.sortOrder !== local!.sortOrder ||
+            remote.isArchived !== local!.isArchived ||
+            remote.targetDays.join(',') !== local!.targetDays.join(','));
+        if (remoteNewer || differsAtSameTime) {
           toPutLocalHabits.push(remote);
         }
       }
 
-      for (const local of localHabits) {
-        if (!remoteById.has(local.id) && !pendingHabitIds.has(local.id)) {
-          toDeleteHabitIds.push(local.id);
+      if (habitsRes.isComplete) {
+        for (const local of localHabits) {
+          if (!remoteById.has(local.id) && !pendingHabitIds.has(local.id)) {
+            toDeleteHabitIds.push(local.id);
+          }
         }
       }
 
@@ -528,6 +543,7 @@ export async function syncHabitsWithSupabase(userId: string): Promise<boolean> {
       const toDeleteLogIds = localLogs
         .filter((l) => {
           if (deletedHabitSet.has(l.habitId)) return true;
+          if (!logsRes.isComplete) return false;
           const key = habitLogEntityId(l.habitId, l.completedDate);
           return !remoteLogKeys.has(key) && !pendingLogKeys.has(key);
         })

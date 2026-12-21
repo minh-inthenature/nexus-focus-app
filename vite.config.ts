@@ -1,10 +1,51 @@
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
+
+function versionServiceWorkerPlugin(): Plugin {
+  return {
+    name: 'nexus-version-service-worker',
+    apply: 'build',
+    writeBundle(outputOptions) {
+      const outDir = outputOptions.dir ?? path.resolve(__dirname, 'dist');
+      const swPath = path.join(outDir, 'sw.js');
+      if (!fs.existsSync(swPath)) return;
+
+      let pkgVersion = '0.0.0';
+      try {
+        const pkg = JSON.parse(
+          fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'),
+        ) as { version?: string };
+        if (pkg.version) pkgVersion = pkg.version;
+      } catch {
+        // Fallback version
+      }
+
+      const indexHtmlPath = path.join(outDir, 'index.html');
+      const indexHtml = fs.existsSync(indexHtmlPath)
+        ? fs.readFileSync(indexHtmlPath, 'utf8')
+        : String(Date.now());
+      const hash = createHash('sha256')
+        .update(`${pkgVersion}:${indexHtml}`)
+        .digest('hex')
+        .slice(0, 8);
+      const cacheVersion = `v${pkgVersion}-${hash}`;
+
+      const swSource = fs.readFileSync(swPath, 'utf8');
+      const updated = swSource.replace(
+        /const CACHE_VERSION = '[^']*';/,
+        `const CACHE_VERSION = '${cacheVersion}';`,
+      );
+      fs.writeFileSync(swPath, updated, 'utf8');
+    },
+  };
+}
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), versionServiceWorkerPlugin()],
   clearScreen: false,
   envPrefix: ['VITE_', 'TAURI_ENV_*'],
   server: {
@@ -18,6 +59,9 @@ export default defineConfig({
     alias: {
       '@': path.resolve(__dirname, './src'),
     },
+  },
+  worker: {
+    format: 'es',
   },
   build: {
     rollupOptions: {
@@ -44,12 +88,6 @@ export default defineConfig({
             id.includes('unified')
           ) {
             return 'vendor-markdown';
-          }
-          if (
-            id.includes('@codemirror') ||
-            id.includes('@lezer')
-          ) {
-            return 'vendor-codemirror';
           }
           if (id.includes('@supabase')) {
             return 'vendor-supabase';

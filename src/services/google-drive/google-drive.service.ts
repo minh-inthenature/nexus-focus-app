@@ -118,6 +118,10 @@ async function invokeEdgeJson<T>(
     response = await fetch(`${baseUrl}/${functionPath}`, {
       method: options.method ?? 'GET',
       headers,
+      signal:
+        typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.timeout(30_000)
+          : undefined,
       ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
     });
   } catch {
@@ -221,10 +225,22 @@ export class EdgeGoogleDriveService implements GoogleDriveService {
     };
   }
 
+  public async listMarkdownFilesWithMeta(): Promise<{
+    files: DriveFileRef[];
+    truncated: boolean;
+  }> {
+    const result = await invokeEdgeJson<{
+      files: DriveFileRef[];
+      truncated?: boolean;
+    }>('google-drive-api/notes');
+    return {
+      files: result.files ?? [],
+      truncated: Boolean(result.truncated),
+    };
+  }
+
   public async listMarkdownFiles(): Promise<DriveFileRef[]> {
-    const result = await invokeEdgeJson<{ files: DriveFileRef[] }>(
-      'google-drive-api/notes',
-    );
+    const result = await this.listMarkdownFilesWithMeta();
     return result.files;
   }
 

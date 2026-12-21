@@ -154,15 +154,26 @@ export async function getValidDriveAccessToken(
     Date.now() + Number(refreshed.expires_in ?? 3600) * 1000,
   ).toISOString();
 
-  await adminClient
+  const tokenPatch: Record<string, string> = {
+    encrypted_access_token: await encryptSecret(nextAccessToken),
+    token_expires_at: nextExpiresAt,
+    updated_at: new Date().toISOString(),
+  };
+  if (typeof refreshed.refresh_token === 'string' && refreshed.refresh_token) {
+    tokenPatch.encrypted_refresh_token = await encryptSecret(refreshed.refresh_token);
+  }
+  const { error: updateErr } = await adminClient
     .schema('private')
     .from('google_drive_tokens')
-    .update({
-      encrypted_access_token: await encryptSecret(nextAccessToken),
-      token_expires_at: nextExpiresAt,
-      updated_at: new Date().toISOString(),
-    })
+    .update(tokenPatch)
     .eq('user_id', userId);
+  if (updateErr) {
+    throw new DriveServerError(
+      'TOKEN_PERSIST_FAILED',
+      'Failed to persist refreshed Google Drive token.',
+      500,
+    );
+  }
 
   return nextAccessToken;
 }

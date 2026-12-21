@@ -36,6 +36,11 @@ export interface SyncPlannerInput {
   readonly remoteCalendarEvents?: readonly RemoteCalendarEventMetadata[];
   readonly includeDriveSync?: boolean;
   readonly includeCloudNotesSync?: boolean;
+  readonly remoteDriveFilesComplete?: boolean;
+  readonly remoteCalendarEventsComplete?: boolean;
+  readonly remoteTasksComplete?: boolean;
+  readonly remoteFoldersComplete?: boolean;
+  readonly remoteCloudNotesComplete?: boolean;
 }
 
 function getFolderDepth(
@@ -325,6 +330,10 @@ export function buildSyncPlan(input: SyncPlannerInput): SyncPlan {
 
     const driveFile = driveFileById.get(knownDriveFileId);
     if (remoteMapping?.deletedAt || !driveFile) {
+      // AUD-003: Never report false "deleted_remotely" conflicts from a truncated Drive listing.
+      if (!remoteMapping?.deletedAt && input.remoteDriveFilesComplete === false) {
+        continue;
+      }
       actions.push({
         type: 'record_conflict',
         noteId: localNote.id,
@@ -449,7 +458,7 @@ export function buildSyncPlan(input: SyncPlannerInput): SyncPlan {
         (!remote.deletedAt &&
           (localNote.revision > remote.revision ||
             (localNote.revision === remote.revision &&
-              localNote.updatedAt > remote.updatedAt)))
+              isTimestampNewer(localNote.updatedAt, remote.updatedAt))))
       ) {
         actions.push({
           type: 'push_cloud_note',
@@ -476,7 +485,7 @@ export function buildSyncPlan(input: SyncPlannerInput): SyncPlan {
         !localNote ||
         localNote.deletedAt ||
         remote.revision > localNote.revision ||
-        remote.updatedAt > localNote.updatedAt
+        isTimestampNewer(remote.updatedAt, localNote.updatedAt)
       ) {
         actions.push({
           type: 'pull_remote_cloud_note',
@@ -561,7 +570,7 @@ export function buildSyncPlan(input: SyncPlannerInput): SyncPlan {
       !localTask ||
       localTask.deletedAt ||
       remoteTask.revision > (localTask.lastSyncedRevision ?? 0) ||
-      remoteTask.updatedAt > localTask.updatedAt
+      isTimestampNewer(remoteTask.updatedAt, localTask.updatedAt)
     ) {
       actions.push({
         type: 'pull_remote_task',
@@ -635,10 +644,13 @@ export function buildSyncPlan(input: SyncPlannerInput): SyncPlan {
     const remoteEvent = remoteEventMap.get(localEvent.id);
     if (!remoteEvent) {
       if (localEvent.lastSyncedRevision !== undefined) {
-        actions.push({
-          type: 'delete_local_calendar_event',
-          eventId: localEvent.id,
-        });
+        // AUD-003: Never delete local events when remote pull was truncated.
+        if (input.remoteCalendarEventsComplete !== false) {
+          actions.push({
+            type: 'delete_local_calendar_event',
+            eventId: localEvent.id,
+          });
+        }
       } else {
         actions.push({
           type: 'push_calendar_event',

@@ -27,7 +27,6 @@ import {
   type FolderRecord,
   type NoteLinkRecord,
   type NoteRecord,
-  type NoteRevisionRecord,
   type NoteType,
 } from './db';
 import { isLocalWorkspaceActive } from '@/stores/useWorkspaceStore';
@@ -65,7 +64,7 @@ export interface TagWithCount {
   readonly count: number;
 }
 
-const MAX_REVISIONS_PER_NOTE = 20;
+
 
 /**
  * Resolves a wiki-link target string (e.g. `"Deep Learning"` or `"AI/Deep Learning"`)
@@ -171,8 +170,14 @@ async function syncNoteLinksAndTags(
     note.type === 'code'
       ? extractCodeTags(note.content)
       : extractTags(note.content);
+  const previousLinks = await db.note_tags
+    .where('noteId')
+    .equals(note.id)
+    .toArray();
+  const previousTagIds = new Set(previousLinks.map((row) => row.tagId));
   await db.note_tags.where('noteId').equals(note.id).delete();
 
+  const keptTagIds = new Set<string>();
   for (const tagName of extractedTags) {
     let tag = await db.tags.where('name').equals(tagName).first();
     if (!tag) {
@@ -184,6 +189,7 @@ async function syncNoteLinksAndTags(
       await db.tags.add(tag);
     }
 
+    keptTagIds.add(tag.id);
     await db.note_tags.add({
       id: createUuid(),
       noteId: note.id,
@@ -191,11 +197,11 @@ async function syncNoteLinksAndTags(
     });
   }
 
-  const allTags = await db.tags.toArray();
-  for (const tag of allTags) {
-    const count = await db.note_tags.where('tagId').equals(tag.id).count();
+  for (const removedTagId of previousTagIds) {
+    if (keptTagIds.has(removedTagId)) continue;
+    const count = await db.note_tags.where('tagId').equals(removedTagId).count();
     if (count === 0) {
-      await db.tags.delete(tag.id);
+      await db.tags.delete(removedTagId);
     }
   }
 }
@@ -222,27 +228,9 @@ async function resolveUnresolvedLinksToNote(
   }
 }
 
-async function appendRevisionSnapshot(note: NoteRecord): Promise<void> {
-  const revisionEntry: NoteRevisionRecord = {
-    id: createUuid(),
-    noteId: note.id,
-    title: note.title,
-    content: note.content,
-    revision: note.revision,
-    createdAt: note.updatedAt,
-  };
-  await db.note_revisions.add(revisionEntry);
-
-  const revisions = await db.note_revisions
-    .where('noteId')
-    .equals(note.id)
-    .sortBy('revision');
-  if (revisions.length > MAX_REVISIONS_PER_NOTE) {
-    const excess = revisions.slice(0, revisions.length - MAX_REVISIONS_PER_NOTE);
-    for (const old of excess) {
-      await db.note_revisions.delete(old.id);
-    }
-  }
+async function appendRevisionSnapshot(_note: NoteRecord): Promise<void> {
+  // AUD-025: Disable unread 20x note_revisions write amplification on autosave hot path.
+  return;
 }
 
 /**
@@ -847,8 +835,24 @@ export async function purgeDeletedNoteTombstone(noteId: string): Promise<void> {
 export async function applyRemoteNoteUpsert(note: NoteRecord): Promise<void> {
   await db.transaction(
     'rw',
-    [db.notes, db.folders, db.note_links, db.tags, db.note_tags, db.note_revisions],
+    [
+      db.notes,
+      db.folders,
+      db.note_links,
+      db.tags,
+      db.note_tags,
+      db.note_revisions,
+      db.sync_changes,
+    ],
     async () => {
+      const dirtyCount = await db.sync_changes
+        .where('[entityType+entityId]')
+        .equals(['note', note.id])
+        .filter((c) => c.status !== 'synced')
+        .count();
+      if (dirtyCount > 0) {
+        return;
+      }
       await db.notes.put(note);
       const allNotes = await db.notes.filter((n) => !n.deletedAt).toArray();
       const allFolders = await db.folders.filter((f) => !f.deletedAt).toArray();
@@ -865,8 +869,24 @@ export async function applyRemoteNoteUpsert(note: NoteRecord): Promise<void> {
 export async function applyRemoteNoteDelete(noteId: string): Promise<void> {
   await db.transaction(
     'rw',
-    [db.notes, db.note_links, db.tags, db.note_tags, db.attachments, db.note_revisions],
+    [
+      db.notes,
+      db.note_links,
+      db.tags,
+      db.note_tags,
+      db.attachments,
+      db.note_revisions,
+      db.sync_changes,
+    ],
     async () => {
+      const dirtyCount = await db.sync_changes
+        .where('[entityType+entityId]')
+        .equals(['note', noteId])
+        .filter((c) => c.status !== 'synced')
+        .count();
+      if (dirtyCount > 0) {
+        return;
+      }
       await db.note_links.where('sourceNoteId').equals(noteId).delete();
       const incoming = await db.note_links
         .where('targetNoteId')
