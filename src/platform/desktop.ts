@@ -362,11 +362,59 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
           sendNotification({
             title: payload.title,
             body: payload.body,
+            ...(payload.routeOnClick
+              ? { extra: { routeOnClick: payload.routeOnClick } }
+              : {}),
           });
           return true;
         } catch {
           return false;
         }
+      },
+      registerClickListener(handler): () => void {
+        let disposed = false;
+        let unlistenFn: (() => void) | null = null;
+
+        void import('@tauri-apps/plugin-notification')
+          .then(async ({ onAction }) => {
+            if (disposed) return;
+            const listener = await onAction((event) => {
+              void import('@tauri-apps/api/window')
+                .then(async ({ getCurrentWindow }) => {
+                  const appWindow = getCurrentWindow();
+                  await appWindow.unminimize().catch(() => undefined);
+                  await appWindow.show().catch(() => undefined);
+                  await appWindow.setFocus().catch(() => undefined);
+                })
+                .catch(() => undefined);
+
+              const extra = event.notification?.extra as
+                | { routeOnClick?: unknown }
+                | undefined;
+              const route =
+                typeof extra?.routeOnClick === 'string' && extra.routeOnClick
+                  ? extra.routeOnClick
+                  : '/focus';
+              handler(route);
+            });
+
+            if (disposed) {
+              await listener.unregister().catch(() => undefined);
+            } else {
+              unlistenFn = () => {
+                void listener.unregister().catch(() => undefined);
+              };
+            }
+          })
+          .catch(() => {
+            // Non-fatal in unit-test environments without Tauri notification plugin
+          });
+
+        return () => {
+          disposed = true;
+          unlistenFn?.();
+          unlistenFn = null;
+        };
       },
     },
     desktop: {

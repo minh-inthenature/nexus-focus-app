@@ -16,6 +16,7 @@ export type SyncEntityType =
   | 'habit'
   | 'habit_log'
   | 'focus_session'
+  | 'focus_blocklist'
   | 'skills'
   | 'skill_topics';
 export type SyncOperation = 'create' | 'update' | 'delete';

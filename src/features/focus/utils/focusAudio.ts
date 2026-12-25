@@ -4,6 +4,7 @@
  */
 
 export type FocusSoundscape = 'off' | 'rain' | 'forest' | 'brown';
+export type FocusCompletionSound = 'chime' | 'piano' | 'off';
 
 interface ActiveSoundGraph {
   readonly soundscape: Exclude<FocusSoundscape, 'off'>;
@@ -369,7 +370,14 @@ export function disposeFocusAudio(): void {
   }
 }
 
-export function playCompletionChime(): void {
+/**
+ * Plays a gentle offline Web Audio completion alert (`chime`, soft `piano`
+ * chord arpeggio, or silent `off`).
+ */
+export function playCompletionChime(
+  sound: FocusCompletionSound = 'chime',
+): void {
+  if (sound === 'off') return;
   const ctx = getAudioContext(true);
   if (!ctx) return;
 
@@ -378,6 +386,51 @@ export function playCompletionChime(): void {
       void ctx.resume().catch(() => undefined);
     }
     const now = ctx.currentTime;
+
+    if (sound === 'piano') {
+      // Warm soft-piano Cmaj7 arpeggio (triangle + sine harmonic blend)
+      const notes = [
+        { freq: 523.25, delay: 0, peak: 0.065, dur: 1.8 },
+        { freq: 659.25, delay: 0.16, peak: 0.055, dur: 1.7 },
+        { freq: 783.99, delay: 0.32, peak: 0.05, dur: 1.65 },
+        { freq: 1046.5, delay: 0.5, peak: 0.04, dur: 2.0 },
+      ];
+      for (const note of notes) {
+        const start = now + note.delay;
+        const fund = ctx.createOscillator();
+        const overtone = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const filter = ctx.createBiquadFilter();
+
+        fund.type = 'triangle';
+        fund.frequency.setValueAtTime(note.freq, start);
+        overtone.type = 'sine';
+        overtone.frequency.setValueAtTime(note.freq * 2, start);
+
+        const overtoneGain = ctx.createGain();
+        overtoneGain.gain.setValueAtTime(0.2, start);
+
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(1800, start);
+        filter.frequency.exponentialRampToValueAtTime(600, start + note.dur);
+
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.linearRampToValueAtTime(note.peak, start + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + note.dur);
+
+        fund.connect(filter);
+        overtone.connect(overtoneGain);
+        overtoneGain.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+
+        fund.start(start);
+        overtone.start(start);
+        fund.stop(start + note.dur + 0.05);
+        overtone.stop(start + note.dur + 0.05);
+      }
+      return;
+    }
 
     const freqs = [528, 792];
     freqs.forEach((freq, idx) => {

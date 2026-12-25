@@ -23,6 +23,7 @@ import {
   buildStatusSummary,
   getGreetingName,
 } from '@/features/dashboard/utils/editorialGreeting';
+import { FocusActiveStatusBanner } from '@/features/focus/components/FocusActiveStatusBanner';
 import { useFocusStore } from '@/features/focus/stores/useFocusStore';
 import { formatFocusedToday } from '@/features/focus/utils/focusUtils';
 import { useHabitsStore } from '@/features/habits/stores/useHabitsStore';
@@ -185,6 +186,8 @@ export function MobileTodayView({ onOpenNote }: MobileTodayViewProps) {
         summary={statusSummary}
         className="pt-1"
       />
+
+      <FocusActiveStatusBanner showOpenButton compact />
 
       {/* Collapsible Today's Habits Progress Pill */}
       {todayHabits.length > 0 && (

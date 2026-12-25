@@ -59,6 +59,14 @@ export function useNotificationScheduler(): void {
     registerNotificationNavigator((route) => {
       void router.navigate(route);
     });
+    const unsubscribeClick = getPlatform().notifications.registerClickListener?.(
+      (route) => {
+        void router.navigate(route);
+      },
+    );
+    return () => {
+      unsubscribeClick?.();
+    };
   }, []);
 
   useEffect(() => {

@@ -2,6 +2,7 @@ import { Pause, Play, Volume2, VolumeX } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTasksStore } from '@/features/tasks/stores/useTasksStore';
 import { useFocusAudio } from '@/hooks/useFocusAudio';
+import { formatFocusSourceDeviceLabel } from '@/services';
 import { cn } from '@/utils/cn';
 import { useFocusStore } from '../stores/useFocusStore';
 import { formatFocusClock } from '../utils/focusUtils';
@@ -27,6 +28,8 @@ export function FloatingFocusMiniBar({
   const elapsedMs = useFocusStore((s) => s.elapsedMs);
   const linkedTaskId = useFocusStore((s) => s.linkedTaskId);
   const linkedTaskTitle = useFocusStore((s) => s.linkedTaskTitle);
+  const sourceDevice = useFocusStore((s) => s.sourceDevice);
+  const isRemoteSession = useFocusStore((s) => s.isRemoteSession);
   const toggleRunning = useFocusStore((s) => s.toggleRunning);
 
   const { soundscape, muted, toggleMuted } = useFocusAudio();
@@ -74,7 +77,7 @@ export function FloatingFocusMiniBar({
             'h-2 w-2 shrink-0 rounded-full',
             status === 'running'
               ? phase === 'break'
-                ? 'bg-sky-400'
+                ? 'bg-[#D4846A]'
                 : 'bg-[#6E9E88]'
               : 'bg-[#D4846A]',
           )}
@@ -84,12 +87,16 @@ export function FloatingFocusMiniBar({
           {clockLabel}
         </span>
         {phase === 'break' ? (
-          <span className="shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-400">
+          <span className="shrink-0 rounded bg-[#D4846A]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#D4846A]">
             Break
           </span>
         ) : null}
         {liveTaskTitle && phase !== 'break' ? (
           <span className="truncate text-muted-foreground [.forest_&]:text-[#7E8B85]">· {liveTaskTitle}</span>
+        ) : isRemoteSession && sourceDevice ? (
+          <span className="shrink-0 text-[10px] text-[#8FB580]">
+            · {formatFocusSourceDeviceLabel(sourceDevice)}
+          </span>
         ) : null}
       </button>
 

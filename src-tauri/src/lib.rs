@@ -1,4 +1,5 @@
 pub mod code_runner;
+pub mod focus_blocker;
 pub mod local_assets;
 pub mod local_backup;
 pub mod local_fs;
@@ -70,6 +71,7 @@ pub fn run() {
         .manage(tray::DesktopState::default())
         .manage(shortcuts::ShortcutRegistry::default())
         .manage(code_runner::CodeRunManager::default())
+        .manage(focus_blocker::FocusBlockerState::default())
         .manage(local_workspace::LocalWorkspaceManager::default())
         .manage(workspace_watcher::WorkspaceWatcherManager::default())
         .plugin(tauri_plugin_notification::init())
@@ -89,6 +91,10 @@ pub fn run() {
             code_runner::desktop_detect_toolchains,
             code_runner::desktop_run_local_code,
             code_runner::desktop_cancel_code_run,
+            focus_blocker::desktop_focus_blocker_status,
+            focus_blocker::desktop_focus_blocker_request_permissions,
+            focus_blocker::desktop_focus_blocker_start,
+            focus_blocker::desktop_focus_blocker_stop,
             local_backup::desktop_write_local_backup,
             local_backup::desktop_list_local_backups,
             local_assets::local_assets_get_default_dir,

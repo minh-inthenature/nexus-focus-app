@@ -65,6 +65,15 @@ export interface NotificationPlatformAdapter {
     readonly body: string;
     readonly routeOnClick?: string;
   }): Promise<boolean>;
+  scheduleNotification?(payload: {
+    readonly id: number;
+    readonly title: string;
+    readonly body: string;
+    readonly atMs: number;
+    readonly routeOnClick?: string;
+  }): Promise<boolean>;
+  cancelScheduledNotification?(id: number): Promise<void>;
+  registerClickListener?(handler: (route: string) => void): () => void;
 }
 
 export interface SaveFileOptions {

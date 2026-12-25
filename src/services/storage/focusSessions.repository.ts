@@ -13,6 +13,7 @@ import {
 import { createUuid, db, type FocusSessionRecord } from './db';
 
 export interface CreateFocusSessionInput {
+  readonly id?: string;
   readonly userId?: string;
   readonly taskId?: string | null;
   readonly taskTitle?: string | null;
@@ -57,7 +58,7 @@ export async function createFocusSession(
   const completedAt = input.completedAt ?? new Date().toISOString();
 
   const record: FocusSessionRecord = {
-    id: createUuid(),
+    id: input.id || createUuid(),
     userId: input.userId || 'local',
     taskId: input.taskId ?? null,
     taskTitle: input.taskTitle?.trim() || null,
@@ -66,7 +67,7 @@ export async function createFocusSession(
   };
 
   await db.transaction('rw', [db.focus_sessions, db.sync_changes], async () => {
-    await db.focus_sessions.add(record);
+    await db.focus_sessions.put(record);
     await enqueueSyncChangeInTx('focus_session', record.id, 'create', 1);
   });
 

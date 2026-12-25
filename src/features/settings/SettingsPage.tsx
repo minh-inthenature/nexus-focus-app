@@ -668,7 +668,9 @@ export function SettingsPage() {
           <p className="text-xs text-muted-foreground">
             {getPlatform().runtime.isDesktop
               ? 'Receive native desktop alerts when Focus sessions finish, linked focus tasks complete, or Tasks and Calendar events reach their scheduled time.'
-              : 'Receive browser alerts when Focus sessions finish, linked focus tasks complete, or Tasks and Calendar events reach their scheduled time.'}
+              : getPlatform().runtime.isAndroid
+                ? 'Receive mobile alerts when Focus sessions finish, linked focus tasks complete, or Tasks and Calendar events reach their scheduled time.'
+                : 'Receive browser alerts when Focus sessions finish, linked focus tasks complete, or Tasks and Calendar events reach their scheduled time.'}
           </p>
         </div>
 
@@ -682,7 +684,9 @@ export function SettingsPage() {
                 <p className="text-sm font-medium text-foreground">
                   {getPlatform().runtime.isDesktop
                     ? 'Desktop notifications'
-                    : 'Browser notifications'}
+                    : getPlatform().runtime.isAndroid
+                      ? 'Mobile notifications'
+                      : 'Browser notifications'}
                 </p>
                 <p className="text-xs text-muted-foreground">
                   {!notificationsSupported
@@ -692,11 +696,15 @@ export function SettingsPage() {
                     : notifPermission === 'denied'
                       ? getPlatform().runtime.isDesktop
                         ? 'Notifications are blocked in your OS notification settings.'
-                        : 'Notifications are blocked in your browser site settings.'
+                        : getPlatform().runtime.isAndroid
+                          ? 'Notifications are blocked in your device notification settings.'
+                          : 'Notifications are blocked in your browser site settings.'
                       : notifPermission === 'default'
                         ? getPlatform().runtime.isDesktop
                           ? 'System permission not yet granted. Toggle on to enable desktop alerts.'
-                          : 'Permission not yet granted. Toggle on to request access.'
+                          : getPlatform().runtime.isAndroid
+                            ? 'Device permission not yet granted. Toggle on to enable mobile alerts.'
+                            : 'Permission not yet granted. Toggle on to request access.'
                         : notifEnabled
                           ? 'Active for Focus, Tasks, and Calendar reminders.'
                           : 'Paused. Toggle on to resume alerts.'}
@@ -729,7 +737,9 @@ export function SettingsPage() {
                 aria-label={
                   getPlatform().runtime.isDesktop
                     ? 'Toggle desktop notifications'
-                    : 'Toggle browser notifications'
+                    : getPlatform().runtime.isAndroid
+                      ? 'Toggle mobile notifications'
+                      : 'Toggle browser notifications'
                 }
                 disabled={!notificationsSupported || notifPermission === 'denied'}
                 onClick={() => void handleToggleNotifications()}

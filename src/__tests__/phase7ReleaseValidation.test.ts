@@ -36,14 +36,14 @@ describe('Phase 7 — Nexus v2.3.0 upgrade & cross-platform release validation',
     expect(useDesktopSettingsStore.getState().minimizeToTray).toBe(true);
   });
 
-  it('validates all 16 Supabase migrations exist chronologically with safety guards', () => {
+  it('validates all 18 Supabase migrations exist chronologically with safety guards', () => {
     const migrations = readdirSync(resolve(process.cwd(), 'supabase/migrations'))
       .filter((f) => f.endsWith('.sql'))
       .sort();
-    expect(migrations).toHaveLength(16);
+    expect(migrations).toHaveLength(18);
     expect(migrations[0]).toBe('20261125000001_phase3_google_drive.sql');
     expect(migrations[migrations.length - 1]).toBe(
-      '20261221000001_phase2_security_hardening.sql',
+      '20261225000002_active_focus_sessions.sql',
     );
 
     const codeNotes = readRepoFile('supabase/migrations/20261126000003_code_notes.sql');
@@ -54,6 +54,17 @@ describe('Phase 7 — Nexus v2.3.0 upgrade & cross-platform release validation',
     );
     expect(hardening).toContain("SET search_path = ''");
     expect(hardening).toContain('ENABLE ROW LEVEL SECURITY');
+
+    const blocklist = readRepoFile(
+      'supabase/migrations/20261225000001_focus_blocklist.sql',
+    );
+    expect(blocklist).toContain('ENABLE ROW LEVEL SECURITY');
+
+    const activeFocus = readRepoFile(
+      'supabase/migrations/20261225000002_active_focus_sessions.sql',
+    );
+    expect(activeFocus).toContain('ENABLE ROW LEVEL SECURITY');
+    expect(activeFocus).toContain('supabase_realtime');
   });
 
   it('enforces Web/PWA, Windows/Linux Desktop, and Android release security invariants', () => {

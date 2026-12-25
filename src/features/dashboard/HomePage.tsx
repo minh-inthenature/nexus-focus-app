@@ -3,6 +3,7 @@ import { AlertCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { LoadingState } from '@/components/common/LoadingState';
 import { useCalendarStore } from '@/features/calendar/stores/useCalendarStore';
+import { FocusActiveStatusBanner } from '@/features/focus/components/FocusActiveStatusBanner';
 import { useFocusStore } from '@/features/focus/stores/useFocusStore';
 import { formatFocusedToday } from '@/features/focus/utils/focusUtils';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
@@ -175,6 +176,8 @@ export function HomePage() {
         onNewEvent={handleNewEvent}
         onOpenDailyNote={handleDailyNote}
       />
+
+      <FocusActiveStatusBanner showOpenButton />
 
       {combinedError ? (
         <div

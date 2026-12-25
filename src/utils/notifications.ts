@@ -8,12 +8,102 @@ export const NOTIFICATIONS_ENABLED_KEY = 'nexus:notifications-enabled';
 export const NOTIFICATIONS_PROMPT_DISMISSED_KEY = 'nexus:notifications-prompt-dismissed';
 export const NOTIFIED_ITEMS_KEY = 'nexus:notified-items';
 export const NOTIFICATIONS_PREF_EVENT = 'nexus:notifications-pref-changed';
+export const IN_APP_NOTIFICATION_EVENT = 'nexus:in-app-notification';
 
 export type NotifyCategory = NotificationCategory | 'system';
 
+export interface InAppNotificationToast {
+  readonly id: string;
+  readonly title: string;
+  readonly body: string;
+  readonly route?: string;
+  readonly category?: NotifyCategory;
+  readonly createdAt: number;
+}
+
+export interface NotifyOptions {
+  readonly fallbackToInApp?: boolean;
+}
+
+export const FOCUS_COMPLETION_NOTIFICATION_ID = 90421;
+
 const NOTIFIED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
 let navigateHandler: ((route: string) => void) | null = null;
+const scheduledTimers = new Map<number, ReturnType<typeof setTimeout>>();
+
+/**
+ * Cancels a previously scheduled local notification (native OS or timer fallback).
+ */
+export function cancelScheduledLocalNotification(id: number): void {
+  const timer = scheduledTimers.get(id);
+  if (timer !== undefined) {
+    globalThis.clearTimeout(timer);
+    scheduledTimers.delete(id);
+  }
+  const platform = getPlatform();
+  if (typeof platform.notifications.cancelScheduledNotification === 'function') {
+    void platform.notifications
+      .cancelScheduledNotification(id)
+      .catch(() => undefined);
+  }
+}
+
+/**
+ * Schedules a cancellable local completion notification at `atMs`.
+ * Uses native Android Capacitor scheduling when available, or a cancellable
+ * in-memory timer fallback on Web/Desktop.
+ */
+export function scheduleLocalNotification(payload: {
+  readonly id: number;
+  readonly title: string;
+  readonly body: string;
+  readonly atMs: number;
+  readonly routeOnClick?: string;
+  readonly category?: NotifyCategory;
+}): void {
+  cancelScheduledLocalNotification(payload.id);
+
+  if (!isNotificationCategoryEnabled(payload.category)) {
+    return;
+  }
+
+  const delayMs = payload.atMs - Date.now();
+  if (!Number.isFinite(delayMs) || delayMs <= 0) {
+    return;
+  }
+
+  const platform = getPlatform();
+  if (typeof platform.notifications.scheduleNotification === 'function') {
+    if (!isNotificationsEnabled()) {
+      return;
+    }
+    void platform.notifications
+      .scheduleNotification({
+        id: payload.id,
+        title: payload.title,
+        body: payload.body,
+        atMs: payload.atMs,
+        ...(payload.routeOnClick ? { routeOnClick: payload.routeOnClick } : {}),
+      })
+      .catch(() => undefined);
+    return;
+  }
+
+  const clampedDelay = Math.min(delayMs, MAX_TIMEOUT_MS);
+  const timer = globalThis.setTimeout(() => {
+    scheduledTimers.delete(payload.id);
+    notify(
+      payload.title,
+      payload.body,
+      payload.routeOnClick,
+      payload.category,
+      { fallbackToInApp: true },
+    );
+  }, clampedDelay);
+  scheduledTimers.set(payload.id, timer);
+}
 
 /**
  * Registers the app-level router navigation callback used when a user clicks
@@ -34,13 +124,63 @@ function dispatchPrefChanged(): void {
   }
 }
 
+export function emitInAppNotification(input: {
+  readonly title: string;
+  readonly body: string;
+  readonly route?: string;
+  readonly category?: NotifyCategory;
+}): void {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') {
+    return;
+  }
+  const detail: InAppNotificationToast = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    title: input.title,
+    body: input.body,
+    ...(input.route ? { route: input.route } : {}),
+    ...(input.category ? { category: input.category } : {}),
+    createdAt: Date.now(),
+  };
+  try {
+    window.dispatchEvent(
+      new CustomEvent<InAppNotificationToast>(IN_APP_NOTIFICATION_EVENT, {
+        detail,
+      }),
+    );
+  } catch {
+    // Ignore event dispatch errors
+  }
+}
+
+export function subscribeInAppNotifications(
+  listener: (toast: InAppNotificationToast) => void,
+): () => void {
+  if (
+    typeof window === 'undefined' ||
+    typeof window.addEventListener !== 'function'
+  ) {
+    return () => {};
+  }
+  const handleEvent = (event: Event) => {
+    const custom = event as CustomEvent<InAppNotificationToast>;
+    if (custom.detail) {
+      listener(custom.detail);
+    }
+  };
+  window.addEventListener(IN_APP_NOTIFICATION_EVENT, handleEvent);
+  return () => {
+    window.removeEventListener(IN_APP_NOTIFICATION_EVENT, handleEvent);
+  };
+}
+
 export function isNotificationSupported(): boolean {
   return getPlatform().notifications.isSupported();
 }
 
 export function getNotificationPermission(): NotificationPermission | 'unsupported' {
-  if (getPlatform().runtime.isDesktop) {
-    // Desktop OS permission is resolved asynchronously via getNotificationPermissionAsync
+  const runtime = getPlatform().runtime;
+  if (runtime.isDesktop || runtime.isAndroid) {
+    // Native OS permission is resolved asynchronously via getNotificationPermissionAsync
     return 'default';
   }
   if (typeof window === 'undefined' || !('Notification' in window)) {
@@ -157,25 +297,49 @@ export function markAsNotified(key: string, nowMs = Date.now()): void {
 
 /**
  * Triggers a platform notification (native OS toast on Desktop via Tauri,
- * Web Notification in browsers) when enabled and category preferences allow.
+ * local notification on Android via Capacitor, Web Notification / SW in browsers)
+ * when enabled and category preferences allow.
  */
 export function notify(
   title: string,
   body: string,
   onClickRoute?: string,
   category?: NotifyCategory,
+  options?: NotifyOptions,
 ): Notification | null {
-  if (!isNotificationsEnabled() || !isNotificationCategoryEnabled(category)) {
+  const fallbackToInApp = Boolean(options?.fallbackToInApp);
+  const categoryAllowed = isNotificationCategoryEnabled(category);
+
+  if (!categoryAllowed) {
+    return null;
+  }
+
+  if (!isNotificationsEnabled()) {
+    if (fallbackToInApp) {
+      emitInAppNotification({ title, body, route: onClickRoute, category });
+    }
     return null;
   }
 
   const platform = getPlatform();
-  if (platform.runtime.isDesktop) {
-    void platform.notifications.showNotification({
-      title,
-      body,
-      ...(onClickRoute ? { routeOnClick: onClickRoute } : {}),
-    });
+  if (platform.runtime.isDesktop || platform.runtime.isAndroid) {
+    void Promise.resolve(
+      platform.notifications.showNotification({
+        title,
+        body,
+        ...(onClickRoute ? { routeOnClick: onClickRoute } : {}),
+      }),
+    )
+      .then((shown) => {
+        if (!shown && fallbackToInApp) {
+          emitInAppNotification({ title, body, route: onClickRoute, category });
+        }
+      })
+      .catch(() => {
+        if (fallbackToInApp) {
+          emitInAppNotification({ title, body, route: onClickRoute, category });
+        }
+      });
     return null;
   }
 
@@ -184,6 +348,9 @@ export function notify(
     !('Notification' in window) ||
     window.Notification.permission !== 'granted'
   ) {
+    if (fallbackToInApp) {
+      emitInAppNotification({ title, body, route: onClickRoute, category });
+    }
     return null;
   }
 
@@ -211,6 +378,26 @@ export function notify(
 
     return notification;
   } catch {
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      void navigator.serviceWorker.ready
+        .then((registration) =>
+          registration.showNotification(title, {
+            body,
+            icon: '/favicon.svg',
+            badge: '/favicon.svg',
+            data: { route: onClickRoute },
+          }),
+        )
+        .catch(() => {
+          if (fallbackToInApp) {
+            emitInAppNotification({ title, body, route: onClickRoute, category });
+          }
+        });
+      return null;
+    }
+    if (fallbackToInApp) {
+      emitInAppNotification({ title, body, route: onClickRoute, category });
+    }
     return null;
   }
 }

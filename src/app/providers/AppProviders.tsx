@@ -347,6 +347,7 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
       .then(async (result) => {
         if (cancelled) return;
         if (result.switchedAccount) {
+          useFocusStore.getState().stopRealtimeSync({ clearRemoteSession: true });
           await Promise.all([
             useNotesStore.getState().refreshVault(),
             useTasksStore.getState().refreshTasks(),
@@ -397,6 +398,30 @@ function AuthAndDriveBoot({ children }: { children: ReactNode }) {
     isolatedUserId,
     calendarStatus,
     syncGoogleCalendar,
+  ]);
+
+  useEffect(() => {
+    if (isQuickNoteWindow || pendingInitialRestore) {
+      return;
+    }
+    if (workspaceMode === 'local' || !userId) {
+      useFocusStore
+        .getState()
+        .stopRealtimeSync({ clearRemoteSession: !userId });
+      return;
+    }
+    if (isolatedUserId === userId) {
+      useFocusStore.getState().startRealtimeSync(userId);
+    }
+    return () => {
+      useFocusStore.getState().stopRealtimeSync();
+    };
+  }, [
+    isQuickNoteWindow,
+    pendingInitialRestore,
+    workspaceMode,
+    userId,
+    isolatedUserId,
   ]);
 
   useEffect(() => {

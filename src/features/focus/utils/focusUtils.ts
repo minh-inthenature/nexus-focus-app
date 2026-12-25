@@ -9,6 +9,68 @@ import type { FocusSessionRecord, TaskPriority, TaskRecord } from '@/services';
 export const FOCUS_PRESET_MINUTES = [25, 45, 60, 90] as const;
 export const BREAK_PRESET_MINUTES = [5, 10, 15] as const;
 
+export const FREEDOM_DURATION_PRESETS: ReadonlyArray<{
+  readonly minutes: number;
+  readonly label: string;
+}> = [
+  { minutes: 15, label: '15 MIN' },
+  { minutes: 25, label: '25 MIN' },
+  { minutes: 45, label: '45 MIN' },
+  { minutes: 60, label: '1 HR' },
+  { minutes: 120, label: '2 HRS' },
+];
+
+export const FREEDOM_BREAK_PRESETS: ReadonlyArray<{
+  readonly minutes: number;
+  readonly label: string;
+}> = [
+  { minutes: 5, label: '5 MIN' },
+  { minutes: 10, label: '10 MIN' },
+  { minutes: 15, label: '15 MIN' },
+];
+
+/**
+ * Parses a 24-hour `HH:MM` string and returns the delta in minutes from `now`
+ * (wrapping to the next day when `target <= now`), clamped to `1..480`.
+ * Returns `null` when the input is not a valid `HH:MM` time.
+ */
+export function computeMinutesUntilTime(
+  timeHHMM: string,
+  now: Date = new Date(),
+): number | null {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(timeHHMM.trim());
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const target = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    hours,
+    minutes,
+    0,
+    0,
+  );
+  if (target.getTime() <= now.getTime()) {
+    target.setDate(target.getDate() + 1);
+  }
+  const diffMinutes = Math.round((target.getTime() - now.getTime()) / 60_000);
+  return Math.max(1, Math.min(480, diffMinutes));
+}
+
+/**
+ * Formats `now + durationMinutes` as a 24-hour `HH:MM` value suitable for
+ * `<input type="time">`.
+ */
+export function formatDefaultEndTimeInput(
+  durationMinutes: number,
+  now: Date = new Date(),
+): string {
+  const safeMins = Math.max(1, Math.round(durationMinutes));
+  const target = new Date(now.getTime() + safeMins * 60_000);
+  return `${String(target.getHours()).padStart(2, '0')}:${String(target.getMinutes()).padStart(2, '0')}`;
+}
+
 export type FocusMode = 'countdown' | 'stopwatch';
 export type FocusPhase = 'focus' | 'break';
 

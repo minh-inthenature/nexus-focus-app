@@ -4,8 +4,10 @@ import {
   computeFocusSummary,
   computeHeatmap90Days,
   computeLast7DaysFocus,
+  computeMinutesUntilTime,
   computeRingProgress,
   computeTaskBreakdown,
+  formatDefaultEndTimeInput,
   formatEstimatedEndTime,
   formatFocusClock,
   formatFocusedToday,
@@ -244,5 +246,41 @@ describe('useFocusStore ambient soundscape controls', () => {
 
     await store.deleteSession('sess-mock-1');
     expect(deleteSessionSpy).toHaveBeenCalledWith('sess-mock-1');
+  });
+});
+
+describe('Freedom lock-in duration and shield preferences', () => {
+  it('computes minutes until a target HH:MM time with next-day wraparound and clamping', () => {
+    const now = new Date(2026, 11, 25, 14, 30, 0, 0);
+    expect(computeMinutesUntilTime('15:15', now)).toBe(45);
+    expect(computeMinutesUntilTime('16:30', now)).toBe(120);
+    expect(computeMinutesUntilTime('14:30', now)).toBe(480); // wraps next day, clamped to 480
+    expect(computeMinutesUntilTime('14:00', now)).toBe(480);
+    expect(computeMinutesUntilTime('invalid', now)).toBeNull();
+    expect(computeMinutesUntilTime('25:00', now)).toBeNull();
+    expect(formatDefaultEndTimeInput(45, now)).toBe('15:15');
+  });
+
+  it('updates Focus Shield preset, blocklist items, and device mode', () => {
+    const store = useFocusStore.getState();
+
+    store.setShieldPreset('distractions_off');
+    expect(useFocusStore.getState().shieldPreset).toBe('distractions_off');
+
+    store.addShieldBlockItem('Reddit');
+    expect(useFocusStore.getState().shieldBlocklist).toContain('Reddit');
+
+    // Duplicate case-insensitive add is ignored
+    const countBefore = useFocusStore.getState().shieldBlocklist.length;
+    store.addShieldBlockItem('reddit');
+    expect(useFocusStore.getState().shieldBlocklist.length).toBe(countBefore);
+
+    store.toggleShieldBlockItem('Reddit');
+    expect(useFocusStore.getState().shieldBlocklist).not.toContain('Reddit');
+
+    store.setDeviceMode('this_device');
+    expect(useFocusStore.getState().deviceMode).toBe('this_device');
+    store.setDeviceMode('synced');
+    expect(useFocusStore.getState().deviceMode).toBe('synced');
   });
 });

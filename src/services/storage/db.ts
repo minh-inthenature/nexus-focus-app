@@ -219,6 +219,44 @@ export interface FocusSessionRecord {
   readonly completedAt: ISODateString;
 }
 
+export type ActiveFocusSessionMode = 'focus' | 'break' | 'stopwatch';
+export type ActiveFocusSessionStatus =
+  | 'running'
+  | 'paused'
+  | 'completed'
+  | 'cancelled';
+export type FocusSourceDevice = 'desktop' | 'mobile' | 'web';
+
+export interface ActiveFocusSessionRecord {
+  readonly id: EntityId;
+  readonly userId: EntityId;
+  readonly taskId: EntityId | null;
+  readonly taskTitle: string | null;
+  readonly mode: ActiveFocusSessionMode;
+  readonly status: ActiveFocusSessionStatus;
+  readonly durationSeconds: number;
+  readonly startedAt: ISODateString;
+  readonly endAt: ISODateString | null;
+  readonly pausedRemainingSeconds: number | null;
+  readonly strictLockIn: boolean;
+  readonly sourceDevice: FocusSourceDevice;
+  readonly updatedAt: ISODateString;
+  readonly pendingSync?: boolean;
+}
+
+export type FocusBlocklistItemKind = 'app' | 'website' | 'category';
+
+export interface FocusBlocklistItemRecord {
+  readonly id: EntityId;
+  readonly userId: EntityId;
+  readonly label: string;
+  readonly kind: FocusBlocklistItemKind;
+  readonly enabled: boolean;
+  readonly createdAt: ISODateString;
+  readonly updatedAt: ISODateString;
+  readonly deletedAt?: ISODateString;
+}
+
 export interface SkillRecord {
   readonly id: EntityId;
   readonly name: string;
@@ -269,6 +307,8 @@ export class NexusDatabase extends Dexie {
   habits!: Table<HabitRecord, EntityId>;
   habit_logs!: Table<HabitLogRecord, EntityId>;
   focus_sessions!: Table<FocusSessionRecord, EntityId>;
+  focus_blocklist!: Table<FocusBlocklistItemRecord, EntityId>;
+  active_focus_sessions!: Table<ActiveFocusSessionRecord, EntityId>;
   skills!: Table<SkillRecord, EntityId>;
   skill_topics!: Table<SkillTopicRecord, EntityId>;
 
@@ -443,6 +483,55 @@ export class NexusDatabase extends Dexie {
       habits: 'id, userId, isArchived, sortOrder, createdAt',
       habit_logs: 'id, habitId, userId, completedDate, [habitId+completedDate]',
       focus_sessions: 'id, userId, taskId, completedAt',
+      skills: 'id, name, order_index, updated_at, deleted_at',
+      skill_topics: 'id, skill_id, section_name, is_completed, order_index, updated_at, deleted_at',
+    });
+
+    // v11: Add synced Focus Shield blocklist table (`focus_blocklist`).
+    this.version(11).stores({
+      folders: 'id, parentId, name, skill_id, updatedAt, deletedAt',
+      notes: 'id, folderId, title, isFavorite, isDaily, dailyDate, updatedAt, deletedAt',
+      note_links: 'id, sourceNoteId, targetNoteId, targetTitle, [sourceNoteId+targetNoteId]',
+      tags: 'id, &name',
+      note_tags: 'id, noteId, tagId, [noteId+tagId]',
+      attachments: 'id, noteId, fileName, mimeType, createdAt, deletedAt',
+      note_revisions: 'id, noteId, revision, createdAt',
+      offline_operations: null,
+      drive_note_mappings: 'id, &localNoteId, driveFileId, userId, updatedAt',
+      sync_changes: 'id, entityType, entityId, status, createdAt, [entityType+entityId]',
+      sync_conflicts: 'id, entityType, entityId, createdAt',
+      sync_meta: 'key',
+      tasks: 'id, userId, status, priority, dueDate, startDate, category, skill_id, topic_id, updatedAt, deletedAt',
+      calendar_events: 'id, userId, startAt, endAt, allDay, category, googleEventId, updatedAt, deletedAt',
+      habits: 'id, userId, isArchived, sortOrder, createdAt',
+      habit_logs: 'id, habitId, userId, completedDate, [habitId+completedDate]',
+      focus_sessions: 'id, userId, taskId, completedAt',
+      focus_blocklist: 'id, userId, label, enabled, updatedAt, deletedAt',
+      skills: 'id, name, order_index, updated_at, deleted_at',
+      skill_topics: 'id, skill_id, section_name, is_completed, order_index, updated_at, deleted_at',
+    });
+
+    // v12: Add offline-first cache for cross-device synced active focus sessions.
+    this.version(12).stores({
+      folders: 'id, parentId, name, skill_id, updatedAt, deletedAt',
+      notes: 'id, folderId, title, isFavorite, isDaily, dailyDate, updatedAt, deletedAt',
+      note_links: 'id, sourceNoteId, targetNoteId, targetTitle, [sourceNoteId+targetNoteId]',
+      tags: 'id, &name',
+      note_tags: 'id, noteId, tagId, [noteId+tagId]',
+      attachments: 'id, noteId, fileName, mimeType, createdAt, deletedAt',
+      note_revisions: 'id, noteId, revision, createdAt',
+      offline_operations: null,
+      drive_note_mappings: 'id, &localNoteId, driveFileId, userId, updatedAt',
+      sync_changes: 'id, entityType, entityId, status, createdAt, [entityType+entityId]',
+      sync_conflicts: 'id, entityType, entityId, createdAt',
+      sync_meta: 'key',
+      tasks: 'id, userId, status, priority, dueDate, startDate, category, skill_id, topic_id, updatedAt, deletedAt',
+      calendar_events: 'id, userId, startAt, endAt, allDay, category, googleEventId, updatedAt, deletedAt',
+      habits: 'id, userId, isArchived, sortOrder, createdAt',
+      habit_logs: 'id, habitId, userId, completedDate, [habitId+completedDate]',
+      focus_sessions: 'id, userId, taskId, completedAt',
+      focus_blocklist: 'id, userId, label, enabled, updatedAt, deletedAt',
+      active_focus_sessions: 'userId, id, status, updatedAt',
       skills: 'id, name, order_index, updated_at, deleted_at',
       skill_topics: 'id, skill_id, section_name, is_completed, order_index, updated_at, deleted_at',
     });

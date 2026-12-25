@@ -1327,7 +1327,7 @@ export async function localCreateFocusSession(
   const durationMinutes = Math.max(1, Math.round(input.durationMinutes));
   const completedAt = input.completedAt ?? new Date().toISOString();
   const record: FocusSessionRecord = {
-    id: createUuid(),
+    id: input.id || createUuid(),
     userId: input.userId || 'local',
     taskId: input.taskId ?? null,
     taskTitle: input.taskTitle?.trim() || null,

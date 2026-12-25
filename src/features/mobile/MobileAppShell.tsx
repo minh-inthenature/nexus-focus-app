@@ -21,7 +21,10 @@ import {
 import { FloatingFocusMiniBar } from '@/features/focus/components/FloatingFocusMiniBar';
 import { QuickAiChatWidget } from '@/features/ai-chat/components/QuickAiChatWidget';
 import { FocusPage } from '@/features/focus/FocusPage';
-import { useFocusStore } from '@/features/focus/stores/useFocusStore';
+import {
+  isFocusLockInActive,
+  useFocusStore,
+} from '@/features/focus/stores/useFocusStore';
 import { useNotesStore } from '@/features/notes/stores/useNotesStore';
 import { withNoteSearch } from '@/features/notes/utils/noteSearchJump';
 import { MobileSkillDetailView } from '@/features/skills/mobile/MobileSkillDetailView';
@@ -99,6 +102,8 @@ export function MobileAppShell() {
   const focusActive = useFocusStore(
     (s) => s.status === 'running' || s.status === 'paused',
   );
+  const focusLockedIn = useFocusStore(isFocusLockInActive);
+  const hideChromeForLockIn = isFocusRoute && focusLockedIn;
   const activeTab = resolveTabFromPath(pathname);
 
   useEffect(() => {
@@ -122,7 +127,7 @@ export function MobileAppShell() {
       data-testid="mobile-app-shell"
     >
       {/* Safe-Area Mobile Top Header */}
-      <header hidden={Boolean(editingNote)} className="shrink-0 border-b border-border bg-background/95 pt-[env(safe-area-inset-top)] [.forest_&]:border-[#1E2623] [.forest_&]:bg-[#0A0E0C]">
+      <header hidden={Boolean(editingNote) || hideChromeForLockIn} className="shrink-0 border-b border-border bg-background/95 pt-[env(safe-area-inset-top)] [.forest_&]:border-[#1E2623] [.forest_&]:bg-[#0A0E0C]">
         <div className="flex h-14 items-center justify-between px-4">
           {isSettingsRoute || isFocusRoute || isCalendarRoute || activeSkillId ? (
             <button
@@ -230,7 +235,7 @@ export function MobileAppShell() {
       </header>
 
       {/* Scrollable Tab Body */}
-      <main className={cn('flex-1 min-h-0', !editingNote && 'overflow-y-auto pb-28')}>
+      <main className={cn('flex-1 min-h-0', !editingNote && !hideChromeForLockIn && 'overflow-y-auto pb-28')}>
         {editingNote ? (
           <>
             <MobileNoteEditor
@@ -335,7 +340,7 @@ export function MobileAppShell() {
         </div>
       ) : null}
 
-      {!editingNote ? (
+      {!editingNote && !hideChromeForLockIn ? (
         <>
           <FloatingFocusMiniBar variant="mobile" />
           <QuickAiChatWidget variant="mobile" />
@@ -370,6 +375,7 @@ export function MobileAppShell() {
 
       {/* Translucent Dark Bottom Tab Bar */}
       <nav
+        hidden={hideChromeForLockIn}
         aria-label="Mobile navigation"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/92 backdrop-blur-md pb-[env(safe-area-inset-bottom)] sm:hidden [.forest_&]:border-[#1E2623] [.forest_&]:bg-[#0A0E0C]/92"
       >

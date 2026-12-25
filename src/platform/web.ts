@@ -126,6 +126,21 @@ export function createWebPlatformAdapter(): PlatformAdapter {
           });
           return true;
         } catch {
+          // Android Chrome mobile web / PWA rejects `new Notification()` and requires SW registration
+          if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+            try {
+              const registration = await navigator.serviceWorker.ready;
+              await registration.showNotification(payload.title, {
+                body: payload.body,
+                icon: '/favicon.svg',
+                badge: '/favicon.svg',
+                data: { route: payload.routeOnClick },
+              });
+              return true;
+            } catch {
+              return false;
+            }
+          }
           return false;
         }
       },

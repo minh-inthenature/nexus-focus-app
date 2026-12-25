@@ -9,7 +9,11 @@ export {
   type EventCategory,
   type EventColor,
   type FolderRecord,
+  type ActiveFocusSessionMode,
+  type ActiveFocusSessionRecord,
+  type ActiveFocusSessionStatus,
   type FocusSessionRecord,
+  type FocusSourceDevice,
   type HabitAccentColor,
   type HabitCategory,
   type HabitFrequency,
@@ -71,6 +75,49 @@ export {
   localCalendarProvider,
   type CalendarProvider,
 } from './calendar/calendarProvider';
+export {
+  getFocusBlockerService,
+  resetFocusBlockerForTests,
+  type FocusBlockerPermissionState,
+  type FocusBlockerPermissionStatus,
+  type FocusBlockerRuntimeState,
+  type FocusBlockerService,
+  type FocusBlockerSessionResult,
+} from './native/focusBlocker.service';
+export {
+  addFocusBlocklistItem,
+  applyFocusBlocklistPreset,
+  deleteFocusBlocklistItem,
+  deleteFocusBlocklistItemFromSupabase,
+  FOCUS_BLOCKLIST_PRESETS,
+  listFocusBlocklistItems,
+  pushFocusBlocklistItemToSupabase,
+  syncFocusBlocklistWithSupabase,
+  toggleFocusBlocklistItem,
+  type FocusBlocklistPreset,
+  type FocusBlocklistPresetId,
+} from './storage/focusBlocklist.repository';
+export type {
+  FocusBlocklistItemKind,
+  FocusBlocklistItemRecord,
+} from './storage/db';
+export {
+  cacheActiveFocusSession,
+  clearCachedActiveFocusSession,
+  detectFocusSourceDevice,
+  fetchRemoteActiveFocusSession,
+  formatFocusSourceDeviceLabel,
+  getCachedActiveFocusSession,
+  isActiveFocusTableMarkedMissing,
+  isMissingActiveFocusTableError,
+  mapRemoteRowToActiveFocusSession,
+  pushActiveFocusSessionToSupabase,
+  reconcileActiveFocusSession,
+  resetActiveFocusSyncHealthForTests,
+  saveAndPushActiveFocusSession,
+  subscribeActiveFocusSession,
+  type ActiveFocusSubscriptionHandlers,
+} from './storage/activeFocusSession.repository';
 export {
   createFocusSession,
   deleteFocusSession,

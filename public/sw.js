@@ -122,3 +122,32 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(loadAsset(event));
   }
 });
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const route =
+    typeof event.notification?.data?.route === 'string' &&
+    event.notification.data.route.startsWith('/')
+      ? event.notification.data.route
+      : '/';
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then((clientList) => {
+        for (const client of clientList) {
+          if ('focus' in client) {
+            client.focus();
+            if ('navigate' in client && route) {
+              return client.navigate(route).catch(() => undefined);
+            }
+            return undefined;
+          }
+        }
+        if (self.clients.openWindow) {
+          return self.clients.openWindow(route);
+        }
+        return undefined;
+      }),
+  );
+});

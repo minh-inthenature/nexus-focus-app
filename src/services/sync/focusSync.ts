@@ -1,4 +1,10 @@
 import { db } from '@/services/storage/db';
+import { reconcileActiveFocusSession } from '@/services/storage/activeFocusSession.repository';
+import {
+  deleteFocusBlocklistItemFromSupabase,
+  pushFocusBlocklistItemToSupabase,
+  syncFocusBlocklistWithSupabase,
+} from '@/services/storage/focusBlocklist.repository';
 import {
   deleteFocusSessionFromSupabase,
   pushFocusSessionToSupabase,
@@ -54,6 +60,49 @@ export async function runFocusSessionsSyncPhase(userId: string): Promise<{
     appliedRemoteChanges = await syncFocusSessionsWithSupabase(userId);
   } catch {
     errorCount += 1;
+  }
+
+  // Sync Focus Shield blocklist entries when the IndexedDB table is present.
+  if (db.focus_blocklist) {
+    const blocklistChanges = actionable
+      .filter((c) => c.entityType === 'focus_blocklist')
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+
+    for (const change of blocklistChanges) {
+      await markChangeSyncing(change.id);
+      try {
+        if (change.operation === 'delete') {
+          await deleteFocusBlocklistItemFromSupabase(change.entityId, userId);
+        } else {
+          const local = await db.focus_blocklist.get(change.entityId);
+          if (local) {
+            await pushFocusBlocklistItemToSupabase(local, userId);
+          }
+        }
+        await markChangeSynced(change.id);
+        syncedCount += 1;
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Focus blocklist sync failed.';
+        await markChangeFailed(change.id, msg);
+        errorCount += 1;
+      }
+    }
+
+    try {
+      const appliedBlocklist = await syncFocusBlocklistWithSupabase(userId);
+      if (appliedBlocklist) {
+        appliedRemoteChanges = true;
+      }
+    } catch {
+      errorCount += 1;
+    }
+  }
+
+  try {
+    await reconcileActiveFocusSession(userId);
+  } catch {
+    // Non-fatal if active_focus_sessions table is missing or device is offline.
   }
 
   return {
